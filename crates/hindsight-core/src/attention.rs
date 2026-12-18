@@ -8,11 +8,13 @@
 //! it was only a glance: back in the agent app within [`GLANCE_SECS`] (a quick look at the
 //! browser or a message) isn't leaving, and the focus loss is ignored.
 //!
-//! A prompt is only a human signal if one of your computers recorded keyboard or mouse
-//! input in an agent app within [`PROMPT_INPUT_SECS`] of it: a script typing into the
-//! agent's session while nobody is at the computer earns nothing. Usually that's the
-//! prompt's own computer; when you drive an agent on one computer from another (SSH, or a
-//! remote client such as T3 Code), it's the one you typed on.
+//! A prompt, an edit, a review, an answer to Byte or a commit is only a human signal if
+//! one of your computers recorded keyboard or mouse input in an agent app (presence, see
+//! [`is_os_input`]) within [`PROMPT_INPUT_SECS`] of it: a script typing into the agent's
+//! session, or posting editor heartbeats to the daemon, while nobody is at the computer
+//! earns nothing. Usually that's the signal's own computer; when you drive an agent on one
+//! computer from another (SSH, or a remote client such as T3 Code), it's the one you typed
+//! on. Presence itself needs no such check: it *is* the input.
 //!
 //! # Model
 //! * `W` – union of `[t, min(t + N, next FocusLost after t)]` for every human signal, where
@@ -29,7 +31,8 @@
 //!   activity + [`RUN_IDLE_TIMEOUT_SECS`], or `now`. A run that goes silent for longer
 //!   than [`RUN_PAUSE_SECS`] (the computer slept, or the agent sat waiting on a question)
 //!   pauses the same way: it ends at its last activity + [`RUN_IDLE_TIMEOUT_SECS`] and picks
-//!   up again at its next activity.
+//!   up again at its next activity. A tool call is activity for as long as it ran
+//!   ([`tool_call_span`]), not only when it returned, so a 20-minute build is no silence.
 //! * **Several agents at once**: you can keep an eye on two agents, switching between them,
 //!   and all that time counts, but only once: the clock never runs faster than real time.
 //!   Where runs overlap, the time is credited to the run whose session was prompted most
@@ -55,10 +58,10 @@
 //! * **Reach**: not every contribution is worth the same. A quick reply (a prompt or an
 //!   answer to Byte of fewer than [`SUBSTANTIAL_TEXT_CHARS`] typed characters: "ok",
 //!   "continue") only reaches [`QUICK_REPLY_SECS`] either side; otherwise you could keep
-//!   the clock running by typing "continue" every few minutes. So does a prompt you had
-//!   already sent within [`REPEAT_PROMPT_SECS`] ([`Repeats`]). An edit that says how much
-//!   was typed (from the Hindsight editor extension) is judged the same way, so tapping a
-//!   key now and then doesn't either. A prompt or an answer to Byte reaches back only as
+//!   the clock running by typing "continue" every few minutes. So does a prompt or an
+//!   answer you had already written within [`REPEAT_PROMPT_SECS`] ([`Repeats`]). An edit
+//!   that says how much was typed (from the Hindsight editor extension) is judged the same
+//!   way, so tapping a key now and then doesn't either. A prompt or an answer to Byte reaches back only as
 //!   long as writing it takes ([`COMPOSE_CHARS_PER_SEC`]), and that time is Hands-on even
 //!   while an agent works. See [`contribution_span`].
 //! * **Reading**: when an agent run finishes, reading its result counts for a while even
@@ -76,7 +79,7 @@ use std::collections::{BTreeMap, HashMap};
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::event::{CheckinKind, Event, EventKind};
+use crate::event::{CheckinKind, Event, EventKind, Source};
 
 /// Default attention window: how long after your last input a stretch still counts.
 pub const DEFAULT_WINDOW_SECS: i64 = 35;
@@ -113,9 +116,16 @@ pub const QUICK_REPLY_SECS: i64 = 60;
 /// minute at most, not five. That time counts as Hands-on even while an agent is working.
 pub const COMPOSE_CHARS_PER_SEC: u64 = 3;
 
-/// A prompt you already sent (the same text, by its keyed hash) within this long counts as
-/// a quick reply: pasting the same request again shows no new thought.
+/// A prompt or an answer to Byte you already wrote (the same text, by its keyed hash)
+/// within this long counts as a quick reply: pasting the same request or the same answer
+/// again shows no new thought.
 pub const REPEAT_PROMPT_SECS: i64 = 60 * 60;
+
+/// How long a single tool call is believed to have run, at most. A tool call is recorded
+/// when it returns, with how long it took; an hour-long build or test suite is real work
+/// the agent did, but a duration of days is a broken clock or a forged event, and shouldn't
+/// hold a run open through it.
+pub const MAX_TOOL_CALL_SECS: i64 = 2 * 60 * 60;
 
 /// How fast a finished run's reply is assumed to be read: the agent's visible text, in
 /// characters per second (about 180 words a minute).
@@ -133,10 +143,12 @@ pub const READ_TOKENS_PER_SEC: u64 = 4;
 /// Reading time after a finished run, however short its output (or if it isn't known).
 pub const MIN_READ_SECS: i64 = 30;
 
-/// A prompt only counts if one of your computers (normally its own) recorded keyboard or
-/// mouse input in an agent app at most this long before or after it. Presence writes input at most every 15 seconds,
-/// sampled every 5, so the key that sent the prompt shows up within 20 seconds; the rest is
-/// slack for the hook firing a moment after the key.
+/// A human signal other than presence (a prompt, an edit, a review, an answer to Byte, a
+/// commit) only counts if one of your computers (normally its own) recorded keyboard or
+/// mouse input in an agent app at most this long before or after it. Presence writes input
+/// at most every 15 seconds, sampled every 5, so the key that sent the prompt (saved the
+/// file, ran `git commit`) shows up within 20 seconds; the rest is slack for the hook
+/// firing a moment after the key. Named for prompts, the first signal it applied to.
 pub const PROMPT_INPUT_SECS: i64 = 25;
 
 /// Leaving the agent app is only a glance if you're back within this long: checking the
@@ -150,7 +162,7 @@ pub const GLANCE_SECS: i64 = 15;
 /// credit the same events differently.** The server stores the version (with its configured
 /// windows) and recomputes everyone's stored time when it changes, so no minute stays
 /// credited under rules that no longer apply.
-pub const RULES_VERSION: u32 = 11;
+pub const RULES_VERSION: u32 = 12;
 
 /// How far after `e` credit may count, if `e` is a contribution: `full` (the configured
 /// contribution window), or at most [`QUICK_REPLY_SECS`] for a quick reply. See
@@ -182,17 +194,22 @@ pub fn contribution_span(e: &Event, full: Duration, repeat: bool) -> Option<(Dur
     Some((before, full))
 }
 
-/// The length of what you wrote, for a prompt or an answer to Byte (or a note), if known.
-fn composed_len(e: &Event) -> Option<u64> {
-    let writes = match e.kind {
+/// Whether `e` is something you wrote: a prompt, or an answer or a note to Byte. A snapshot
+/// is a check-in too, but has no text.
+fn is_written(e: &Event) -> bool {
+    match e.kind {
         EventKind::PromptSubmitted => true,
         EventKind::CheckinAnswered => matches!(
             e.meta.checkin_kind,
             Some(CheckinKind::Question | CheckinKind::Note)
         ),
         _ => false,
-    };
-    if !writes {
+    }
+}
+
+/// The length of what you wrote, for a prompt or an answer to Byte (or a note), if known.
+fn composed_len(e: &Event) -> Option<u64> {
+    if !is_written(e) {
         return None;
     }
     e.meta.text_len.map(u64::from).or_else(|| {
@@ -201,8 +218,13 @@ fn composed_len(e: &Event) -> Option<u64> {
     })
 }
 
-/// Prompts you had already sent: the same text (by its keyed hash) within
-/// [`REPEAT_PROMPT_SECS`] before.
+/// Prompts and answers to Byte you had already written: the same text (by its keyed hash)
+/// within [`REPEAT_PROMPT_SECS`] before.
+///
+/// Both go through one pool, since both are hashed the same way (`Hasher::prompt_meta`):
+/// pasting the prompt you just sent as your answer to Byte shows no more thought than
+/// sending it twice. Without answers in here, one stock answer pasted every time Byte asks
+/// would reach as far as a fresh one.
 pub struct Repeats<'a> {
     sent: HashMap<&'a str, Vec<i64>>,
 }
@@ -210,9 +232,8 @@ pub struct Repeats<'a> {
 impl<'a> Repeats<'a> {
     pub fn new(events: impl IntoIterator<Item = &'a Event>) -> Self {
         let mut sent: HashMap<&str, Vec<i64>> = HashMap::new();
-        for e in events {
-            if let (EventKind::PromptSubmitted, Some(h)) = (e.kind, e.meta.content_hash.as_deref())
-            {
+        for e in events.into_iter().filter(|e| is_written(e)) {
+            if let Some(h) = e.meta.content_hash.as_deref() {
                 sent.entry(h).or_default().push(e.ts.timestamp_millis());
             }
         }
@@ -222,9 +243,9 @@ impl<'a> Repeats<'a> {
         Self { sent }
     }
 
-    /// Whether `e` is a prompt you had already sent shortly before.
+    /// Whether `e` is a prompt or an answer to Byte you had already written shortly before.
     pub fn is_repeat(&self, e: &Event) -> bool {
-        if e.kind != EventKind::PromptSubmitted {
+        if !is_written(e) {
             return false;
         }
         let Some(times) = e
@@ -273,6 +294,27 @@ pub(crate) fn is_quick_reply(e: &Event) -> bool {
     typed < SUBSTANTIAL_TEXT_CHARS
 }
 
+/// Keyboard or mouse input the OS reported while an agent app was focused: presence, which
+/// only the daemon records. Other `UserActive` events (a WakaTime heartbeat for moving the
+/// cursor) show someone is there too, but come from a local endpoint any program can post
+/// to, so they can't vouch for anything else.
+pub fn is_os_input(e: &Event) -> bool {
+    e.kind == EventKind::UserActive && e.source == Source::Daemon
+}
+
+/// When a tool call that returned at `e.ts` started: `e.ts` minus how long it ran, at most
+/// [`MAX_TOOL_CALL_SECS`]. The agent was busy the whole time, so the call is activity from
+/// start to end. Returns `(start, end)` in milliseconds; a call with no duration is a moment.
+pub fn tool_call_span(e: &Event) -> (i64, i64) {
+    let end = e.ts.timestamp_millis();
+    let ran = e
+        .meta
+        .duration_ms
+        .map_or(0, |ms| i64::try_from(ms).unwrap_or(i64::MAX))
+        .min(MAX_TOOL_CALL_SECS * 1000);
+    (end.saturating_sub(ran), end)
+}
+
 /// How long after `e` reading its result may count, if `e` is the end of an agent run that
 /// changed `lines` lines: its reply at [`READ_CHARS_PER_SEC`] and its changes at
 /// [`READ_LINES_PER_SEC`] (or, for a run that doesn't say how long its reply was, its
@@ -302,9 +344,11 @@ pub struct AttentionConfig {
     /// before or after it. `None` lets presence alone earn time, which only makes sense for
     /// testing the other rules on their own.
     pub contribution_within: Option<Duration>,
-    /// A prompt only counts if its computer recorded keyboard or mouse input within this
-    /// long of it (see [`PROMPT_INPUT_SECS`]). `None` skips the check, which only makes
-    /// sense for testing the other rules on their own.
+    /// A human signal other than presence (a prompt, an edit, a review, an answer to Byte, a
+    /// commit) only counts if one of your computers recorded keyboard or mouse input within
+    /// this long of it (see [`PROMPT_INPUT_SECS`]). Named for prompts, the first signal it
+    /// applied to. `None` skips the check, which only makes sense for testing the other
+    /// rules on their own.
     pub prompt_input_within: Option<Duration>,
 }
 
@@ -325,7 +369,7 @@ impl AttentionConfig {
         }
     }
 
-    /// The same rules, but a prompt counts without input near it.
+    /// The same rules, but prompts, edits and the rest count without input near them.
     pub fn without_prompt_input(self) -> Self {
         Self {
             prompt_input_within: None,
@@ -588,10 +632,17 @@ fn analyze(events: &[(Device, &Event)], cfg: &AttentionConfig, now: DateTime<Utc
         times.get(i).copied().unwrap_or(i64::MAX)
     };
 
-    // --- prompts nobody typed: no input near them ---------------------------------------
+    // --- signals nobody gave: no input near them -----------------------------------------
     // A script can type into an agent's session (or a terminal multiplexer can) while
-    // nobody is at the computer. Such a prompt is no human signal at all, like one handed
-    // to a headless agent.
+    // nobody is at the computer, and any local program can post editor heartbeats to the
+    // daemon's WakaTime endpoint or run `git commit`. Such a signal is no human signal at
+    // all, like a prompt handed to a headless agent. So every human signal but presence
+    // needs input from presence near it. Each of them follows a key or a click in an agent
+    // app: the key that sends a prompt, typing in the editor, scrolling a diff, writing to
+    // Byte (Hindsight's own window counts as an agent app), and `git commit` typed in a
+    // terminal or the editor's commit button, since the `post-commit` hook fires the moment
+    // the commit is made. Only presence vouches: a WakaTime heartbeat for moving the cursor
+    // is also `UserActive`, and a script that can post one edit can post that too.
     //
     // The input may be on another of your devices: an agent on your desktop driven from
     // your laptop (an SSH session, or a remote client such as T3 Code) records the prompt on
@@ -600,17 +651,24 @@ fn analyze(events: &[(Device, &Event)], cfg: &AttentionConfig, now: DateTime<Utc
     // computer is preferred, then the nearest input elsewhere. This lets nothing through
     // that a single computer doesn't already allow: someone must be at one of your
     // computers, in an agent app, right then.
+    let mut os_inputs: HashMap<Device, Vec<i64>> = HashMap::new();
+    for &(device, e) in tagged.iter().filter(|(_, e)| is_os_input(e)) {
+        os_inputs
+            .entry(device)
+            .or_default()
+            .push(e.ts.timestamp_millis());
+    }
     let typed_on = |device: Device, e: &Event| -> Option<Device> {
         let Some(within) = cfg.prompt_input_within else {
             return Some(device);
         };
-        if e.kind != EventKind::PromptSubmitted {
+        if !e.is_human_signal() || e.kind == EventKind::UserActive {
             return Some(device);
         }
         let (t, w) = (e.ts.timestamp_millis(), within.num_milliseconds());
         // Distance from `t` to the nearest input within `w` on `d`, if any.
         let nearest = |d: Device| {
-            let times = inputs.get(&d)?;
+            let times = os_inputs.get(&d)?;
             let i = times.partition_point(|&u| u < t.saturating_sub(w));
             times[i..]
                 .iter()
@@ -621,7 +679,7 @@ fn analyze(events: &[(Device, &Event)], cfg: &AttentionConfig, now: DateTime<Utc
         if nearest(device).is_some() {
             return Some(device);
         }
-        inputs
+        os_inputs
             .keys()
             .filter(|&&d| d != device)
             .filter_map(|&d| nearest(d).map(|gap| (gap, d)))
@@ -1024,12 +1082,15 @@ fn collect_runs(sorted: &[&Event], now_ms: i64) -> Vec<RunSeg> {
                 );
             }
             EventKind::ToolUsed => {
-                // Silent too long: the run paused, and resumes now.
-                if open.get(&key).is_some_and(|run| t - run.last > pause) {
+                // Recorded when the call returned, but the agent was busy from when it
+                // started: a 20-minute build is no silence, so it's measured from there.
+                let (began, _) = tool_call_span(e);
+                // Silent too long before the call began: the run paused, and resumes there.
+                if open.get(&key).is_some_and(|run| began - run.last > pause) {
                     if let Some(paused) = open.remove(&key) {
                         let end = paused.last + n;
                         let resumed = Run {
-                            start: t,
+                            start: began,
                             last: t,
                             project: paused.project.clone(),
                         };
@@ -1038,7 +1099,7 @@ fn collect_runs(sorted: &[&Event], now_ms: i64) -> Vec<RunSeg> {
                     }
                 }
                 let run = open.entry(key).or_insert_with(|| Run {
-                    start: t,
+                    start: began,
                     last: t,
                     project: e.project.clone(),
                 });
@@ -1246,8 +1307,14 @@ mod tests {
     fn ts(secs: i64) -> DateTime<Utc> {
         Utc.timestamp_opt(secs, 0).unwrap()
     }
+    /// An event from where it really comes from: presence (input, focus) from the daemon,
+    /// everything else from Claude Code.
     fn ev(kind: EventKind, secs: i64) -> Event {
-        Event::new(ts(secs), Source::ClaudeCode, kind)
+        let source = match kind {
+            UserActive | FocusLost => Source::Daemon,
+            _ => Source::ClaudeCode,
+        };
+        Event::new(ts(secs), source, kind)
     }
     fn evp(kind: EventKind, secs: i64, project: &str) -> Event {
         ev(kind, secs).with_project(Some(project.to_string()))
@@ -1458,6 +1525,73 @@ mod tests {
         assert_eq!(
             unattended(&events),
             [(300, 400), (wake, wake + 10 + RUN_IDLE_TIMEOUT_SECS)]
+        );
+    }
+
+    /// A tool call that returned at `secs` after running for `ran` seconds.
+    fn tool_call(secs: i64, ran: u64) -> Event {
+        let mut e = ev(ToolUsed, secs);
+        e.meta.duration_ms = Some(ran * 1000);
+        e
+    }
+
+    #[test]
+    fn a_twenty_minute_tool_call_keeps_one_continuous_run() {
+        // A 20-minute build, the run's only tool call: recorded when it returns, but the
+        // agent was busy all along, so the run doesn't pause in the middle.
+        let events = [
+            ev(PromptSubmitted, 0),
+            ev(AgentRunStarted, 0),
+            tool_call(1_260, 20 * 60),
+            ev(AgentRunFinished, 1_270),
+        ];
+        assert_eq!(unattended(&events), [(300, 1_270)]);
+        // Without its duration it looks like silence longer than the pause.
+        let mut no_duration = events.clone();
+        no_duration[2].meta.duration_ms = None;
+        assert_eq!(
+            unattended(&no_duration),
+            [(1_260, 1_270)],
+            "the run paused at 0 + the idle timeout, inside the window"
+        );
+    }
+
+    #[test]
+    fn a_long_tool_call_that_began_after_a_silence_still_pauses() {
+        // Asleep for hours, then a 10-minute call: the run resumes where the call began.
+        let wake = 4 * 3600;
+        let events = [
+            ev(PromptSubmitted, 0),
+            ev(AgentRunStarted, 0),
+            ev(ToolUsed, 100),
+            tool_call(wake + 600, 600),
+            ev(AgentRunFinished, wake + 610),
+        ];
+        assert_eq!(unattended(&events), [(300, 400), (wake, wake + 610)]);
+    }
+
+    #[test]
+    fn a_tool_call_is_believed_for_two_hours_at_most() {
+        let call = tool_call(10 * 3600, 9 * 3600);
+        let (began, ended) = tool_call_span(&call);
+        assert_eq!(ended - began, MAX_TOOL_CALL_SECS * 1000);
+        // A duration too large for the clock is capped the same way.
+        let mut huge = tool_call(10 * 3600, 0);
+        huge.meta.duration_ms = Some(u64::MAX);
+        let (began, ended) = tool_call_span(&huge);
+        assert_eq!(ended - began, MAX_TOOL_CALL_SECS * 1000);
+        assert_eq!(tool_call_span(&ev(ToolUsed, 5)), (5_000, 5_000));
+        // So a "9-hour call" after a silence leaves the run paused before its last 2 hours.
+        let events = [
+            ev(PromptSubmitted, 0),
+            ev(AgentRunStarted, 0),
+            ev(ToolUsed, 100),
+            call,
+            ev(AgentRunFinished, 10 * 3600 + 10),
+        ];
+        assert_eq!(
+            unattended(&events),
+            [(300, 400), (8 * 3600, 10 * 3600 + 10)]
         );
     }
 
@@ -2282,6 +2416,57 @@ mod tests {
         assert_eq!(out, vec![(H, 1_940, 2_060)]);
     }
 
+    /// An answer to Byte (or a note, or a snapshot) whose text has the keyed hash `hash`.
+    fn checkin(secs: i64, kind: CheckinKind, hash: &str) -> Event {
+        let mut e = text(Event::new(ts(secs), Source::Desktop, CheckinAnswered), 100);
+        e.meta.checkin_kind = Some(kind);
+        e.meta.content_hash = Some(hash.to_string());
+        e
+    }
+
+    #[test]
+    fn an_answer_given_again_within_the_hour_is_a_repeat() {
+        let mut prompt = text(ev(PromptSubmitted, 2_000), 100);
+        prompt.meta.content_hash = Some("p".to_string());
+        let events = [
+            checkin(0, CheckinKind::Question, "a"),
+            checkin(600, CheckinKind::Question, "a"),
+            checkin(700, CheckinKind::Note, "a"),
+            checkin(800, CheckinKind::Question, "b"),
+            checkin(700 + REPEAT_PROMPT_SECS + 1, CheckinKind::Question, "a"),
+            // The prompt you just sent, pasted as the answer.
+            prompt,
+            checkin(2_010, CheckinKind::Question, "p"),
+        ];
+        let repeats = Repeats::new(&events);
+        let flags: Vec<bool> = events.iter().map(|e| repeats.is_repeat(e)).collect();
+        assert_eq!(flags, [false, true, true, false, false, false, true]);
+        // Snapshots have no text: every one hashes the same nothing, and none repeats.
+        let snaps = [
+            checkin(0, CheckinKind::Snapshot, "empty"),
+            checkin(60, CheckinKind::Snapshot, "empty"),
+        ];
+        let repeats = Repeats::new(&snaps);
+        assert!(!repeats.is_repeat(&snaps[1]));
+    }
+
+    #[test]
+    fn a_repeated_answer_only_reaches_a_minute() {
+        // The same 100 character answer pasted every time Byte asks: the second one is a
+        // quick reply, a minute either side, as a repeated prompt is.
+        let mut events = vec![
+            checkin(0, CheckinKind::Question, "same"),
+            checkin(2_000, CheckinKind::Question, "same"),
+        ];
+        events.extend(presence(1_200, 2_400));
+        let out = run_with(&events, &contrib(), FAR);
+        assert_eq!(out, vec![(H, 1_940, 2_060)]);
+        // A fresh answer reaches the whole window after it.
+        events[1] = checkin(2_000, CheckinKind::Question, "new");
+        let out = run_with(&events, &contrib(), FAR);
+        assert_eq!(out.last().map(|&(_, _, e)| e), Some(2_400));
+    }
+
     #[test]
     fn reading_time_follows_the_reply_and_the_changes() {
         let full = Duration::seconds(300);
@@ -2484,11 +2669,114 @@ mod tests {
         );
     }
 
+    /// A WakaTime heartbeat for an edit, as the daemon's endpoint records it.
+    fn heartbeat(secs: i64) -> Event {
+        Event::new(ts(secs), Source::Editor, EditorActivity)
+    }
+
     #[test]
-    fn only_prompts_need_input_near_them() {
-        // Edits, reviews and commits come from tools that see the person act.
-        let events = [ev(EditorActivity, 0), ev(DiffReviewed, 20)];
-        assert_eq!(run_with(&events, &typed_rules(), FAR), vec![(H, 0, 20)]);
+    fn a_heartbeat_with_no_input_near_it_earns_nothing() {
+        // A local script posts an edit heartbeat every 30s for an hour, and nobody touches
+        // the computer.
+        let mut events: Vec<Event> = (0..3_600).step_by(30).map(heartbeat).collect();
+        assert!(run_with(&events, &typed_rules(), FAR).is_empty());
+        // Nor does it help to post heartbeats for moving the cursor as well: they're
+        // `UserActive` too, but only presence vouches for anything.
+        events.extend(
+            (15..3_600)
+                .step_by(30)
+                .map(|t| Event::new(ts(t), Source::Editor, UserActive)),
+        );
+        assert!(run_with(&events, &typed_rules(), FAR).is_empty());
+        // Without the check, the same events earn the whole hour.
+        let unchecked = run_with(&events, &typed_rules().without_prompt_input(), FAR);
+        assert_eq!(total(&unchecked, H), 3_585);
+    }
+
+    #[test]
+    fn a_heartbeat_with_input_near_it_earns_as_before() {
+        // Typing in the editor: presence sees the keys, the plugin sends heartbeats.
+        let mut events: Vec<Event> = (0..=600).step_by(30).map(heartbeat).collect();
+        events.extend(presence(10, 600));
+        let checked = run_with(&events, &typed_rules(), FAR);
+        assert_eq!(checked, vec![(H, 0, 600)]);
+        assert_eq!(
+            checked,
+            run_with(&events, &typed_rules().without_prompt_input(), FAR)
+        );
+        // Input 25s away still vouches for a heartbeat; 26s doesn't.
+        let with_input =
+            |at: i64| run_with(&[ev(UserActive, at), heartbeat(1_000)], &typed_rules(), FAR);
+        assert_eq!(with_input(1_000 - PROMPT_INPUT_SECS), vec![(H, 975, 1_000)]);
+        assert!(with_input(1_000 - PROMPT_INPUT_SECS - 1).is_empty());
+    }
+
+    #[test]
+    fn input_on_another_computer_vouches_for_a_heartbeat() {
+        // The editor runs on the PC (a remote desktop, say) and the keys are pressed on the
+        // laptop, whose presence records them.
+        let events = [
+            (PC, heartbeat(1_000)),
+            (LAPTOP, ev(UserActive, 1_010)),
+            (PC, heartbeat(1_020)),
+        ];
+        assert_eq!(
+            breakdown_tagged(&events, &typed_rules()),
+            vec![(H, 1_000, 1_020)]
+        );
+    }
+
+    #[test]
+    fn every_signal_but_presence_needs_input_near_it() {
+        let answer = |secs| {
+            let mut e = Event::new(ts(secs), Source::Desktop, CheckinAnswered);
+            e.meta.checkin_kind = Some(CheckinKind::Question);
+            text(e, 40)
+        };
+        let signals: [fn(i64) -> Event; 5] = [
+            heartbeat,
+            |t| ev(DiffReviewed, t),
+            answer,
+            |t| Event::new(ts(t), Source::Git, Commit),
+            interrupted,
+        ];
+        for signal in signals {
+            let events = [signal(1_000), signal(1_020)];
+            assert!(
+                run_with(&events, &typed_rules(), FAR).is_empty(),
+                "{:?} counted with nobody there",
+                events[0].kind
+            );
+            // With input from presence in between, the gap counts.
+            let mut events = events.to_vec();
+            events.push(ev(UserActive, 1_010));
+            assert_eq!(
+                run_with(&events, &typed_rules(), FAR),
+                vec![(H, 1_000, 1_020)],
+                "{:?}",
+                events[0].kind
+            );
+        }
+        // Presence is the input, so it needs nothing near it.
+        assert_eq!(
+            run_with(
+                &[ev(UserActive, 0), ev(UserActive, 20)],
+                &typed_rules().without_contribution(),
+                FAR
+            ),
+            vec![(H, 0, 20)]
+        );
+    }
+
+    #[test]
+    fn a_commit_typed_in_the_terminal_counts() {
+        // `git commit` and Enter in the terminal: presence records the key a moment before
+        // the hook fires. A script committing in a loop while you're away earns nothing.
+        let commit = |secs| Event::new(ts(secs), Source::Git, Commit);
+        let looped: Vec<Event> = (0..3_600).step_by(60).map(commit).collect();
+        assert!(run_with(&looped, &typed_rules(), FAR).is_empty());
+        let typed = [ev(UserActive, 997), commit(1_000)];
+        assert_eq!(run_with(&typed, &typed_rules(), FAR), vec![(H, 997, 1_000)]);
     }
 
     #[test]

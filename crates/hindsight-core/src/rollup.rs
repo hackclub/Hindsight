@@ -20,7 +20,7 @@ use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 
 /// Bump when the rollup's shape or rules change, so cached days are recomputed.
-pub const VERSION: i64 = 10;
+pub const VERSION: i64 = 11;
 /// Events from this long before a day go into [`compute`] too, so runs that started before
 /// midnight are complete.
 pub const LOOKBEHIND: Duration = Duration::hours(6);

@@ -11,7 +11,7 @@ Some of it you earn by doing nothing, which is the reason it has the strictest r
 
 ## What counts as a run
 
-A run starts when you send a prompt and ends when the agent stops. Every tool call the agent makes in between (editing a file, running a command, searching) extends it. This works the same for Claude Code, Codex, Copilot, Cursor, Antigravity, Gemini CLI, OpenCode and Zed's agent.
+A run starts when you send a prompt and ends when the agent stops. Every tool call the agent makes in between (editing a file, running a command, searching) extends it. A tool call counts as activity for as long as it ran, up to 2 hours, so a 20-minute build or test run keeps the run going instead of looking like silence. This works the same for Claude Code, Codex, Copilot, Cursor, Antigravity, Gemini CLI, OpenCode and Zed's agent.
 
 Not every run ends cleanly, so Hindsight closes the loose ones:
 
@@ -61,7 +61,7 @@ All your computers are counted together, so an agent on your laptop and one on y
 
 A prompt like "continue" or "ok" is a quick reply. It only keeps time counting for 1 minute either side, not 5. That's how Hindsight stops someone typing "continue" every few minutes to keep a long run going.
 
-The same goes for a prompt you already sent in the last hour. Pasting the same request again doesn't show anything new.
+The same goes for a prompt you already sent in the last hour, or an answer you already gave Byte. Pasting the same request or the same answer again doesn't show anything new.
 
 ## Stopping the agent
 

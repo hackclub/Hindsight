@@ -1010,6 +1010,13 @@ mod tests {
             ))
             .unwrap();
         }
+        // Presence saw the typing; without it the edits wouldn't count.
+        db.insert_event(&Event::new(
+            old + Duration::seconds(15),
+            Source::Daemon,
+            EventKind::UserActive,
+        ))
+        .unwrap();
         let days = local_days(&db, now).unwrap();
         assert_eq!(days.len(), 21);
         assert_eq!(days[0].hand, 30);
