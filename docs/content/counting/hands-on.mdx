@@ -20,6 +20,14 @@ These all count:
 
 The last one is called presence, and it's different from the rest. The others are things you did to the work. Presence only shows you're at the computer. Hindsight needs both (more on that [below](#presence-alone-doesnt-last)).
 
+## Someone has to be at the keyboard
+
+Every sign except presence needs presence near it: keyboard or mouse input in an app where you work with your agent, within 25 seconds before or after. Sending a prompt, typing in your editor, scrolling a diff, writing to Byte and typing `git commit` all come with a key or a click, so you won't notice this rule while you work.
+
+Without someone there, nothing counts. A script that types into your agent's session, posts editor heartbeats to the daemon or makes commits in a loop while nobody's at the computer earns nothing. It doesn't open a window of its own either. The input has to come from presence itself. An editor plugin saying the cursor moved doesn't count, because any program on your computer could say that.
+
+The input can be on another of your computers. If you drive an agent on your desktop from your laptop (over SSH, or with [T3 Code](/tools/t3-code)), the desktop records the prompt and the laptop records your typing, and the prompt counts as typed on the laptop. Both computers need Hindsight, signed in to the same account.
+
 ## The 35-second rule
 
 Two signs less than 35 seconds apart make the time between them hands-on time. Exactly 35 seconds still counts. A longer gap doesn't.
@@ -60,10 +68,10 @@ Not every contribution is worth the same 5 minutes.
 | An edit with 20 or more typed characters | 5 minutes, before and after |
 | A diff review, a file review, your own commit, a snapshot | 5 minutes, before and after |
 | A quick reply: fewer than 20 characters, like "ok" or "continue" | 1 minute, before and after |
-| A prompt you already sent in the last hour (same text) | 1 minute, before and after |
+| A prompt or an answer you already wrote in the last hour (same text) | 1 minute, before and after |
 | Stopping the agent mid-run | 1 minute, before and after |
 
-If you type "continue" every few minutes you'd otherwise keep the clock going forever, so a short reply only buys a minute. Sending the same prompt again shows no new thought, so it's treated the same way. Stopping the agent (Esc in Claude Code) is a single key, so it's a quick reply too, but it also shows you were watching closely enough to see it go wrong.
+If you type "continue" every few minutes you'd otherwise keep the clock going forever, so a short reply only buys a minute. Sending the same prompt again shows no new thought, and neither does pasting the same answer every time Byte asks (or pasting your last prompt as the answer), so those are treated the same way. Stopping the agent (Esc in Claude Code) is a single key, so it's a quick reply too, but it also shows you were watching closely enough to see it go wrong.
 
 For edits, only the characters you typed count. If you pasted most of what changed, or a completion or the agent wrote it, those characters don't add up to 20. Prompts are judged by their whole length, since Hindsight can't tell typed from pasted in a terminal.
 
@@ -73,9 +81,7 @@ The 5 minutes is also a default that the server sets.
 
 Writing a long prompt takes time, and that time is hands-on even if another agent is busy while you write. Hindsight assumes you write 3 characters a second, so a 300-character prompt gives you the 100 seconds before you sent it. It reaches back at least a minute and at most 5.
 
-A prompt only counts if the computer saw keyboard or mouse input in your agent's app within 25 seconds of it, before or after. A script that types into your agent's session while nobody's at the computer earns nothing, and it doesn't open a window of its own either.
-
-The input can be on another of your computers. If you drive an agent on your desktop from your laptop (over SSH, or with [T3 Code](/tools/t3-code)), the desktop records the prompt and the laptop records your typing, and the prompt counts as typed on the laptop. Both computers need Hindsight, signed in to the same account.
+Like everything else, a prompt only counts with [input near it](#someone-has-to-be-at-the-keyboard).
 
 ## Reviewing diffs
 
@@ -89,9 +95,13 @@ A git `post-commit` hook records each commit. Your own commits count as a contri
 
 Commits replayed by a rebase don't count either. Each one was recorded when it was first made.
 
+The hook fires the moment the commit is made, right after you press Enter on `git commit` or click your editor's commit button, so the commit has your input next to it. A commit made while nobody's at the computer, by a script or a scheduled job, doesn't count. The same goes for one made in a git app that isn't on the [presence list](#where-presence-is-recorded), unless you add that app.
+
 ## Editors without the extension
 
 An editor with a WakaTime-compatible plugin can point at the daemon too. A save, or lines you changed, counts as an edit. Opening a file or moving the cursor is presence only, so clicking through files doesn't earn anything. Heartbeats for AI-written code are dropped. These plugins can't say how much you typed, so an edit from one reaches the full 5 minutes.
+
+A heartbeat only counts with [input near it](#someone-has-to-be-at-the-keyboard), so the editor has to be on the [presence list](#where-presence-is-recorded). If yours isn't, add it with `HINDSIGHT_AGENT_APPS`, or its edits won't count.
 
 ## What about the time between?
 

@@ -69,7 +69,7 @@ These are the defaults. The pages in this section explain each one.
 | Time counts within this long of something you did | 5 minutes, before and after |
 | A quick reply ("ok", "continue", under 20 typed characters) | 1 minute, before and after |
 | A glance at another app | up to 15 seconds |
-| A prompt you already sent in the last hour | counts as a quick reply |
+| A prompt or an answer to Byte you already wrote in the last hour | counts as a quick reply |
 | Agent run with no activity ends | 5 minutes after its last activity |
 | Agent run silent for longer than this pauses | 15 minutes |
 | Reading what a finished run wrote | 30 seconds to 5 minutes |
@@ -83,7 +83,7 @@ Some things the server does to keep that honest:
 - Events are chained together with hashes, so history can't be rewritten after it's uploaded.
 - Every upload gets a receipt stamped with the server's clock. An event recorded after a receipt can't be dated more than 20 minutes before it, or it earns nothing.
 - An event dated more than 5 minutes after it reached the server earns nothing, since an event can only be reported after it happens.
-- A prompt only counts if keyboard or mouse input was recorded near it, so a script typing into your agent while you're away earns nothing.
+- A prompt, an edit, a review, an answer to Byte or a commit only counts if keyboard or mouse input was recorded near it, so a script typing into your agent, posting editor heartbeats or committing while you're away earns nothing.
 - The same event uploaded from two computers counts once, and your computers are counted together, so two machines can't double your hours.
 - When a release changes the rules, the server recomputes everyone's history under the new ones.
 

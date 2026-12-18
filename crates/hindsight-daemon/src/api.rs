@@ -989,6 +989,32 @@ mod tests {
         (router, db)
     }
 
+    #[test]
+    fn an_answer_to_byte_is_hashed_the_way_a_prompt_is() {
+        // The server tells a repeated answer by its hash, as it does a repeated prompt: the
+        // same keyed hash a prompt of the same text gets, never the text itself in its place.
+        let db = Db::open_in_memory().unwrap();
+        let checkin = |kind, text| {
+            checkin_event(&db, kind, text).unwrap_or_else(|_| panic!("{text:?} was refused"))
+        };
+        let answer = checkin(CheckinKind::Question, "fixing the login test");
+        let again = checkin(CheckinKind::Question, "fixing the login test");
+        let note = checkin(CheckinKind::Note, "something else entirely");
+        let prompt = db
+            .hasher()
+            .unwrap()
+            .prompt_meta("fixing the login test", None);
+        let hash = answer
+            .meta
+            .content_hash
+            .clone()
+            .expect("answers carry a hash");
+        assert_eq!(Some(&hash), prompt.content_hash.as_ref());
+        assert_eq!(again.meta.content_hash, Some(hash.clone()));
+        assert_ne!(note.meta.content_hash, Some(hash.clone()));
+        assert!(!hash.contains("login"), "{hash}");
+    }
+
     fn req(method: &str, uri: &str, auth: Option<&str>, body: &str) -> Request<Body> {
         let mut b = Request::builder().method(method).uri(uri);
         if let Some(a) = auth {
