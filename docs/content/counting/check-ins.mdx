@@ -13,14 +13,14 @@ The point is simple. Someone following along can say what the agent is up to. So
 
 Byte speaks only when all of these are true:
 
-- An agent run is going.
+- An agent run is going. With several agents, any one still working counts, even after another finishes.
 - You did something to the work earlier (a prompt, an edit, a review, an answer), and the time that bought you is about to run out.
 - You haven't snoozed him.
 - He hasn't already asked since your last contribution.
 
 "About to run out" means the last 2 minutes. With the default 5 minutes of reach, he asks 3 to 5 minutes after your last contribution. After a quick reply like "continue", which only buys a minute, he asks in its last 30 seconds.
 
-The desktop app asks the daemon every 20 seconds, so he can take up to that long to show up. If you keep prompting or editing, the time never gets low and he stays out of your way.
+The desktop app asks the daemon every 20 seconds, so he can take up to that long to show up. If you keep prompting or editing, the time never gets low and he stays out of your way. That's true across agents too: switching between sessions and prompting them keeps him away.
 
 He asks at most once per contribution, so he doesn't pop up every time you glance away.
 
