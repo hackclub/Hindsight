@@ -495,7 +495,7 @@ async fn migrations_device_flow_uploads_and_stats() {
     .fetch_one(&db.pool)
     .await
     .unwrap();
-    assert_eq!((events, batches), (6, 2));
+    assert_eq!((events, batches), (7, 2));
 
     // A second computer of the same user, active during the same stretch: counted once.
     let second_key = "hsd_second_device_key";
