@@ -1,8 +1,7 @@
 //! Local HTTP API. Bound to 127.0.0.1 only and protected by the token file.
 //!
-//! Native routes live under `/v1`; the WakaTime-compatible routes live under
-//! `/api/v1/users/current/...` so editor plugins can use `api_url = http://127.0.0.1:5292/api`
-//! and the contents of `local-token` as their API key.
+//! Routes live under `/v1`. Clients send the contents of `local-token` as
+//! `Authorization: Bearer <token>`.
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -14,8 +13,6 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use base64::engine::general_purpose::STANDARD;
-use base64::Engine;
 use chrono::{Duration, Utc};
 use hindsight_core::api::{
     ByteNextResponse, ByteQuestion, CheckinRequest, DaemonStatus, NoteRequest, Recap, SnoozeRequest,
@@ -27,7 +24,7 @@ use uuid::Uuid;
 use crate::config::{Config, Device};
 use crate::db::Db;
 use crate::history::{self, HistoryPayload, Settings};
-use crate::{account, byte, editor, git, pictures, recap, sync, wakatime};
+use crate::{account, byte, editor, git, pictures, recap, sync};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -93,7 +90,6 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/logout", post(post_logout))
         .route("/v1/sync", post(post_sync))
         .route("/v1/shutdown", post(post_shutdown))
-        .merge(wakatime::routes())
         .merge(crate::profile::routes())
         .layer(middleware::from_fn_with_state(state.clone(), auth))
         .with_state(state)
@@ -111,27 +107,12 @@ fn ct_eq(a: &str, b: &str) -> bool {
         == 0
 }
 
-/// Accepts `Authorization: Bearer <token>` and WakaTime's `Authorization: Basic base64(<token>)`.
+/// Accepts `Authorization: Bearer <token>`, nothing else. (Basic auth was only ever for
+/// WakaTime plugins, which the daemon no longer takes heartbeats from.)
 pub fn check_auth(header_value: &str, token: &str) -> bool {
-    if let Some(t) = header_value.strip_prefix("Bearer ") {
-        return ct_eq(t.trim(), token);
-    }
-    if let Some(b) = header_value.strip_prefix("Basic ") {
-        let Ok(raw) = STANDARD.decode(b.trim()) else {
-            return false;
-        };
-        let Ok(decoded) = String::from_utf8(raw) else {
-            return false;
-        };
-        // wakatime-cli sends the bare key; generic clients may send `user:key` or `key:`.
-        let candidate = match decoded.split_once(':') {
-            Some((_, pass)) if !pass.is_empty() => pass,
-            Some((user, _)) => user,
-            None => decoded.as_str(),
-        };
-        return ct_eq(candidate, token);
-    }
-    false
+    header_value
+        .strip_prefix("Bearer ")
+        .is_some_and(|t| ct_eq(t.trim(), token))
 }
 
 async fn auth(State(state): State<AppState>, req: Request, next: Next) -> Response {
@@ -720,12 +701,9 @@ async fn get_connections(State(s): State<AppState>) -> ApiResult<Vec<Connection>
         Some(&Source::gemini_cli()),
     )?;
     let gemini_cli_hooks = gemini_cli_hooks_installed();
-    // From the Hindsight extension, or a WakaTime plugin (whose heartbeats that aren't
-    // edits are stored as presence, see `wakatime`).
-    let editor_seen = s.db.last_event_ts(
-        &["editor_activity", "diff_reviewed", "user_active"],
-        Some(&Source::Editor),
-    )?;
+    // From the Hindsight extension.
+    let editor_seen =
+        s.db.last_event_ts(&["editor_activity", "diff_reviewed"], Some(&Source::Editor))?;
     let commit_seen = s.db.last_event_ts(&["commit"], None)?;
 
     let repos = s.db.repos()?;
@@ -1026,26 +1004,17 @@ mod tests {
     }
 
     #[test]
-    fn auth_accepts_bearer_and_basic() {
+    fn auth_accepts_only_the_bearer_token() {
+        use base64::engine::general_purpose::STANDARD;
+        use base64::Engine;
         assert!(check_auth(&format!("Bearer {TOKEN}"), TOKEN));
-        assert!(check_auth(
+        assert!(!check_auth("Bearer nope", TOKEN));
+        // The right token the way WakaTime plugins sent it is refused: they're not
+        // supported any more.
+        assert!(!check_auth(
             &format!("Basic {}", STANDARD.encode(TOKEN)),
             TOKEN
         ));
-        assert!(check_auth(
-            &format!("Basic {}", STANDARD.encode(format!("{TOKEN}:"))),
-            TOKEN
-        ));
-        assert!(check_auth(
-            &format!("Basic {}", STANDARD.encode(format!("u:{TOKEN}"))),
-            TOKEN
-        ));
-        assert!(!check_auth("Bearer nope", TOKEN));
-        assert!(!check_auth(
-            &format!("Basic {}", STANDARD.encode("nope")),
-            TOKEN
-        ));
-        assert!(!check_auth("Basic !!!", TOKEN));
         assert!(!check_auth("", TOKEN));
     }
 
@@ -1143,12 +1112,19 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn wakatime_routes_are_authenticated() {
-        let r = app()
-            .oneshot(req("POST", "/api/v1/users/current/heartbeats", None, "{}"))
-            .await
-            .unwrap();
-        assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
+    async fn wakatime_heartbeats_are_not_taken() {
+        // Even with the right token, the old heartbeat routes are gone.
+        let auth = format!("Bearer {TOKEN}");
+        for path in [
+            "/api/v1/users/current/heartbeats",
+            "/api/v1/users/current/heartbeats.bulk",
+        ] {
+            let r = app()
+                .oneshot(req("POST", path, Some(&auth), "{}"))
+                .await
+                .unwrap();
+            assert_eq!(r.status(), StatusCode::NOT_FOUND, "{path}");
+        }
     }
 
     #[tokio::test]

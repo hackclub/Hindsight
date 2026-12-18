@@ -11,7 +11,7 @@
 //! A prompt, an edit, a review, an answer to Byte or a commit is only a human signal if
 //! one of your computers recorded keyboard or mouse input in an agent app (presence, see
 //! [`is_os_input`]) within [`PROMPT_INPUT_SECS`] of it: a script typing into the agent's
-//! session, or posting editor heartbeats to the daemon, while nobody is at the computer
+//! session, or posting editor events to the daemon, while nobody is at the computer
 //! earns nothing. Usually that's the signal's own computer; when you drive an agent on one
 //! computer from another (SSH, or a remote client such as T3 Code), it's the one you typed
 //! on. Presence itself needs no such check: it *is* the input.
@@ -61,9 +61,9 @@
 //!   the clock running by typing "continue" every few minutes. So does a prompt or an
 //!   answer you had already written within [`REPEAT_PROMPT_SECS`] ([`Repeats`]). An edit
 //!   that says how much was typed (from the Hindsight editor extension) is judged the same
-//!   way, so tapping a key now and then doesn't either. A prompt or an answer to Byte reaches back only as
-//!   long as writing it takes ([`COMPOSE_CHARS_PER_SEC`]), and that time is Hands-on even
-//!   while an agent works. See [`contribution_span`].
+//!   way, so tapping a key now and then doesn't either. A prompt or an answer to Byte
+//!   reaches back only as long as writing it takes ([`COMPOSE_CHARS_PER_SEC`]), and that
+//!   time is Hands-on even while an agent works. See [`contribution_span`].
 //! * **Reading**: when an agent run finishes, reading its result counts for a while even
 //!   without a contribution, for as long as the result takes to read: the text it showed at
 //!   [`READ_CHARS_PER_SEC`] and the lines it changed at [`READ_LINES_PER_SEC`], at least
@@ -264,9 +264,10 @@ impl<'a> Repeats<'a> {
 
 /// A prompt, an answer to Byte or an edit with too little typed text to show much thought.
 /// Text of unknown length gets the benefit of the doubt; a snapshot isn't text at all, and
-/// an edit is only judged when it says how much of it was typed (WakaTime heartbeats
-/// don't). Stopping the agent is a single key, so it's always a quick reply: it shows you
-/// were watching, and what you do next (usually a prompt) shows the thought.
+/// an edit is only judged when it says how much of it was typed (old extensions, and the
+/// WakaTime heartbeats the daemon once took, don't). Stopping the agent is a single key, so
+/// it's always a quick reply: it shows you were watching, and what you do next (usually a
+/// prompt) shows the thought.
 pub(crate) fn is_quick_reply(e: &Event) -> bool {
     if e.is_interrupt() {
         return true;
@@ -295,9 +296,9 @@ pub(crate) fn is_quick_reply(e: &Event) -> bool {
 }
 
 /// Keyboard or mouse input the OS reported while an agent app was focused: presence, which
-/// only the daemon records. Other `UserActive` events (a WakaTime heartbeat for moving the
-/// cursor) show someone is there too, but come from a local endpoint any program can post
-/// to, so they can't vouch for anything else.
+/// only the daemon records. A `UserActive` event from anywhere else (the daemon's local
+/// event endpoint, or a WakaTime heartbeat for moving the cursor in older history) came
+/// from something any program could send, so it can't vouch for anything.
 pub fn is_os_input(e: &Event) -> bool {
     e.kind == EventKind::UserActive && e.source == Source::Daemon
 }
@@ -634,15 +635,15 @@ fn analyze(events: &[(Device, &Event)], cfg: &AttentionConfig, now: DateTime<Utc
 
     // --- signals nobody gave: no input near them -----------------------------------------
     // A script can type into an agent's session (or a terminal multiplexer can) while
-    // nobody is at the computer, and any local program can post editor heartbeats to the
-    // daemon's WakaTime endpoint or run `git commit`. Such a signal is no human signal at
+    // nobody is at the computer, and any local program can post editor events to the
+    // daemon's local API or run `git commit`. Such a signal is no human signal at
     // all, like a prompt handed to a headless agent. So every human signal but presence
     // needs input from presence near it. Each of them follows a key or a click in an agent
     // app: the key that sends a prompt, typing in the editor, scrolling a diff, writing to
     // Byte (Hindsight's own window counts as an agent app), and `git commit` typed in a
     // terminal or the editor's commit button, since the `post-commit` hook fires the moment
-    // the commit is made. Only presence vouches: a WakaTime heartbeat for moving the cursor
-    // is also `UserActive`, and a script that can post one edit can post that too.
+    // the commit is made. Only presence vouches: a script that can post an edit to the
+    // daemon can post a `UserActive` alongside it too.
     //
     // The input may be on another of your devices: an agent on your desktop driven from
     // your laptop (an SSH session, or a remote client such as T3 Code) records the prompt on
@@ -2669,19 +2670,18 @@ mod tests {
         );
     }
 
-    /// A WakaTime heartbeat for an edit, as the daemon's endpoint records it.
-    fn heartbeat(secs: i64) -> Event {
+    /// An edit from an editor, which can say nothing about how much was typed.
+    fn edit(secs: i64) -> Event {
         Event::new(ts(secs), Source::Editor, EditorActivity)
     }
 
     #[test]
-    fn a_heartbeat_with_no_input_near_it_earns_nothing() {
-        // A local script posts an edit heartbeat every 30s for an hour, and nobody touches
-        // the computer.
-        let mut events: Vec<Event> = (0..3_600).step_by(30).map(heartbeat).collect();
+    fn an_edit_with_no_input_near_it_earns_nothing() {
+        // A local script posts an edit to the daemon every 30s for an hour, and nobody
+        // touches the computer.
+        let mut events: Vec<Event> = (0..3_600).step_by(30).map(edit).collect();
         assert!(run_with(&events, &typed_rules(), FAR).is_empty());
-        // Nor does it help to post heartbeats for moving the cursor as well: they're
-        // `UserActive` too, but only presence vouches for anything.
+        // Nor does it help to post input of its own as well: only presence vouches.
         events.extend(
             (15..3_600)
                 .step_by(30)
@@ -2694,9 +2694,9 @@ mod tests {
     }
 
     #[test]
-    fn a_heartbeat_with_input_near_it_earns_as_before() {
-        // Typing in the editor: presence sees the keys, the plugin sends heartbeats.
-        let mut events: Vec<Event> = (0..=600).step_by(30).map(heartbeat).collect();
+    fn an_edit_with_input_near_it_earns_as_before() {
+        // Typing in the editor: presence sees the keys, the editor sends edits.
+        let mut events: Vec<Event> = (0..=600).step_by(30).map(edit).collect();
         events.extend(presence(10, 600));
         let checked = run_with(&events, &typed_rules(), FAR);
         assert_eq!(checked, vec![(H, 0, 600)]);
@@ -2704,21 +2704,21 @@ mod tests {
             checked,
             run_with(&events, &typed_rules().without_prompt_input(), FAR)
         );
-        // Input 25s away still vouches for a heartbeat; 26s doesn't.
+        // Input 25s away still vouches for an edit; 26s doesn't.
         let with_input =
-            |at: i64| run_with(&[ev(UserActive, at), heartbeat(1_000)], &typed_rules(), FAR);
+            |at: i64| run_with(&[ev(UserActive, at), edit(1_000)], &typed_rules(), FAR);
         assert_eq!(with_input(1_000 - PROMPT_INPUT_SECS), vec![(H, 975, 1_000)]);
         assert!(with_input(1_000 - PROMPT_INPUT_SECS - 1).is_empty());
     }
 
     #[test]
-    fn input_on_another_computer_vouches_for_a_heartbeat() {
+    fn input_on_another_computer_vouches_for_an_edit() {
         // The editor runs on the PC (a remote desktop, say) and the keys are pressed on the
         // laptop, whose presence records them.
         let events = [
-            (PC, heartbeat(1_000)),
+            (PC, edit(1_000)),
             (LAPTOP, ev(UserActive, 1_010)),
-            (PC, heartbeat(1_020)),
+            (PC, edit(1_020)),
         ];
         assert_eq!(
             breakdown_tagged(&events, &typed_rules()),
@@ -2734,7 +2734,7 @@ mod tests {
             text(e, 40)
         };
         let signals: [fn(i64) -> Event; 5] = [
-            heartbeat,
+            edit,
             |t| ev(DiffReviewed, t),
             answer,
             |t| Event::new(ts(t), Source::Git, Commit),

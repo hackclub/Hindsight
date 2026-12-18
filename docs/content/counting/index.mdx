@@ -83,7 +83,7 @@ Some things the server does to keep that honest:
 - Events are chained together with hashes, so history can't be rewritten after it's uploaded.
 - Every upload gets a receipt stamped with the server's clock. An event recorded after a receipt can't be dated more than 20 minutes before it, or it earns nothing.
 - An event dated more than 5 minutes after it reached the server earns nothing, since an event can only be reported after it happens.
-- A prompt, an edit, a review, an answer to Byte or a commit only counts if keyboard or mouse input was recorded near it, so a script typing into your agent, posting editor heartbeats or committing while you're away earns nothing.
+- A prompt, an edit, a review, an answer to Byte or a commit only counts if keyboard or mouse input was recorded near it, so a script typing into your agent, posting edits or committing while you're away earns nothing.
 - The same event uploaded from two computers counts once, and your computers are counted together, so two machines can't double your hours.
 - When a release changes the rules, the server recomputes everyone's history under the new ones.
 

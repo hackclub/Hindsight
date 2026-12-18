@@ -352,7 +352,8 @@ fn min_some(a: Option<i64>, b: Option<i64>) -> Option<i64> {
 fn tool_label(source: &Source) -> String {
     match source {
         Source::ClaudeCode => "Claude Code".into(),
-        // An editor plugin that didn't say which editor (WakaTime, older extensions).
+        // An editor event that didn't say which editor (older extensions, or WakaTime heartbeats
+        // the daemon once took).
         Source::Editor => "Editor".into(),
         Source::Browser => "Browser".into(),
         Source::Desktop => "Byte".into(),
