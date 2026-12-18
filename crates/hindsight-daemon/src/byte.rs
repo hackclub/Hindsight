@@ -11,6 +11,8 @@
 //! Byte's cadence is deliberately separate from the (much shorter) attention window, so it
 //! doesn't pop up every time you glance away from the agent.
 
+use std::collections::HashMap;
+
 use chrono::{DateTime, Duration, Utc};
 use hindsight_core::attention::{contribution_span, Repeats};
 use hindsight_core::{Event, EventKind};
@@ -31,17 +33,26 @@ pub struct Context {
     pub last_asked: Option<DateTime<Utc>>,
 }
 
-/// An agent run is considered active when its latest activity is newer than the latest
-/// `AgentRunFinished` and recent enough that it can still be credited.
+/// An agent run is considered active when, in some session, the latest activity is newer
+/// than that session's latest `AgentRunFinished` and recent enough that it can still be
+/// credited. Judged per session: one agent finishing says nothing about another one still
+/// working next to it.
 pub fn run_active(events: &[Event], now: DateTime<Utc>, window: Duration) -> bool {
-    let latest =
-        |pred: fn(EventKind) -> bool| events.iter().filter(|e| pred(e.kind)).map(|e| e.ts).max();
-    let activity = latest(|k| matches!(k, EventKind::AgentRunStarted | EventKind::ToolUsed));
-    let finished = latest(|k| k == EventKind::AgentRunFinished);
-    match activity {
-        Some(a) => finished.is_none_or(|f| a > f) && now - a <= window * 2,
-        None => false,
+    // Per session: (latest activity, latest finish).
+    type Latest = (Option<DateTime<Utc>>, Option<DateTime<Utc>>);
+    let mut sessions: HashMap<&Option<String>, Latest> = HashMap::new();
+    for e in events {
+        let (activity, finished) = sessions.entry(&e.meta.session_hash).or_default();
+        let slot = match e.kind {
+            EventKind::AgentRunStarted | EventKind::ToolUsed => activity,
+            EventKind::AgentRunFinished => finished,
+            _ => continue,
+        };
+        *slot = (*slot).max(Some(e.ts));
     }
+    sessions.values().any(|&(activity, finished)| {
+        activity.is_some_and(|a| finished.is_none_or(|f| a > f) && now - a <= window * 2)
+    })
 }
 
 /// How long your contributions keep time counting.
@@ -288,6 +299,48 @@ mod tests {
         assert!(run_active(&restarted, ts(100), w));
         // Stale: dangling run with no activity for > 2 windows.
         assert!(!run_active(&started, ts(100_000), w));
+    }
+
+    fn in_session(mut e: Event, session: &str) -> Event {
+        e.meta.session_hash = Some(session.into());
+        e
+    }
+
+    #[test]
+    fn one_agent_finishing_leaves_the_other_running() {
+        let w = Duration::minutes(5);
+        // A starts a long build at 0 (no tool call until it's done); B finishes at 50.
+        let mut events = vec![
+            in_session(ev(EventKind::AgentRunStarted, 0), "a"),
+            in_session(ev(EventKind::AgentRunStarted, 10), "b"),
+            in_session(ev(EventKind::AgentRunFinished, 50), "b"),
+        ];
+        assert!(run_active(&events, ts(100), w));
+        events.push(in_session(ev(EventKind::AgentRunFinished, 60), "a"));
+        assert!(!run_active(&events, ts(100), w));
+    }
+
+    #[test]
+    fn prompting_another_session_keeps_byte_quiet() {
+        // A real prompt to agent A at 0, then you switch to agent B and prompt it at 150.
+        let events = [
+            in_session(prompt(0, 60), "a"),
+            in_session(ev(EventKind::AgentRunStarted, 0), "a"),
+            in_session(prompt(150, 60), "b"),
+            in_session(ev(EventKind::AgentRunStarted, 150), "b"),
+        ];
+        let at = |now: i64| {
+            should_ask(&Context {
+                now: ts(now),
+                credit: credit(&events, Duration::minutes(5)),
+                run_active: run_active(&events, ts(now), Duration::minutes(5)),
+                ..ctx(0, None)
+            })
+        };
+        // A alone would have had Byte ask from 180; B's prompt pushes that to 330.
+        assert!(!at(200));
+        assert!(!at(329));
+        assert!(at(330));
     }
 
     #[test]
