@@ -178,17 +178,18 @@ fn listen(state: Arc<Mutex<IdleState>>) -> Result<()> {
     }
 }
 
-/// What tells us about idle time, kept for as long as we listen.
+/// Which protocol tells us about idle time. The notification object itself needn't be
+/// kept: dropping a proxy doesn't destroy it, and its events keep coming to [`Listener`].
 enum Watching {
-    Standard(ExtIdleNotificationV1),
-    Kde(OrgKdeKwinIdleTimeout),
+    Standard,
+    Kde,
 }
 
 impl Watching {
     fn name(&self) -> &'static str {
         match self {
-            Watching::Standard(_) => "ext-idle-notify-v1",
-            Watching::Kde(_) => "org_kde_kwin_idle",
+            Watching::Standard => "ext-idle-notify-v1",
+            Watching::Kde => "org_kde_kwin_idle",
         }
     }
 }
@@ -212,17 +213,18 @@ fn watch(
     if let Ok(notifier) = globals.bind::<ExtIdleNotifierV1, _, _>(qh, 1..=2, ()) {
         // Version 2 can ignore idle inhibitors: a playing video keeps the screen on, but it
         // isn't someone at the keyboard.
-        let notification = if notifier.version() >= 2 {
-            notifier.get_input_idle_notification(timeout, seat, qh, ())
+        if notifier.version() >= 2 {
+            notifier.get_input_idle_notification(timeout, seat, qh, ());
         } else {
-            notifier.get_idle_notification(timeout, seat, qh, ())
-        };
-        return Ok(Watching::Standard(notification));
+            notifier.get_idle_notification(timeout, seat, qh, ());
+        }
+        return Ok(Watching::Standard);
     }
     let kde: OrgKdeKwinIdle = globals
         .bind(qh, 1..=1, ())
         .context("the compositor offers neither ext-idle-notify-v1 nor org_kde_kwin_idle")?;
-    Ok(Watching::Kde(kde.get_idle_timeout(seat, timeout, qh, ())))
+    kde.get_idle_timeout(seat, timeout, qh, ());
+    Ok(Watching::Kde)
 }
 
 struct Listener {
