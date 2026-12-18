@@ -306,11 +306,17 @@ async fn migrations_device_flow_uploads_and_stats() {
     //   35   the window closes
     //   45   the agent finishes
     //   50   you scroll (15s after the window closed: confirms 0..35 as Watching)
+    //   75   you type your answer to Byte (presence sees it)
     //   80   you answer Byte
     // => Hands-on 50..80 = 30, Watching 0..35 = 35, Unattended 35..45 = 10, 1 check-in.
     let t0 = chrono::DateTime::from_timestamp(minute_ago(30), 0).unwrap();
+    // Input and focus come from presence, the daemon's; the rest from Claude Code.
     let at = |secs: i64, kind: EventKind| {
-        Event::new(t0 + Duration::seconds(secs), Source::ClaudeCode, kind)
+        let source = match kind {
+            EventKind::UserActive | EventKind::FocusLost => Source::Daemon,
+            _ => Source::ClaudeCode,
+        };
+        Event::new(t0 + Duration::seconds(secs), source, kind)
             .with_project(Some("hindsight".into()))
     };
     let batch1 = Batch::seal(
@@ -328,7 +334,15 @@ async fn migrations_device_flow_uploads_and_stats() {
     let mut answer = at(80, EventKind::CheckinAnswered);
     answer.meta.checkin_kind = Some(CheckinKind::Question);
     answer.meta.checkin_text = Some("fixing the sync loop".into());
-    let batch2 = Batch::seal(2, batch1.hash, vec![at(50, EventKind::UserActive), answer]);
+    let batch2 = Batch::seal(
+        2,
+        batch1.hash,
+        vec![
+            at(50, EventKind::UserActive),
+            at(75, EventKind::UserActive),
+            answer,
+        ],
+    );
     let upload = |batches: &[&Batch]| {
         json!({
             "schema_version": 1,
@@ -955,16 +969,18 @@ async fn forged_events_are_accepted_but_never_credited() {
         let body = json!({"schema_version": 1, "batches": [WireBatch::from(&batch)]});
         (batch.hash, body)
     };
-    // Five minutes of editing, one edit every 20 seconds, starting at `from`.
+    // Five minutes of editing starting at `from`, an event every 20 seconds: an edit, then
+    // presence seeing the typing, and so on. Without input near them edits don't count.
     let editing = |from: chrono::DateTime<Utc>| -> Vec<Event> {
         (0..16)
             .map(|i| {
-                Event::new(
-                    from + Duration::seconds(20 * i),
-                    Source::Editor,
-                    EventKind::EditorActivity,
-                )
-                .with_project(Some("farm".into()))
+                let (source, kind) = if i % 2 == 0 {
+                    (Source::Editor, EventKind::EditorActivity)
+                } else {
+                    (Source::Daemon, EventKind::UserActive)
+                };
+                Event::new(from + Duration::seconds(20 * i), source, kind)
+                    .with_project(Some("farm".into()))
             })
             .collect()
     };
