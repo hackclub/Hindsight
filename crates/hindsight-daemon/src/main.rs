@@ -41,7 +41,6 @@ mod recap;
 mod review;
 mod sync;
 mod typing;
-mod wakatime;
 mod watchdog;
 mod zed_agent;
 
