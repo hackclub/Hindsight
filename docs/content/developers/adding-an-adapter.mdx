@@ -18,7 +18,7 @@ Pick the one the tool already makes easy.
 | `POST /v1/events` on the local API | Anything else | You can build whole events yourself. |
 | The daemon as a language server (`hindsight-daemon lsp`) | Zed, Neovim, Vim, Sublime Text, JetBrains IDEs | The tool speaks the Language Server Protocol, or its plugins can watch edits and pass them on. |
 
-The daemon also answers WakaTime and Hackatime heartbeats, so old plugins can point at it, and it reads Zed's own agent threads off disk since Zed's agent has no hooks.
+The daemon also reads Zed's own agent threads off disk, since Zed's agent has no hooks.
 
 ## What an event looks like
 
@@ -99,7 +99,7 @@ If the tool's payloads look different from Claude Code's, translate them in the 
 
 ## The local API route
 
-The daemon's API listens on `127.0.0.1:5292` only. Authenticate with the contents of the `local-token` file in the data directory, as `Authorization: Bearer <token>`. The WakaTime routes also take HTTP Basic with the token as the key.
+The daemon's API listens on `127.0.0.1:5292` only. Authenticate with the contents of the `local-token` file in the data directory, as `Authorization: Bearer <token>`.
 
 `POST /v1/editor` takes an array of up to 200 reports. The extension says what happened and exactly how much of it:
 
