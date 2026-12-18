@@ -6,10 +6,10 @@
 //! |----------------|----------------------------------------|--------------------------------------|
 //! | X11            | XScreenSaver (GNOME: Mutter's monitor) | `_NET_ACTIVE_WINDOW`                 |
 //! | GNOME, Wayland | Mutter's idle monitor over D-Bus       | GNOME Shell's introspection, which GNOME only allows after `gsettings set org.gnome.shell introspect true`; unknown until then |
-//! | KDE, Wayland   | `ext-idle-notify-v1`                   | a small KWin script that reports focus changes over D-Bus |
+//! | KDE, Wayland   | `ext-idle-notify-v1`, else `org_kde_kwin_idle` (before Plasma 5.27) | a small KWin script that reports focus changes over D-Bus |
 //! | Hyprland       | `ext-idle-notify-v1`                   | Hyprland's IPC socket                |
-//! | Sway           | `ext-idle-notify-v1`                   | Sway's IPC socket                    |
-//! | other Wayland  | `ext-idle-notify-v1`, if offered       | unknown                              |
+//! | Sway           | `ext-idle-notify-v1`, else `org_kde_kwin_idle` (before 1.8) | Sway's IPC socket                    |
+//! | other Wayland  | `ext-idle-notify-v1` or `org_kde_kwin_idle`, if offered | unknown                              |
 //!
 //! Under Wayland X11 is never asked: XWayland only sees X11 apps, so a native Wayland
 //! terminal would look unfocused and its typing would not count as input.

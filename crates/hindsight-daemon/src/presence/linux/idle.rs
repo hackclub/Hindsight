@@ -4,12 +4,16 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
-use wayland_client::globals::{registry_queue_init, GlobalListContents};
+use wayland_client::globals::{registry_queue_init, GlobalList, GlobalListContents};
 use wayland_client::protocol::{wl_registry, wl_seat};
 use wayland_client::{delegate_noop, Connection, Dispatch, Proxy, QueueHandle};
 use wayland_protocols::ext::idle_notify::v1::client::{
     ext_idle_notification_v1::{self, ExtIdleNotificationV1},
     ext_idle_notifier_v1::ExtIdleNotifierV1,
+};
+use wayland_protocols_plasma::idle::client::{
+    org_kde_kwin_idle::OrgKdeKwinIdle,
+    org_kde_kwin_idle_timeout::{self, OrgKdeKwinIdleTimeout},
 };
 
 use super::{call, IdleKind, Session, Warned, X11};
@@ -88,9 +92,10 @@ async fn mutter(bus: &zbus::Connection) -> Result<Duration> {
 /// input. Short, so the moment of the last input is known to within a second.
 const NOTIFY_AFTER: Duration = Duration::from_secs(1);
 
-/// `ext-idle-notify-v1`, the Wayland protocol for idle time (KWin, Sway, Hyprland, other
-/// wlroots compositors). It only says when you go idle and come back, so a thread listens
-/// and keeps the time it last went idle.
+/// Idle time from the Wayland compositor: `ext-idle-notify-v1`, the standard protocol (KWin,
+/// Sway, Hyprland, other wlroots compositors), or where a compositor predates it, KDE's
+/// older `org_kde_kwin_idle` (see [`watch`]). Both only say when you go idle and come back,
+/// so a thread listens and keeps the time it last went idle.
 struct WaylandIdle {
     state: Arc<Mutex<IdleState>>,
 }
@@ -102,6 +107,14 @@ struct IdleState {
     /// When the compositor last said idle, unless input came since. Wall-clock time, so a
     /// suspend in between counts as idle.
     idle_since: Option<SystemTime>,
+}
+
+impl IdleState {
+    /// The compositor said you went idle (`true`) or came back (`false`), at `now`. Both
+    /// protocols say the same two things.
+    fn went(&mut self, idle: bool, now: SystemTime) {
+        self.idle_since = idle.then_some(now);
+    }
 }
 
 fn lock(state: &Mutex<IdleState>) -> std::sync::MutexGuard<'_, IdleState> {
@@ -152,22 +165,66 @@ fn listen(state: Arc<Mutex<IdleState>>) -> Result<()> {
     let (globals, mut queue) = registry_queue_init::<Listener>(&conn)?;
     let qh = queue.handle();
     let seat: wl_seat::WlSeat = globals.bind(&qh, 1..=1, ()).context("no seat")?;
-    let notifier: ExtIdleNotifierV1 = globals
-        .bind(&qh, 1..=2, ())
-        .context("the compositor doesn't offer ext-idle-notify-v1")?;
     let timeout = u32::try_from(NOTIFY_AFTER.as_millis()).unwrap_or(u32::MAX);
-    // Version 2 can ignore idle inhibitors: a playing video keeps the screen on, but it
-    // isn't someone at the keyboard.
-    let _notification = if notifier.version() >= 2 {
-        notifier.get_input_idle_notification(timeout, &seat, &qh, ())
-    } else {
-        notifier.get_idle_notification(timeout, &seat, &qh, ())
-    };
+    let watching = watch(&globals, &qh, &seat, timeout)?;
+    tracing::info!(
+        protocol = watching.name(),
+        "presence: idle time from the compositor"
+    );
     lock(&state).listening = true;
     let mut listener = Listener { state };
     loop {
         queue.blocking_dispatch(&mut listener)?;
     }
+}
+
+/// Which protocol tells us about idle time. The notification object itself needn't be
+/// kept: dropping a proxy doesn't destroy it, and its events keep coming to [`Listener`].
+enum Watching {
+    Standard,
+    Kde,
+}
+
+impl Watching {
+    fn name(&self) -> &'static str {
+        match self {
+            Watching::Standard => "ext-idle-notify-v1",
+            Watching::Kde => "org_kde_kwin_idle",
+        }
+    }
+}
+
+/// Ask to be told about idle time, preferring the standard protocol. Compositors from
+/// before it (KWin before Plasma 5.27, Sway before 1.8 and other wlroots compositors of
+/// that age) offer only KDE's `org_kde_kwin_idle`, which says the same two things. Without
+/// it, presence there would record no input at all, and since a prompt, an edit or a commit
+/// only counts with input near it, nothing would count.
+///
+/// Both count idle inhibitors (a playing video keeps you "active") unless the standard
+/// protocol is version 2, which can ignore them. Where the focused app is known, input
+/// only counts while an agent app is focused, so a video in the browser doesn't make
+/// anyone look busy; the old protocol is no worse there than version 1 of the standard.
+fn watch(
+    globals: &GlobalList,
+    qh: &QueueHandle<Listener>,
+    seat: &wl_seat::WlSeat,
+    timeout: u32,
+) -> Result<Watching> {
+    if let Ok(notifier) = globals.bind::<ExtIdleNotifierV1, _, _>(qh, 1..=2, ()) {
+        // Version 2 can ignore idle inhibitors: a playing video keeps the screen on, but it
+        // isn't someone at the keyboard.
+        if notifier.version() >= 2 {
+            notifier.get_input_idle_notification(timeout, seat, qh, ());
+        } else {
+            notifier.get_idle_notification(timeout, seat, qh, ());
+        }
+        return Ok(Watching::Standard);
+    }
+    let kde: OrgKdeKwinIdle = globals
+        .bind(qh, 1..=1, ())
+        .context("the compositor offers neither ext-idle-notify-v1 nor org_kde_kwin_idle")?;
+    kde.get_idle_timeout(seat, timeout, qh, ());
+    Ok(Watching::Kde)
 }
 
 struct Listener {
@@ -188,6 +245,7 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Listener {
 
 delegate_noop!(Listener: ignore wl_seat::WlSeat);
 delegate_noop!(Listener: ExtIdleNotifierV1);
+delegate_noop!(Listener: OrgKdeKwinIdle);
 
 impl Dispatch<ExtIdleNotificationV1, ()> for Listener {
     fn event(
@@ -198,12 +256,30 @@ impl Dispatch<ExtIdleNotificationV1, ()> for Listener {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        let mut state = lock(&listener.state);
-        match event {
-            ext_idle_notification_v1::Event::Idled => state.idle_since = Some(SystemTime::now()),
-            ext_idle_notification_v1::Event::Resumed => state.idle_since = None,
-            _ => {}
-        }
+        let idle = match event {
+            ext_idle_notification_v1::Event::Idled => true,
+            ext_idle_notification_v1::Event::Resumed => false,
+            _ => return,
+        };
+        lock(&listener.state).went(idle, SystemTime::now());
+    }
+}
+
+impl Dispatch<OrgKdeKwinIdleTimeout, ()> for Listener {
+    fn event(
+        listener: &mut Self,
+        _: &OrgKdeKwinIdleTimeout,
+        event: org_kde_kwin_idle_timeout::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let idle = match event {
+            org_kde_kwin_idle_timeout::Event::Idle => true,
+            org_kde_kwin_idle_timeout::Event::Resumed => false,
+            _ => return,
+        };
+        lock(&listener.state).went(idle, SystemTime::now());
     }
 }
 
@@ -223,5 +299,21 @@ mod tests {
             idle_from(Some(now + Duration::from_secs(5)), now),
             NOTIFY_AFTER
         );
+    }
+
+    #[test]
+    fn going_idle_and_coming_back_move_the_idle_time() {
+        let at = SystemTime::UNIX_EPOCH + Duration::from_secs(1000);
+        let mut state = IdleState::default();
+        state.went(true, at);
+        assert_eq!(state.idle_since, Some(at));
+        assert_eq!(
+            idle_from(state.idle_since, at + Duration::from_secs(30)),
+            Duration::from_secs(31)
+        );
+        // Input again: no idle time at all, whichever protocol said so.
+        state.went(false, at + Duration::from_secs(31));
+        assert_eq!(state.idle_since, None);
+        assert_eq!(idle_from(state.idle_since, at), Duration::ZERO);
     }
 }

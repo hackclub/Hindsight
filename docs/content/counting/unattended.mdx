@@ -45,7 +45,7 @@ A locked screen counts as nothing being in front, and so does a minimized window
 
 Focus is tracked per computer. Switching apps on your laptop doesn't cut off a stretch at your desktop, and a glance only counts if you're back on the same machine.
 
-On Linux it depends on the desktop. X11 works everywhere. GNOME on Wayland needs `gsettings set org.gnome.shell introspect true` before it can see which app is focused. Until it can, any input counts. KDE, Sway and Hyprland are covered, and on other Wayland desktops focus is unknown. Where the idle time can't be read at all, nothing is recorded. You can watch what the daemon sees with `hindsight-daemon presence`.
+On Linux it depends on the desktop. X11 works everywhere. GNOME on Wayland needs `gsettings set org.gnome.shell introspect true` before it can see which app is focused. Until it can, any input counts. KDE, Sway and Hyprland are covered, older versions too (KDE Plasma before 5.27, Sway before 1.8), and on other Wayland desktops focus is unknown. Where the idle time can't be read at all (a Wayland desktop with neither idle protocol, like Weston, or a session with no desktop), nothing is recorded, and so nothing counts. You can watch what the daemon sees with `hindsight-daemon presence`.
 
 :::tip
 If your time seems to stop when you're plainly there, run `hindsight-daemon presence` in a terminal. It prints the focused app and idle time every second and records nothing.
