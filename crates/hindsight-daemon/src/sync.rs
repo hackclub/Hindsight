@@ -278,9 +278,15 @@ pub fn client() -> Result<reqwest::Client> {
 }
 
 pub fn client_with_timeout(timeout: StdDuration) -> Result<reqwest::Client> {
+    let mut headers = reqwest::header::HeaderMap::new();
+    headers.insert(
+        hindsight_core::api::APP_VERSION_HEADER,
+        reqwest::header::HeaderValue::from_static(env!("CARGO_PKG_VERSION")),
+    );
     Ok(reqwest::Client::builder()
         .timeout(timeout)
         .user_agent(concat!("hindsight-daemon/", env!("CARGO_PKG_VERSION")))
+        .default_headers(headers)
         .build()?)
 }
 

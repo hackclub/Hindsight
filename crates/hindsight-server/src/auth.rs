@@ -9,10 +9,11 @@ use std::collections::HashMap;
 use std::convert::Infallible;
 
 use axum::extract::{FromRef, FromRequestParts, Query, State};
-use axum::http::header::AUTHORIZATION;
+use axum::http::header::{AUTHORIZATION, USER_AGENT};
 use axum::http::request::Parts;
 use axum::response::Redirect;
 use axum_extra::extract::cookie::{Cookie, Key, PrivateCookieJar, SameSite};
+use hindsight_core::api::{app_version, app_version_from_user_agent, APP_VERSION_HEADER};
 use serde::Deserialize;
 use serde_json::json;
 use sqlx::PgPool;
@@ -180,13 +181,21 @@ impl FromRequestParts<AppState> for DeviceAuth {
             .filter(|t| !t.is_empty())
             .ok_or_else(|| AppError::unauthorized("missing API key"))?;
 
+        // The app's version, when it says one; a request without it keeps the last one known.
+        let header = |name| parts.headers.get(name).and_then(|v| v.to_str().ok());
+        let version = header(APP_VERSION_HEADER)
+            .and_then(app_version)
+            .or_else(|| header(USER_AGENT.as_str()).and_then(app_version_from_user_agent));
+
         let row: Option<(Uuid, Uuid, String)> = sqlx::query_as(
-            "UPDATE devices d SET last_seen_at = now()
+            "UPDATE devices d SET last_seen_at = now(),
+                                  app_version = coalesce($2, d.app_version)
              FROM users u
              WHERE d.api_key_hash = $1 AND d.revoked_at IS NULL AND u.id = d.user_id
              RETURNING d.id, d.user_id, u.username",
         )
         .bind(hash_token(token))
+        .bind(version)
         .fetch_optional(&state.pool)
         .await?;
 

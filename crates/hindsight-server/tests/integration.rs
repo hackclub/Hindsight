@@ -3584,3 +3584,79 @@ async fn everyone_with_slack_is_added_to_the_channels_once() {
 
     db.drop().await;
 }
+
+#[tokio::test]
+async fn a_device_reports_its_app_version() {
+    let Ok(base_url) = std::env::var("DATABASE_URL") else {
+        eprintln!("DATABASE_URL not set; skipping Postgres integration test");
+        return;
+    };
+    let db = TestDb::create(&base_url).await;
+    hindsight_server::prepare_database(&db.pool)
+        .await
+        .expect("migrations");
+    let state = AppState::new(db.pool.clone(), Config::for_tests(db.url.clone())).unwrap();
+    let app = hindsight_server::router(state);
+
+    let (user_id,): (Uuid,) = sqlx::query_as(
+        "INSERT INTO users (hca_id, username) VALUES ('ident!ver', 'versioner') RETURNING id",
+    )
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    let key = "hsd_version_device_key";
+    let (device_id,): (Uuid,) = sqlx::query_as(
+        "INSERT INTO devices (user_id, name, api_key_hash) VALUES ($1, 'pc', $2) RETURNING id",
+    )
+    .bind(user_id)
+    .bind(blake3::hash(key.as_bytes()).as_bytes().to_vec())
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+
+    let ask = |headers: &[(&'static str, &'static str)]| {
+        let mut req = Request::builder()
+            .uri("/api/v1/batches/head")
+            .header(header::AUTHORIZATION, format!("Bearer {key}"));
+        for (k, v) in headers {
+            req = req.header(*k, *v);
+        }
+        let req = req.body(Body::empty()).unwrap();
+        let app = app.clone();
+        async move { app.oneshot(req).await.unwrap().status() }
+    };
+    let version = || async {
+        sqlx::query_scalar::<_, Option<String>>("SELECT app_version FROM devices WHERE id = $1")
+            .bind(device_id)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap()
+    };
+
+    assert_eq!(version().await, None);
+    // A daemon from before the header: its User-Agent says the version.
+    assert_eq!(
+        ask(&[("user-agent", "hindsight-daemon/0.1.3")]).await,
+        StatusCode::OK
+    );
+    assert_eq!(version().await.as_deref(), Some("0.1.3"));
+    // The header wins over the User-Agent.
+    assert_eq!(
+        ask(&[
+            ("user-agent", "hindsight-daemon/0.1.3"),
+            ("hindsight-version", "0.1.5")
+        ])
+        .await,
+        StatusCode::OK
+    );
+    assert_eq!(version().await.as_deref(), Some("0.1.5"));
+    // Nothing, or nothing that looks like a version, keeps the last one known.
+    assert_eq!(ask(&[]).await, StatusCode::OK);
+    assert_eq!(
+        ask(&[("hindsight-version", "lol' or 1=1")]).await,
+        StatusCode::OK
+    );
+    assert_eq!(version().await.as_deref(), Some("0.1.5"));
+
+    db.drop().await;
+}
