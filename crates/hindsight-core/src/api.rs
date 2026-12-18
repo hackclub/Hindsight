@@ -15,6 +15,32 @@ use crate::event::Event;
 use crate::rollup::DayRollup;
 
 // ---------------------------------------------------------------------------
+// Which app is asking
+// ---------------------------------------------------------------------------
+
+/// Header on every request the daemon makes to the server: the Hindsight version it was
+/// built as (the daemon, the desktop app and the installer share one version). The server
+/// keeps the latest one each device sent, so we can see which versions people run.
+pub const APP_VERSION_HEADER: &str = "hindsight-version";
+
+/// `v` when it looks like a version (`0.1.4`, `0.2.0-beta.1+abc`): at most 32 characters of
+/// ASCII letters, digits, `.`, `-` and `+`, starting with a digit. Anything else is ignored.
+pub fn app_version(v: &str) -> Option<&str> {
+    let v = v.trim();
+    let ok = (1..=32).contains(&v.len())
+        && v.starts_with(|c: char| c.is_ascii_digit())
+        && v.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'));
+    ok.then_some(v)
+}
+
+/// The version in a daemon's `User-Agent` (`hindsight-daemon/0.1.4`), for daemons from
+/// before [`APP_VERSION_HEADER`].
+pub fn app_version_from_user_agent(ua: &str) -> Option<&str> {
+    app_version(ua.trim().strip_prefix("hindsight-daemon/")?)
+}
+
+// ---------------------------------------------------------------------------
 // Upload (daemon -> server)
 // ---------------------------------------------------------------------------
 
@@ -808,6 +834,21 @@ impl TimelineEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn app_versions_are_taken_only_when_they_look_like_one() {
+        assert_eq!(app_version("0.1.4"), Some("0.1.4"));
+        assert_eq!(app_version(" 0.2.0-beta.1+abc "), Some("0.2.0-beta.1+abc"));
+        assert_eq!(app_version(""), None);
+        assert_eq!(app_version("v0.1.4"), None);
+        assert_eq!(app_version("0.1.4; drop table"), None);
+        assert_eq!(app_version(&"1".repeat(33)), None);
+        assert_eq!(
+            app_version_from_user_agent("hindsight-daemon/0.1.3"),
+            Some("0.1.3")
+        );
+        assert_eq!(app_version_from_user_agent("curl/8.0"), None);
+    }
 
     #[test]
     fn human_readable_formats() {
