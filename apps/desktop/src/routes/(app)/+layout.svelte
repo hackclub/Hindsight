@@ -2,8 +2,10 @@
   import { onMount } from 'svelte';
   import { afterNavigate } from '$app/navigation';
   import { page } from '$app/state';
-  import { displayName, live, startPolling } from '$lib/live.svelte';
+  import { dashboard, displayName, live, startPolling } from '$lib/live.svelte';
   import { inTauri } from '$lib/api';
+  import { streaks } from '$lib/dashboard';
+  import StreakFlame from '$lib/components/StreakFlame.svelte';
   import TitleBar from '$lib/components/TitleBar.svelte';
 
   let { children } = $props();
@@ -34,6 +36,13 @@
   const subline = $derived(
     !live.loaded ? null : !running ? 'Tracker not running' : signedIn ? null : 'Not signed in'
   );
+  // The streak beside the name: the same count as Home's Habits card, taken straight from the
+  // daemon's days rather than building the whole dashboard. Null until the history loads.
+  const streak = $derived.by(() => {
+    const days = live.inApp ? live.history?.days : dashboard()?.activity;
+    return days ? streaks(days).current : null;
+  });
+  const streakLabel = $derived(`${streak} day${streak === 1 ? '' : 's'} in a row`);
   const onSettings = $derived(page.url.pathname === '/settings');
   // The app window has no native frame, so it draws its own title bar.
   const framed = inTauri();
@@ -90,7 +99,17 @@
         {/if}
       </span>
       <span class="who">
-        <span class="name">{name ?? (signedIn ? 'Signed in' : 'Not signed in')}</span>
+        <span class="name-row">
+          <span class="name">{name ?? (signedIn ? 'Signed in' : 'Not signed in')}</span>
+          {#if streak !== null}
+            <!-- The flame alone: with the count too, even a short name gets cut off here. The
+                 count is on hover and in Home's Habits card. At 0 the Ember stays, unlit:
+                 nothing counted yet today. -->
+            <span class="streak" class:streak--out={streak === 0} role="img" aria-label={streakLabel} title={streakLabel}>
+              <StreakFlame days={streak} />
+            </span>
+          {/if}
+        </span>
         {#if subline}
           <span class="sub" role="status">
             <span class="dot" class:dot--off={!running} class:dot--idle={running && !signedIn}></span>
@@ -273,12 +292,32 @@
     flex-direction: column;
   }
 
+  /* The flame, cut to its own outline (StreakFlame), centres on the name. */
+  .name-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
   .name {
+    min-width: 0;
     font-size: 14px;
     font-weight: 600;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  /* The name gives way first: the flame never shrinks. */
+  .streak {
+    display: flex;
+    flex-shrink: 0;
+    color: var(--accent);
+  }
+
+  .streak--out {
+    color: var(--muted);
   }
 
   .sub {

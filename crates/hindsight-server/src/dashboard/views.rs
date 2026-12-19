@@ -34,6 +34,9 @@ pub struct Viewer {
     pub admin_url: Option<String>,
     /// Everything Settings shows about them.
     pub profile: Profile,
+    /// Days in a row with counted time (Habits' streak), for the flame beside their name;
+    /// `None` when their days couldn't be loaded, and then there is no flame.
+    pub streak: Option<u64>,
 }
 
 impl Viewer {
@@ -52,6 +55,7 @@ impl Viewer {
             now,
             admin_url,
             profile,
+            streak: None,
         }
     }
 
@@ -673,7 +677,7 @@ pub fn home(m: &Model, v: &Viewer, range: Range) -> String {
   <div class="ds-duo ds-duo--cal">
     <section class="ds-card" aria-labelledby="h-cal"><div class="ds-card__head"><h2 id="h-cal" class="ds-card__title">Every day</h2></div>{}</section>
     <section class="ds-card ds-habits" aria-labelledby="h-habits"><div class="ds-card__head"><h2 id="h-habits" class="ds-card__title ds-card__title--sm">Habits</h2></div>
-      <div class="ds-streak"><span class="ds-streak__value">{}</span><span class="ds-streak__label">day{} in a row</span></div>
+      <div class="ds-streak">{}<span class="ds-streak__value">{}</span><span class="ds-streak__label">day{} in a row</span></div>
       <dl class="ds-kv"><div><dt>Longest run</dt><dd class="mono">{}</dd></div><div><dt>Busiest day</dt><dd>{}</dd></div><div><dt>Typical {weekday_name}</dt><dd class="mono">{}</dd></div></dl>
     </section>
   </div>
@@ -750,6 +754,7 @@ pub fn home(m: &Model, v: &Viewer, range: Range) -> String {
             },
             m.end
         ),
+        super::habits_flame(st.current),
         st.current,
         if st.current == 1 { "" } else { "s" },
         plural(st.best, "day"),
@@ -2431,6 +2436,8 @@ mod tests {
         assert!(home.contains("1h 30m"));
         assert!(home.contains("my &lt;app&gt;"));
         assert!(!home.contains("my <app>"));
+        // Habits' flame, before the streak's number.
+        assert!(home.contains(r#"<div class="ds-streak"><span class="ds-streak__flame"#));
 
         let today = today(&m, &v);
         assert!(today.contains("09:00–10:30"));
