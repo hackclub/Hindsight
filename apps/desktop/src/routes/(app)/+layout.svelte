@@ -5,7 +5,7 @@
   import { dashboard, displayName, live, startPolling } from '$lib/live.svelte';
   import { inTauri } from '$lib/api';
   import { streaks } from '$lib/dashboard';
-  import StreakFlame from '$lib/components/StreakFlame.svelte';
+  import StreakFlame, { flameLit } from '$lib/components/StreakFlame.svelte';
   import TitleBar from '$lib/components/TitleBar.svelte';
 
   let { children } = $props();
@@ -103,9 +103,9 @@
           <span class="name">{name ?? (signedIn ? 'Signed in' : 'Not signed in')}</span>
           {#if streak !== null}
             <!-- The flame alone: with the count too, even a short name gets cut off here. The
-                 count is on hover and in Home's Habits card. At 0 the Ember stays, unlit:
-                 nothing counted yet today. -->
-            <span class="streak" class:streak--out={streak === 0} role="img" aria-label={streakLabel} title={streakLabel}>
+                 count is on hover and in Home's Habits card. Under 3 days the Ember stays,
+                 unlit. -->
+            <span class="streak" class:streak--out={!flameLit(streak)} role="img" aria-label={streakLabel} title={streakLabel}>
               <StreakFlame days={streak} />
             </span>
           {/if}

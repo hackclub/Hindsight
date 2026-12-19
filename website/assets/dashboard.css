@@ -156,7 +156,7 @@ html, body { background: var(--d-bg, #ffffff); }
 .ds-who__name { min-width: 0; font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ds-who__sub { font-size: 12px; color: var(--d-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The streak's flame beside the name (mod.rs, streak_chip), cut to its own outline so it
-   centres on the name, which gives way first. Unlit, grey, at 0: nothing counted yet today. */
+   centres on the name, which gives way first. Unlit, grey, under 3 days in a row. */
 .ds-who__streak { display: flex; flex-shrink: 0; color: var(--d-accent); }
 .ds-who__streak svg { flex: none; }
 .ds-who__streak--out { color: var(--d-muted); }
@@ -452,7 +452,7 @@ html, body { background: var(--d-bg, #ffffff); }
 .ds-streak__value { font-family: var(--font-display); font-size: 64px; line-height: 1; font-weight: 500; letter-spacing: -0.05em; color: var(--d-accent); font-variant-numeric: tabular-nums; }
 .ds-streak__label { font-size: 15px; font-weight: 500; }
 /* The flame before the number (mod.rs, habits_flame), the same one as beside the name. It has
-   no text, so its bottom edge sits on the number's baseline. Unlit, grey, at 0. */
+   no text, so its bottom edge sits on the number's baseline. Unlit, grey, under 3 days. */
 .ds-streak__flame { display: flex; flex-shrink: 0; color: var(--d-accent); }
 .ds-streak__flame--out { color: var(--d-muted); }
 

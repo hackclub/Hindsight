@@ -6,7 +6,7 @@
   import ActivityCalendar from '$lib/components/ActivityCalendar.svelte';
   import ProjectBars from '$lib/components/ProjectBars.svelte';
   import Ranks from '$lib/components/Ranks.svelte';
-  import StreakFlame from '$lib/components/StreakFlame.svelte';
+  import StreakFlame, { flameLit } from '$lib/components/StreakFlame.svelte';
   import TimeDonut from '$lib/components/TimeDonut.svelte';
 
   // Everything at once, for the selected range.
@@ -173,8 +173,8 @@
     </div>
     <div class="streak">
       <!-- The same flame as beside your name, at 48 for the whole box so the Inferno stands
-           about as tall as the digits. The number says the count; unlit at 0. -->
-      <span class="streak-flame" class:streak-flame--out={streak.current === 0}>
+           about as tall as the digits. The number says the count; unlit under 3 days. -->
+      <span class="streak-flame" class:streak-flame--out={!flameLit(streak.current)}>
         <StreakFlame days={streak.current} size={48} />
       </span>
       <span class="streak-value">{streak.current}</span>

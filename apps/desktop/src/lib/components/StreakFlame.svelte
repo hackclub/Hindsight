@@ -16,10 +16,16 @@
     { d: 'M27.83 2C38.8 5.36 44.19 17.93 41.91 27.04C44.48 23.76 48.21 21.81 48.7 17.13C52.36 24.63 52.7 40.53 50.55 48.02A19.3 19.3 0 0 1 13.45 48.02C10.54 37.87 16.51 27.39 14.78 19.22C18.78 22.57 19.98 24.72 22.61 28.61C21.63 19.27 31.75 12.79 27.83 2ZM29.55 29.51C34.49 30.93 36.4 36.56 35.18 40.3C36.29 38.97 38.24 39.3 38.38 37.35C39.98 40.38 40.95 44.73 40.82 47.37A8.83 8.83 0 1 1 23.22 45.99C23.9 39.53 31.56 35.03 29.55 29.51Z', box: [12.63, 2, 39.26, 60] }
   ];
 
-  /** Which flame a run of `days` gets: the Ember up to 2 days (unlit at 0), the Flame from 3,
-   *  Fire from 7, Blaze from 14 and the Inferno from 30. */
+  /** Which flame a run of `days` gets: the Ember from 3 days, the Flame from 7, Fire from 14,
+   *  Blaze from 30 and the Inferno from 90. Under 3 it's the Ember, unlit (`flameLit`). */
   export function flameTier(days: number): number {
-    return days >= 30 ? 4 : days >= 14 ? 3 : days >= 7 ? 2 : days >= 3 ? 1 : 0;
+    return days >= 90 ? 4 : days >= 30 ? 3 : days >= 14 ? 2 : days >= 7 ? 1 : 0;
+  }
+
+  /** The flame lights at 3 days in a row. Under that it's the Ember in grey: there, but not lit.
+   *  Whatever holds the flame colours it, so it greys it out when this is false. */
+  export function flameLit(days: number): boolean {
+    return days >= 3;
   }
 </script>
 
