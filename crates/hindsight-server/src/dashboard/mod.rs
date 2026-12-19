@@ -162,9 +162,17 @@ async fn load(
         )
     };
     let (start, end) = range(SPAN_DAYS);
+    // The model, and the streak for the flame beside the name.
     let data = async {
         if tab == Tab::Settings {
-            return Ok(None);
+            // Settings draws no dashboard, but the flame still needs the days. Without them it
+            // leaves the flame out; Settings never fails over it.
+            let streak = crate::history::load(&s.pool, user_id, tz.name(), start, end)
+                .await
+                .inspect_err(|e| tracing::warn!("sidebar streak failed: {e:?}"))
+                .ok()
+                .map(|h| model::streaks(&model::build(tz, today, &h, None, Vec::new())).current);
+            return Ok((None, streak));
         }
         let history = crate::history::load(&s.pool, user_id, tz.name(), start, end);
         let rollups = async {
@@ -182,17 +190,21 @@ async fn load(
         let rollups = rollups
             .inspect_err(|e| tracing::warn!("dashboard rollups failed: {e:?}"))
             .ok();
-        AppResult::Ok(Some(model::build(
+        let m = model::build(
             tz,
             today,
             &history?,
             rollups.as_ref(),
             pictures.unwrap_or_default(),
-        )))
+        );
+        let streak = model::streaks(&m).current;
+        AppResult::Ok((Some(m), Some(streak)))
     };
     let data = data.await;
-    let viewer = Viewer::new(profile, now, admin_url(s, user_id).await?);
-    Ok((viewer, data?))
+    let mut viewer = Viewer::new(profile, now, admin_url(s, user_id).await?);
+    let (m, streak) = data?;
+    viewer.streak = streak;
+    Ok((viewer, m))
 }
 
 /// The admin panel's address when `user_id` is an admin. Only the link: the panel checks its
@@ -348,7 +360,7 @@ fn shell(tab: Tab, title: &str, v: &Viewer, body: &str) -> String {
       <nav class="ds-nav" aria-label="Dashboard">{nav}</nav>
       <div class="ds-profile">
         {}
-        <span class="ds-who"><span class="ds-who__name">{}</span>{}</span>
+        <span class="ds-who"><span class="ds-who__row"><span class="ds-who__name">{}</span>{}</span>{}</span>
         <a class="ds-gear" href="/settings" aria-label="Settings"{}>{ICON_SETTINGS}</a>
       </div>
     </div>
@@ -363,6 +375,7 @@ fn shell(tab: Tab, title: &str, v: &Viewer, body: &str) -> String {
         esc(title),
         views::avatar(v, false),
         esc(&v.name),
+        v.streak.map(streak_chip).unwrap_or_default(),
         if same {
             String::new()
         } else {
@@ -373,6 +386,83 @@ fn shell(tab: Tab, title: &str, v: &Viewer, body: &str) -> String {
         } else {
             ""
         },
+    )
+}
+
+/// The streak's flames, Ember, Flame, Fire, Blaze and Inferno: each keeps the one before and
+/// adds a tongue or a hot core. One path each, drawn on a 64 box, filled with the text colour;
+/// the last two's cores are holes. The same five as the desktop app
+/// (apps/desktop/src/lib/components/StreakFlame.svelte).
+///
+/// Each comes with its own bounds on that box (x, y, width, height), and the svg is cut to
+/// them, so a flame centres on the name beside it. A small flame drawn in the full box would
+/// sit low in it, under a band of empty space.
+const FLAMES: [(&str, [f64; 4]); 5] = [
+    ("M28.35 21.83C38.22 25.23 45.46 41.27 45.02 49.63A13.04 13.04 0 1 1 19.03 47.59C20.05 37.83 31.9 31.08 28.35 21.83Z", [18.95, 21.83, 26.09, 40.19]),
+    ("M26.78 6.17C37.31 9.19 41.36 21.19 38.78 29.13C41.13 26.33 45.27 27.03 45.57 22.87C49 29.32 51.05 38.57 50.76 44.2A18.78 18.78 0 1 1 13.32 41.26C14.76 27.53 31.06 17.94 26.78 6.17Z", [13.23, 6.17, 37.56, 55.64]),
+    ("M27.83 4.09C37.71 7.1 42.39 19.89 40.35 28.09C42.66 25.12 46.17 24.47 46.61 20.26C49.91 27.01 51.96 39.67 50.38 47.12A18.78 18.78 0 0 1 13.62 47.12C11.51 37.13 18.43 29.69 16.87 22.35C20.47 25.36 21.29 26.15 23.65 29.65C22.77 21.24 31.36 13.79 27.83 4.09Z", [13.21, 4.09, 37.72, 57.96]),
+    ("M27.83 3.04C38.25 6.24 43.03 18.9 40.87 27.57C43.31 24.45 46.66 23.13 47.13 18.7C50.61 25.82 52.13 40.13 50.23 47.76A18.78 18.78 0 0 1 13.77 47.76C11.32 37.91 17.47 28.54 15.83 20.78C19.62 23.97 20.64 25.44 23.13 29.13C22.2 20.26 31.55 13.29 27.83 3.04ZM29.88 31.92C35.6 33.89 39.81 43.2 39.55 48.05A7.57 7.57 0 1 1 24.48 46.86C25.07 41.2 31.94 37.28 29.88 31.92Z", [13.18, 3.04, 37.88, 58.99]),
+    ("M27.83 2C38.8 5.36 44.19 17.93 41.91 27.04C44.48 23.76 48.21 21.81 48.7 17.13C52.36 24.63 52.7 40.53 50.55 48.02A19.3 19.3 0 0 1 13.45 48.02C10.54 37.87 16.51 27.39 14.78 19.22C18.78 22.57 19.98 24.72 22.61 28.61C21.63 19.27 31.75 12.79 27.83 2ZM29.55 29.51C34.49 30.93 36.4 36.56 35.18 40.3C36.29 38.97 38.24 39.3 38.38 37.35C39.98 40.38 40.95 44.73 40.82 47.37A8.83 8.83 0 1 1 23.22 45.99C23.9 39.53 31.56 35.03 29.55 29.51Z", [12.63, 2.0, 39.26, 60.0]),
+];
+
+/// Which flame a run of `days` gets: the Ember from 3 days, the Flame from 7, Fire from 14,
+/// Blaze from 30 and the Inferno from 90. Under 3 it's the Ember, unlit (`flame_lit`).
+fn flame_tier(days: u64) -> usize {
+    match days {
+        90.. => 4,
+        30.. => 3,
+        14.. => 2,
+        7.. => 1,
+        _ => 0,
+    }
+}
+
+/// The flame lights at 3 days in a row. Under that it's the Ember in grey: there, but not lit.
+fn flame_lit(days: u64) -> bool {
+    days >= 3
+}
+
+/// The flame for a run of `days`, cut to its own outline. `size` is the whole 64 box in px, so
+/// every flame keeps the same scale at one size. Hidden from screen readers: whatever holds it
+/// says the count.
+fn flame_svg(days: u64, size: f64) -> String {
+    let (d, [x, y, w, h]) = FLAMES[flame_tier(days)];
+    // To a hundredth of a pixel, so the page doesn't carry float noise like 19.567500000000003.
+    let px = |v: f64| (v * size / 64.0 * 100.0).round() / 100.0;
+    format!(
+        r#"<svg viewBox="{x} {y} {w} {h}" width="{}" height="{}" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="{d}"/></svg>"#,
+        px(w),
+        px(h),
+    )
+}
+
+/// Habits' flame, before the streak's number: 48px for the whole box, so the Inferno stands
+/// about as tall as the 64px number's digits. Unlit under 3 days, as beside the name.
+fn habits_flame(days: u64) -> String {
+    format!(
+        r#"<span class="ds-streak__flame{}">{}</span>"#,
+        if !flame_lit(days) {
+            " ds-streak__flame--out"
+        } else {
+            ""
+        },
+        flame_svg(days, 48.0),
+    )
+}
+
+/// The flame beside your name. The flame alone: with the count too, even a short name gets cut
+/// off there; the count is on hover and in Habits. Under 3 days the Ember stays, unlit.
+fn streak_chip(days: u64) -> String {
+    let label = format!("{days} day{} in a row", if days == 1 { "" } else { "s" });
+    // 16px for the whole 64 box, as the app draws it.
+    format!(
+        r#"<span class="ds-who__streak{}" role="img" aria-label="{label}" title="{label}">{}</span>"#,
+        if !flame_lit(days) {
+            " ds-who__streak--out"
+        } else {
+            ""
+        },
+        flame_svg(days, 16.0),
     )
 }
 
@@ -717,5 +807,72 @@ mod tests {
             "{page}"
         );
         assert!(page.contains(">Admin</a></nav>"));
+    }
+
+    #[test]
+    fn the_flame_beside_the_name_grows_with_the_streak() {
+        assert_eq!(
+            [0, 1, 2, 3, 6, 7, 13, 14, 29, 30, 89, 90, 400].map(flame_tier),
+            [0, 0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4]
+        );
+        assert_eq!(
+            [0, 1, 2, 3, 400].map(flame_lit),
+            [false, false, false, true, true]
+        );
+
+        // Days that couldn't be loaded: no flame at all.
+        let mut v = Viewer::sample("orpheus");
+        assert!(!shell(Tab::Home, "Home", &v, "").contains("ds-who__streak"));
+
+        v.streak = Some(20);
+        let page = shell(Tab::Home, "Home", &v, "");
+        assert!(page.contains(r#"aria-label="20 days in a row""#), "{page}");
+        assert!(page.contains(FLAMES[2].0));
+        assert!(!page.contains("ds-who__streak--out"));
+
+        // Lit from 3 days, the Ember.
+        v.streak = Some(3);
+        let page = shell(Tab::Home, "Home", &v, "");
+        assert!(page.contains(FLAMES[0].0));
+        assert!(!page.contains("ds-who__streak--out"));
+
+        // Under 3 days: the Ember, unlit.
+        v.streak = Some(1);
+        let page = shell(Tab::Home, "Home", &v, "");
+        assert!(page.contains(r#"aria-label="1 day in a row""#), "{page}");
+        assert!(page.contains("ds-who__streak ds-who__streak--out"));
+
+        v.streak = Some(0);
+        let page = shell(Tab::Home, "Home", &v, "");
+        assert!(
+            page.contains("ds-who__streak ds-who__streak--out"),
+            "{page}"
+        );
+        assert!(page.contains(FLAMES[0].0));
+        // Cut to its own outline at the 16px scale, so it centres on the name.
+        assert!(
+            page.contains(r#"viewBox="18.95 21.83 26.09 40.19" width="6.52" height="10.05""#),
+            "{page}"
+        );
+    }
+
+    #[test]
+    fn habits_draws_the_same_flame_bigger() {
+        // The Inferno at 48px for the whole box: 45px of its 60.
+        let flame = habits_flame(90);
+        assert!(flame.contains(FLAMES[4].0));
+        assert!(flame.contains(r#"height="45""#), "{flame}");
+        assert!(!flame.contains("--out"));
+
+        assert!(habits_flame(30).contains(FLAMES[3].0));
+        assert!(!habits_flame(3).contains("--out"));
+
+        // Under 3 days: the Ember, unlit, as beside the name.
+        let flame = habits_flame(2);
+        assert!(flame.contains(FLAMES[0].0));
+        assert!(
+            flame.contains("ds-streak__flame ds-streak__flame--out"),
+            "{flame}"
+        );
     }
 }
