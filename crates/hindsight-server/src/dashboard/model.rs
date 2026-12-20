@@ -441,9 +441,12 @@ pub struct Streaks {
     pub typical: f64,
 }
 
+/// The streak counts back from today, but an empty today doesn't break it: today isn't over,
+/// so until something is counted the run that ended yesterday stands.
 pub fn streaks(m: &Model) -> Streaks {
-    let (mut best, mut run) = (0, 0);
+    let (mut best, mut run, mut to_yesterday) = (0, 0, 0);
     for d in &m.days {
+        to_yesterday = run;
         run = if d.effort() > 0 { run + 1 } else { 0 };
         best = best.max(run);
     }
@@ -473,7 +476,7 @@ pub fn streaks(m: &Model) -> Streaks {
         Weekday::Sat,
     ][top];
     Streaks {
-        current: run,
+        current: if run > 0 { run } else { to_yesterday },
         best,
         weekday,
         typical: avg[top],
@@ -953,6 +956,14 @@ mod tests {
         let m = build(chrono_tz::UTC, date("2026-11-22"), &h, None, Vec::new());
         let s = streaks(&m);
         assert_eq!((s.current, s.best), (3, 3));
+
+        // Nothing counted yet today: yesterday's run still stands.
+        let m = build(chrono_tz::UTC, date("2026-11-23"), &h, None, Vec::new());
+        assert_eq!(streaks(&m).current, 3);
+
+        // A whole day missed: the run is over.
+        let m = build(chrono_tz::UTC, date("2026-11-24"), &h, None, Vec::new());
+        assert_eq!(streaks(&m).current, 0);
     }
 
     #[test]
