@@ -370,15 +370,18 @@ export function overview(range: Range, endIso: string) {
   };
 }
 
-/** Days in a row with counted time, ending today, and the longest run ever. */
+/** Days in a row with counted time, ending today, and the longest run ever. An empty today
+ *  doesn't break the run: today isn't over, so until something is counted yesterday's stands. */
 export function streaks(days: DayActivity[]): { current: number; best: number } {
   let best = 0;
   let run = 0;
+  let toYesterday = 0;
   for (const d of days) {
+    toYesterday = run;
     run = d.hand + d.ai > 0 ? run + 1 : 0;
     best = Math.max(best, run);
   }
-  return { current: run, best };
+  return { current: run || toYesterday, best };
 }
 
 // ---- snapshots ------------------------------------------------------------------------------
