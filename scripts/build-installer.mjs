@@ -20,10 +20,10 @@
 // The daemon in the installer signs people in at the hosted server (SERVER below), so the
 // installer works on anyone's computer; a plain `cargo build` keeps using a local one.
 //
-// Needs Rust, Node 20+ and, on Linux, Tauri's system libraries (see .github/workflows/ci.yml).
+// Needs Rust, Node 22.17+ and, on Linux, Tauri's system libraries (see .github/workflows/ci.yml).
 
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -133,16 +133,15 @@ if (signed && existsSync(join(macos, 'Hindsight.app.tar.gz'))) {
 }
 
 // The page and its scripts must come from the same frontend build (see `root` above), or
-// the installed app shows a blank window.
-const page = readFileSync(join(desktop, 'build', 'index.html'), 'utf8');
-const pageId = /__sveltekit_[a-z0-9]+/.exec(page)?.[0];
-const chunks = join(desktop, 'build', '_app', 'immutable', 'chunks');
-const scriptIds = new Set(
-  readdirSync(chunks).flatMap((f) => readFileSync(join(chunks, f), 'utf8').match(/__sveltekit_[a-z0-9]+/g) ?? [])
-);
-if (!pageId || scriptIds.size !== 1 || !scriptIds.has(pageId)) {
+// the installed app shows a blank window. Script names carry a hash of their content, so a
+// page from another build asks for files that are not there.
+const build = join(desktop, 'build');
+const page = readFileSync(join(build, 'index.html'), 'utf8');
+const scripts = page.match(/_app\/immutable\/[^"']+\.js/g) ?? [];
+const missing = scripts.filter((f) => !existsSync(join(build, f)));
+if (!scripts.length || missing.length) {
   console.error(
-    `\nThe dashboard build is inconsistent (page ${pageId}, scripts ${[...scriptIds].join(', ')}): ` +
+    `\nThe dashboard build is inconsistent (${missing.length} of ${scripts.length} scripts missing): ` +
       'the installed app would show a blank window. Run this script again from a path that ' +
       'starts with an uppercase drive letter.'
   );
