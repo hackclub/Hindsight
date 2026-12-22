@@ -53,8 +53,9 @@ A prompt counts from when OpenCode hands it to the agent, not from when you send
 prompt you send while the agent works waits: a `steer` until the next step, a `queue` until
 the work in hand is done. A prompt you cancel before then is never recorded. Messages
 OpenCode adds itself (a finished background task, compaction) are not prompts and are not a
-sign you were there. Unlike Claude Code, OpenCode reports interrupted runs, so they end at
-once.
+sign you were there. Neither is the task an agent gives a subagent, which OpenCode sends as a
+user's message in a session of its own: it only starts a run. Unlike Claude Code, OpenCode
+reports interrupted runs, so they end at once.
 
 **Never stored:** prompt text, file paths, file contents, command lines, tool output, or
 assistant messages. Session ids are hashed with a per-device random key. The project name is
