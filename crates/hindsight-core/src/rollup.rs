@@ -10,7 +10,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::app;
-use crate::attention::{self, AttentionConfig, CreditKind, CreditedInterval};
+use crate::attention::{self, AttentionConfig, CreditKind, CreditedInterval, PromptTier};
 use crate::event::{
     CheckinKind, ANTIGRAVITY_AGENT, CODEX, COPILOT, CURSOR_AGENT, GEMINI_CLI, OPENCODE, ZED_AGENT,
 };
@@ -20,7 +20,7 @@ use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 
 /// Bump when the rollup's shape or rules change, so cached days are recomputed.
-pub const VERSION: i64 = 11;
+pub const VERSION: i64 = 12;
 /// Events from this long before a day go into [`compute`] too, so runs that started before
 /// midnight are complete.
 pub const LOOKBEHIND: Duration = Duration::hours(6);
@@ -51,6 +51,11 @@ pub struct ProjectDay {
     pub ai: u64,
     pub away: u64,
     pub prompts: u64,
+    /// Of `prompts`, the quick and the long ones ([`PromptTier`]); the rest are normal.
+    #[serde(default)]
+    pub quick_prompts: u64,
+    #[serde(default)]
+    pub long_prompts: u64,
     /// Agent sessions you prompted in.
     pub tasks: u64,
     /// Prompts after the first in each session.
@@ -298,6 +303,8 @@ impl ProjectDay {
         self.ai += o.ai;
         self.away += o.away;
         self.prompts += o.prompts;
+        self.quick_prompts += o.quick_prompts;
+        self.long_prompts += o.long_prompts;
         self.tasks += o.tasks;
         self.reprompts += o.reprompts;
         self.commits += o.commits;
@@ -684,10 +691,17 @@ pub fn compute(
     for e in today.iter().filter(is_prompt) {
         by_project.entry(e.project.clone()).or_default().push(e);
     }
+    let repeats = attention::Repeats::new(sorted.iter().copied());
     for (project, prompts) in by_project {
-        let (p, t, rp) = steering(prompts.into_iter());
         let pd = day.project_mut(&project);
-        (pd.prompts, pd.tasks, pd.reprompts) = (p, t, rp);
+        for e in &prompts {
+            match attention::prompt_tier(e, &repeats) {
+                PromptTier::Quick => pd.quick_prompts += 1,
+                PromptTier::Normal => {}
+                PromptTier::Long => pd.long_prompts += 1,
+            }
+        }
+        (pd.prompts, pd.tasks, pd.reprompts) = steering(prompts.into_iter());
     }
 
     // Rework: iteration you drove.
@@ -954,6 +968,46 @@ mod tests {
             .unwrap();
         assert_eq!((a.prompts, a.tasks, a.reprompts), (2, 1, 1));
         assert!(d.blocks.iter().any(|b| b.counted && b.prompts >= 1));
+    }
+
+    #[test]
+    fn prompts_fall_into_tiers_by_length_and_repeats() {
+        let prompt = |secs, project: &str, len: Option<u32>, hash: &str| {
+            let mut e = ev(EventKind::PromptSubmitted, secs, project, "s1");
+            e.meta.text_len = len;
+            e.meta.content_hash = Some(hash.into());
+            e
+        };
+        let midnight = 86_400;
+        let d = compute(
+            &[
+                prompt(midnight - 600, "a", Some(500), "last night"),
+                // The same text within the hour, though first sent the day before.
+                prompt(midnight + 600, "a", Some(500), "last night"),
+                prompt(midnight + 1000, "a", Some(19), "19"),
+                prompt(midnight + 1100, "a", Some(20), "20"),
+                prompt(midnight + 1200, "a", Some(199), "199"),
+                prompt(midnight + 1300, "a", Some(200), "200"),
+                prompt(midnight + 1400, "a", None, "unknown"),
+                // Sent again over an hour later, it counts by its length.
+                prompt(midnight + 8000, "a", Some(200), "200"),
+                prompt(midnight + 9000, "b", Some(2), "ok"),
+            ],
+            &cfg(),
+            ts(midnight),
+            ts(midnight * 2),
+            ts(midnight * 2),
+            "d",
+        );
+        let tiers = |name: &str| {
+            let p = d
+                .projects
+                .iter()
+                .find(|p| p.project.as_deref() == Some(name));
+            p.map(|p| (p.prompts, p.quick_prompts, p.long_prompts))
+        };
+        assert_eq!(tiers("a"), Some((7, 2, 2)));
+        assert_eq!(tiers("b"), Some((1, 1, 0)));
     }
 
     fn edit(secs: i64, session: &str, file: &str) -> Event {
@@ -1356,6 +1410,7 @@ mod tests {
             ..DayRollup::default()
         };
         a.project_mut(&Some("p".into())).prompts = 2;
+        a.project_mut(&Some("p".into())).quick_prompts = 1;
         a.languages.insert("Rust".into(), 60);
         let mut b = DayRollup {
             date: "2026-11-20".into(),
@@ -1369,6 +1424,8 @@ mod tests {
             ..DayRollup::default()
         };
         b.project_mut(&Some("p".into())).prompts = 3;
+        b.project_mut(&Some("p".into())).quick_prompts = 1;
+        b.project_mut(&Some("p".into())).long_prompts = 2;
         b.project_mut(&Some("q".into())).commits = 1;
         b.languages.insert("Rust".into(), 30);
         b.tokens.output = 10;
@@ -1382,7 +1439,8 @@ mod tests {
             [1_000, 5_000]
         );
         assert_eq!(a.languages["Rust"], 90);
-        assert_eq!(a.project_mut(&Some("p".into())).prompts, 5);
+        let p = a.project_mut(&Some("p".into()));
+        assert_eq!((p.prompts, p.quick_prompts, p.long_prompts), (5, 2, 2));
         assert_eq!(a.project_mut(&Some("q".into())).commits, 1);
         assert_eq!(a.summary.as_deref(), Some("mine"));
     }

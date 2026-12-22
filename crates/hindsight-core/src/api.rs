@@ -667,6 +667,26 @@ pub struct Span {
     pub project: Option<String>,
 }
 
+/// How many prompts were sent, and how many of each [`crate::attention::PromptTier`]: counts,
+/// never what they said.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PromptCounts {
+    /// The three tiers together.
+    pub total: u64,
+    pub quick: u64,
+    pub normal: u64,
+    pub long: u64,
+}
+
+impl PromptCounts {
+    pub fn add_day(&mut self, p: &crate::rollup::ProjectDay) {
+        self.total += p.prompts;
+        self.quick += p.quick_prompts;
+        self.long += p.long_prompts;
+        self.normal = self.total.saturating_sub(self.quick + self.long);
+    }
+}
+
 /// One project's time in a [`TimeBucket`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BucketProject {
@@ -677,6 +697,9 @@ pub struct BucketProject {
     /// shows it. Days only; hours have no rollup and leave it empty.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub languages: std::collections::BTreeMap<String, u64>,
+    /// Prompts sent to agents, from the day's rollup. None for hours, which have no rollup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompts: Option<PromptCounts>,
 }
 
 /// A day or an hour of time, in `GET /users/{id}/days`.
