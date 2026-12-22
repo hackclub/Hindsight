@@ -2007,7 +2007,20 @@ async fn the_review_api_follows_scopes_and_holds() {
         .with_project(Some("Hindsight".into()));
     note.meta.checkin_kind = Some(CheckinKind::Note);
     note.meta.checkin_text = Some("my private note".into());
-    store_events(pool, alice, pc, 1, &[commit, note]).await;
+    let prompt = |m, len| {
+        let mut e = Event::new(t(10, m), Source::ClaudeCode, EventKind::PromptSubmitted)
+            .with_project(Some("Hindsight".into()));
+        e.meta.text_len = Some(len);
+        e
+    };
+    store_events(
+        pool,
+        alice,
+        pc,
+        1,
+        &[commit, note, prompt(5, 8), prompt(6, 60), prompt(7, 450)],
+    )
+    .await;
 
     // The reviewer's own key starts with self:read and can't reach the Review API.
     let web = session(&state, reviewer);
@@ -2188,6 +2201,31 @@ async fn the_review_api_follows_scopes_and_holds() {
     assert_eq!(b.len(), 2);
     assert_eq!(b[0]["date"], "2026-11-10T11:00", "Warsaw is an hour ahead");
     assert_eq!(b[0]["total"]["effort_s"], 180);
+    assert!(b[0]["projects"][0].get("prompts").is_none(), "{days}");
+    let (st, days) = call(
+        &app,
+        "GET",
+        "/api/review/v1/users/alice/days?start=2026-11-10&end=2026-11-10",
+        Some(&key),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{days}");
+    let p = &days["buckets"][0]["projects"];
+    assert_eq!(
+        (&p[0]["name"], &p[0]["prompts"]),
+        (
+            &json!("Hindsight"),
+            &json!({"total": 3, "quick": 1, "normal": 1, "long": 1})
+        )
+    );
+    assert_eq!(
+        (&p[1]["name"], &p[1]["prompts"]),
+        (
+            &json!("other"),
+            &json!({"total": 0, "quick": 0, "normal": 0, "long": 0})
+        )
+    );
     let (_, commits) = call(
         &app,
         "GET",
