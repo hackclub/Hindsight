@@ -55,7 +55,7 @@ From then on, an event sealed after a receipt can't be dated more than 20 minute
 The server doesn't trust what it's sent.
 
 - Shape. An upload with the wrong schema version, text where text doesn't belong, or a malformed hash is refused. Every genuine client checks the same rules before storing an event, so a refusal means something was tampered with.
-- Odd events are set aside. An event no genuine client makes can't be refused, because the chain has no gaps. The upload is accepted, and the event goes into a separate table that nothing counts. The reasons are `future` (dated over a day ahead), `before_hindsight` (before 2026-01-01), `numbers` (out-of-range counts), `oversized` (a field far longer than a real one), `repeated_id`, `before_receipt` and `receipt_invalid`.
+- Odd events are set aside. An event no genuine client makes can't be refused, because the chain has no gaps. The upload is accepted, and the event goes into a separate table that nothing counts. The reasons are `future` (dated over a day ahead), `before_hindsight` (before 2026-01-01), `numbers` (out-of-range counts), `oversized` (a field far longer than a real one), `repeated_id`, `test_source` (a test that didn't come from the daemon), `before_receipt` and `receipt_invalid`.
 - Time is the server's. Every batch is stamped with the server's clock when it arrives, and credited time is recomputed from the events each upload.
 
 ## What else goes up
@@ -97,7 +97,7 @@ The same text on the same computer always gives the same hash. That's how the se
 - Your account. From Hack Club sign-in: your Hack Club id, Slack id, email, verification status. Your username, display name, picture, country and time zone, which you can change. Whether your stats are public.
 - Your computers. Name, platform, last seen, a hash of the sign-in key, and the receipt bookkeeping.
 - Every batch's hashes, and every event as uploaded. That includes `project`, the hashes, your words to Byte and the branch names on commits. Odd events sit in their own table with the reason they were set aside.
-- Credited time. Hands-on, Watching and Unattended seconds and check-in counts, per minute and project, worked out from the events.
+- Credited time. Hands-on, Watching, Testing and Unattended seconds and check-in counts, per minute and project, worked out from the events.
 - The extras. Kept-code counts, day summaries and settings.
 - Snapshot pictures, if you left uploads on.
 - API keys and connected apps. Hashes of the keys and tokens, never the keys themselves, plus what each may do and when it was last used.

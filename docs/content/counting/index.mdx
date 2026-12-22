@@ -6,9 +6,9 @@ sidebar:
   order: 0
 ---
 
-Hindsight counts two kinds of time, and leaves a third out on purpose.
+Hindsight counts three kinds of time, and leaves a fourth out on purpose.
 
-**Hands-on time** is you typing, prompting, reviewing a diff or committing. **Watching time** is your agent working while you're sitting there following along. Add them up and that's your total. **Unattended time** is the agent working while nobody's around. It shows up on your timeline, hatched out, and never touches the total.
+**Hands-on time** is you typing, prompting, reviewing a diff or committing. **Watching time** is your agent working while you're sitting there following along. **Testing time** is you trying out what you made, in your own app or on your local site. Add them up and that's your total. **Unattended time** is the agent working while nobody's around. It shows up on your timeline, hatched out, and never touches the total.
 
 Byte, the cat in your tray, is how Hindsight tells the difference. While your agent is busy and you've gone quiet, he pops up and asks what it's up to. Answer him and the clock keeps going.
 
@@ -16,7 +16,7 @@ Byte, the cat in your tray, is how Hindsight tells the difference. While your ag
 
 For a second to count, you have to be there, and you have to have done something.
 
-**Being there** means keyboard or mouse input in an app where you work with your agent: a terminal, an editor, or the Claude, Codex or OpenCode desktop app. Stop touching it for 35 seconds and the clock stops. Switch to another app and it stops right away (unless you're back within 15 seconds, which counts as a glance).
+**Being there** means keyboard or mouse input in an app where you work with your agent: a terminal, an editor, or the Claude, Codex or OpenCode desktop app. Stop touching it for 35 seconds and the clock stops. Switch to another app and it stops right away (unless you're back within 15 seconds, which counts as a glance). Your own app and your local site are the exception: time there is [testing](/counting/testing), with rules of its own.
 
 **Having done something** means a prompt, an edit, a diff review, a commit or an answer to Byte, within 5 minutes before or after that second. Scrolling and mouse wiggles prove you're at the computer, not that you're working. Someone scrolling while an agent builds a whole project is there, but isn't contributing.
 
@@ -30,6 +30,9 @@ That second rule is what stops the obvious trick. You can't send one prompt, lea
   </Card>
   <Card title="Watching time" href="/counting/watching" icon="eye">
     Agent runs that count, and how fast you have to react when one finishes.
+  </Card>
+  <Card title="Testing time" href="/counting/testing" icon="flask-conical">
+    Trying out your own app or site, and how much of it counts.
   </Card>
   <Card title="Byte's check-ins" href="/counting/check-ins" icon="cat">
     When he asks, what he asks, and what answering does.
@@ -73,6 +76,8 @@ These are the defaults. The pages in this section explain each one.
 | Agent run with no activity ends | 5 minutes after its last activity |
 | Agent run silent for longer than this pauses | 15 minutes |
 | Reading what a finished run wrote | 30 seconds to 5 minutes |
+| Testing after a code change | 2 to 10 minutes, depending on its size |
+| Coming back to the work after a test | within 5 minutes |
 
 ## Counting happens on the server
 

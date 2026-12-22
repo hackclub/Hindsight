@@ -1,0 +1,57 @@
+---
+title: Testing time
+description: Trying out your own app, game or local site counts, once you're back at the code. How much, and what doesn't.
+sidebar:
+  order: 4
+---
+
+Testing time is you trying out what you're building: playing your game after a change, clicking through your app, checking a page on `localhost`. It counts toward your total like hands-on and watching time.
+
+## What Hindsight recognizes
+
+- **Your app or game.** A program inside a repo you've worked in, like `target/debug/game.exe`, a build in `dist/`, or Electron run from `node_modules`.
+- **Your site.** A page on `localhost` or `127.0.0.1` in Chrome, Edge, Brave or another Chromium browser with the [Hindsight browser extension](/tools/browser). The time goes to the project you last worked on.
+
+Any other program or page isn't a test, and nothing about it is kept.
+
+## What has to be true
+
+**You used it.** The time between two inputs counts if they're at most 35 seconds apart, the same as [hands-on time](/counting/hands-on#the-35-second-rule). Watching your app without touching it doesn't count. Switching to it and leaving it are inputs too, so a test of a few seconds counts from when you got there to when you left.
+
+**You came back to the work.** A test counts once you do something in the same project within 5 minutes after it: a prompt, an edit, a review, a commit or an answer to Byte. Until then it isn't in your total. From a long test, only the last 30 minutes before you came back can count.
+
+**Something changed.** Every test draws on time that a code change opens, whether you or your agent made it.
+
+| What changed | How much testing it opens |
+|---|---|
+| Any code change, or a command your agent ran | 2 minutes |
+| Every 2 lines added or removed | 1 second more |
+| The most one round of changes can open | 10 minutes |
+
+So a 10-line fix is worth 2 minutes and 5 seconds of testing, and a 400-line feature 5 minutes and 20 seconds. It's a limit, not a reward: if you test for 40 seconds, you get 40 seconds.
+
+A change can be tested for 2 hours. Testing the same code again uses what's left of its time. Everything that changed between two times you came back is one round, so an agent that edits files all night opens 10 minutes, not hours.
+
+A [quick reply](/counting/hands-on#how-far-each-thing-reaches) like "works, continue" is enough to come back with, but it confirms 2 minutes of testing at most.
+
+## An example
+
+| When | What happened | What counted |
+|---|---|---|
+| 15:00 | Your agent changes 120 lines of your game. That opens 3 minutes of testing. | |
+| 15:01 to 15:03 | You play the new level. | 2 minutes testing, once you're back |
+| 15:03 | You write a prompt: the jump is too high. | The test before it counts now |
+| 15:05 | The agent changes 4 lines. That opens 2 minutes. | |
+| 15:06 to 15:20 | You play, and get carried away. | |
+| 15:21 | You tell the agent what to do next. | 2 minutes testing |
+
+If your agent is running while you test, the time you were testing is testing and the rest of the run follows the [watching](/counting/watching) rules. No second counts twice.
+
+## What isn't seen
+
+- Programs an interpreter or an engine runs from somewhere else, like `python game.py` or play mode in Unity.
+- Builds kept outside your repo, like Xcode's.
+- Pages opened from a file instead of a local server, and Firefox and Safari.
+- A game controller. Your system doesn't count it as input.
+
+[What is recorded](/privacy/what-is-recorded#testing) lists everything a test puts in an event.
