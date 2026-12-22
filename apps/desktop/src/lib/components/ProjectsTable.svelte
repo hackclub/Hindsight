@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { formatDuration, localDate } from '$lib/api';
-  import { addDays, projectHref } from '$lib/dashboard';
-  import type { Project } from '$lib/mock';
+  import { formatDuration, localDate } from '#lib/api.ts';
+  import { addDays, projectHref } from '#lib/dashboard.ts';
+  import type { Project } from '#lib/mock.ts';
 
   interface Group {
     label: string;

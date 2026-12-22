@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { formatDuration } from '$lib/api';
-  import type { Share } from '$lib/mock';
+  import { formatDuration } from '#lib/api.ts';
+  import type { Share } from '#lib/mock.ts';
 
   // A ranked list (languages, tools): the leader in ink, the rest neutral, one shared scale.
   // `total` is what the percentages are a share of.

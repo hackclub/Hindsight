@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { formatDuration, formatShortDay, localDate } from '$lib/api';
-  import type { DayActivity } from '$lib/mock';
+  import { formatDuration, formatShortDay, localDate } from '#lib/api.ts';
+  import type { DayActivity } from '#lib/mock.ts';
 
   // One square per day since tracking started, darker blue for more counted time.
   // Days outside the selected range fade back so the range reads at a glance.

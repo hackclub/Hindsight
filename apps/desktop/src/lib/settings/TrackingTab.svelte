@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { formatClock, setSettings, snoozeByte, type Settings } from '$lib/api';
-  import { live, loadHistory, refresh } from '$lib/live.svelte';
+  import { formatClock, setSettings, snoozeByte, type Settings } from '#lib/api.ts';
+  import { live, loadHistory, refresh } from '#lib/live.svelte.ts';
   import { preview, reachable } from './account.svelte';
   import SummaryPicker from './SummaryPicker.svelte';
 

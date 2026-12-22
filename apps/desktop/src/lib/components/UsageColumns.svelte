@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { formatShortDay, localDate, type Tokens } from '$lib/api';
-  import { addTokens, byPrice, compactTokens, exact, noTokens, tokenKinds, tokenTotal, usd, type UsageDay } from '$lib/usage';
+  import { formatShortDay, localDate, type Tokens } from '#lib/api.ts';
+  import { addTokens, byPrice, compactTokens, exact, noTokens, tokenKinds, tokenTotal, usd, type UsageDay } from '#lib/usage.ts';
 
   // Tokens per day (per week past three months), stacked by kind, cheapest per token at the
   // base: cache reads, input, cache writes, output. The columns share the whole width however

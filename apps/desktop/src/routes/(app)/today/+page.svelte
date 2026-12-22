@@ -1,12 +1,12 @@
 <script lang="ts">
-  import { formatDay, formatDuration, isoDay, openNote, type Recap } from '$lib/api';
-  import { dashboard, historyMessage, live, refresh } from '$lib/live.svelte';
-  import * as mock from '$lib/mock';
-  import DaemonDown from '$lib/components/DaemonDown.svelte';
-  import ProjectBars from '$lib/components/ProjectBars.svelte';
-  import Timeline from '$lib/components/Timeline.svelte';
-  import { scrollWindow } from '$lib/scrollWindow';
-  import TimeDonut from '$lib/components/TimeDonut.svelte';
+  import { formatDay, formatDuration, isoDay, openNote, type Recap } from '#lib/api.ts';
+  import { dashboard, historyMessage, live, refresh } from '#lib/live.svelte.ts';
+  import * as mock from '#lib/mock.ts';
+  import DaemonDown from '#lib/components/DaemonDown.svelte';
+  import ProjectBars from '#lib/components/ProjectBars.svelte';
+  import Timeline from '#lib/components/Timeline.svelte';
+  import { scrollWindow } from '#lib/scrollWindow.ts';
+  import TimeDonut from '#lib/components/TimeDonut.svelte';
 
   // Only today. The time split is the official recap; the timeline, stats and notes are this
   // computer's rollup of today.

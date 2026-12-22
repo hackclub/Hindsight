@@ -7,8 +7,8 @@
 </script>
 
 <script lang="ts">
-  import { formatDuration } from '$lib/api';
-  import { projectHref } from '$lib/dashboard';
+  import { formatDuration } from '#lib/api.ts';
+  import { projectHref } from '#lib/dashboard.ts';
 
   // Effort per project, longest first: Hands-on (ink) then Watching (accent).
   // Bars share one scale, so lengths compare across rows. A real project's row opens its page.

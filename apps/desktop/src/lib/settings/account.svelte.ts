@@ -2,8 +2,8 @@
 // daemon (`live`); the browser preview (`vite dev`, no daemon) acts it out with a sample
 // account so every tab can be seen. `?signed=out` starts the preview signed out.
 
-import { inTauri, type Device, type Profile } from '$lib/api';
-import { live } from '$lib/live.svelte';
+import { inTauri, type Device, type Profile } from '#lib/api.ts';
+import { live } from '#lib/live.svelte.ts';
 
 export const preview = typeof window !== 'undefined' && !inTauri();
 

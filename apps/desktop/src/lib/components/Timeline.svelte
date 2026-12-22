@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { clockMinutes, formatDuration } from '$lib/api';
-  import type { Marker, Session } from '$lib/mock';
-  import { scrollWindow } from '$lib/scrollWindow';
+  import { clockMinutes, formatDuration } from '#lib/api.ts';
+  import type { Marker, Session } from '#lib/mock.ts';
+  import { scrollWindow } from '#lib/scrollWindow.ts';
 
   let {
     sessions,

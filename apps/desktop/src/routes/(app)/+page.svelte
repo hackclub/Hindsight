@@ -1,13 +1,13 @@
 <script lang="ts">
-  import { formatDuration, formatShortDay, localDate } from '$lib/api';
-  import { dashboard, displayName, historyMessage, live } from '$lib/live.svelte';
-  import { streaks, type Overview } from '$lib/dashboard';
-  import * as mock from '$lib/mock';
-  import ActivityCalendar from '$lib/components/ActivityCalendar.svelte';
-  import ProjectBars from '$lib/components/ProjectBars.svelte';
-  import Ranks from '$lib/components/Ranks.svelte';
-  import StreakFlame, { flameLit } from '$lib/components/StreakFlame.svelte';
-  import TimeDonut from '$lib/components/TimeDonut.svelte';
+  import { formatDuration, formatShortDay, localDate } from '#lib/api.ts';
+  import { dashboard, displayName, historyMessage, live } from '#lib/live.svelte.ts';
+  import { streaks, type Overview } from '#lib/dashboard.ts';
+  import * as mock from '#lib/mock.ts';
+  import ActivityCalendar from '#lib/components/ActivityCalendar.svelte';
+  import ProjectBars from '#lib/components/ProjectBars.svelte';
+  import Ranks from '#lib/components/Ranks.svelte';
+  import StreakFlame, { flameLit } from '#lib/components/StreakFlame.svelte';
+  import TimeDonut from '#lib/components/TimeDonut.svelte';
 
   // Everything at once, for the selected range.
   const d = $derived(dashboard());

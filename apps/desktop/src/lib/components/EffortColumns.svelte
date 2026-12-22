@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { formatDuration, formatShortDay, localDate } from '$lib/api';
-  import type { DayActivity } from '$lib/mock';
+  import { formatDuration, formatShortDay, localDate } from '#lib/api.ts';
+  import type { DayActivity } from '#lib/mock.ts';
 
   // Effort per day (or per week for long ranges) on the dark panel: Hands-on at the base,
   // Watching on top of it, Unattended hatched above (shown, never counted). One shared scale.

@@ -26,7 +26,7 @@ A change that weakens this will not be merged, even if everything else is great.
 
 ## Setup
 
-You need Rust (the stable toolchain is pinned by `rust-toolchain.toml`), Node 20+ and Docker.
+You need Rust (the stable toolchain is pinned by `rust-toolchain.toml`), Node 22.17+ and Docker.
 
 ```sh
 docker compose up -d                       # Postgres

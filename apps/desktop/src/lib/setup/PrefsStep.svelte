@@ -1,11 +1,11 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { getStartAtLogin, setStartAtLogin } from '$lib/api';
-  import { live } from '$lib/live.svelte';
-  import { preview } from '$lib/settings/account.svelte';
-  import AppearanceTab from '$lib/settings/AppearanceTab.svelte';
-  import SummaryPicker from '$lib/settings/SummaryPicker.svelte';
-  import type { Settings } from '$lib/api';
+  import { getStartAtLogin, setStartAtLogin } from '#lib/api.ts';
+  import { live } from '#lib/live.svelte.ts';
+  import { preview } from '#lib/settings/account.svelte.ts';
+  import AppearanceTab from '#lib/settings/AppearanceTab.svelte';
+  import SummaryPicker from '#lib/settings/SummaryPicker.svelte';
+  import type { Settings } from '#lib/api.ts';
   import { next, say } from './flow.svelte';
   import { change, current } from './settings.svelte';
 

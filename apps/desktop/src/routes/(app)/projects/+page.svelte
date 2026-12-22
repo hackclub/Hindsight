@@ -1,11 +1,11 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
-  import { isoDay, localDate } from '$lib/api';
-  import { dashboard, historyMessage } from '$lib/live.svelte';
-  import { byRecency, daysBetween, projectHref, timelineWeeks } from '$lib/dashboard';
-  import type { Project } from '$lib/mock';
-  import ProjectsTable from '$lib/components/ProjectsTable.svelte';
+  import { isoDay, localDate } from '#lib/api.ts';
+  import { dashboard, historyMessage } from '#lib/live.svelte.ts';
+  import { byRecency, daysBetween, projectHref, timelineWeeks } from '#lib/dashboard.ts';
+  import type { Project } from '#lib/mock.ts';
+  import ProjectsTable from '#lib/components/ProjectsTable.svelte';
 
   type Sort = 'recent' | 'time' | 'name';
   const sorts: { id: Sort; label: string }[] = [

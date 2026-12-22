@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { setProfile, setSettings, type Settings } from '$lib/api';
-  import { live, loadHistory } from '$lib/live.svelte';
+  import { setProfile, setSettings, type Settings } from '#lib/api.ts';
+  import { live, loadHistory } from '#lib/live.svelte.ts';
   import { keepProfile, preview, profile, reachable, signedIn, wait } from './account.svelte';
 
   const p = $derived(profile());

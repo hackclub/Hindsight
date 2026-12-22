@@ -1,9 +1,9 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { formatDuration, formatShortDay, isoDay, localDate } from '$lib/api';
-  import { addDays, projectHref } from '$lib/dashboard';
-  import { dashboard, historyMessage } from '$lib/live.svelte';
-  import type { DayRecap } from '$lib/mock';
+  import { formatDuration, formatShortDay, isoDay, localDate } from '#lib/api.ts';
+  import { addDays, projectHref } from '#lib/dashboard.ts';
+  import { dashboard, historyMessage } from '#lib/live.svelte.ts';
+  import type { DayRecap } from '#lib/mock.ts';
 
   type Unit = 'week' | 'month';
 

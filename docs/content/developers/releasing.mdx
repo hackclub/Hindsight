@@ -86,7 +86,7 @@ You don't need a tag to try the installer. Run the Build workflow from the Actio
 node scripts/build-installer.mjs
 ```
 
-It needs Rust, Node 20 or newer and, on Linux, the same system libraries as [running locally](/developers/run-locally). The script:
+It needs Rust, Node 22.17 or newer and, on Linux, the same system libraries as [running locally](/developers/run-locally). The script:
 
 1. Builds the daemon in release mode with `cargo build -p hindsight-daemon --release --locked`, and copies it to `apps/desktop/src-tauri/binaries/hindsight-daemon-<target triple>`, where Tauri expects an external binary.
 2. Installs and compiles the VS Code extension and packages it with `@vscode/vsce` as `hindsight-vscode.vsix`, which `hindsight-daemon connect` later installs into VS Code and Cursor.

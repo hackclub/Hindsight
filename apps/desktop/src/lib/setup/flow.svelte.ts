@@ -2,7 +2,7 @@
 // Whether this computer has finished setup is kept in localStorage, like the theme: it is a
 // fact about this app install, not the account.
 
-import { getStatus, inTauri, type ByteMood } from '$lib/api';
+import { getStatus, inTauri, type ByteMood } from '#lib/api.ts';
 
 const KEY = 'hs-setup-done';
 

@@ -2,13 +2,13 @@
   import { tick } from 'svelte';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
-  import '$lib/settings/settings.css';
-  import ProfileTab from '$lib/settings/ProfileTab.svelte';
-  import AppearanceTab from '$lib/settings/AppearanceTab.svelte';
-  import SetupTab from '$lib/settings/SetupTab.svelte';
-  import ConnectionsTab from '$lib/settings/ConnectionsTab.svelte';
-  import TrackingTab from '$lib/settings/TrackingTab.svelte';
-  import PrivacyTab from '$lib/settings/PrivacyTab.svelte';
+  import '#lib/settings/settings.css';
+  import ProfileTab from '#lib/settings/ProfileTab.svelte';
+  import AppearanceTab from '#lib/settings/AppearanceTab.svelte';
+  import SetupTab from '#lib/settings/SetupTab.svelte';
+  import ConnectionsTab from '#lib/settings/ConnectionsTab.svelte';
+  import TrackingTab from '#lib/settings/TrackingTab.svelte';
+  import PrivacyTab from '#lib/settings/PrivacyTab.svelte';
 
   const tabs = [
     { id: 'profile', label: 'Profile' },
@@ -27,10 +27,10 @@
   });
 
   function open(id: TabId, focus = false) {
-    const url = new URL(page.url);
+    const url = new URL(page.url.href);
     if (id === 'profile') url.searchParams.delete('tab');
     else url.searchParams.set('tab', id);
-    void goto(url, { replaceState: true, noScroll: true, keepFocus: true }).then(() => {
+    void goto(url, { replace: true, reset: false }).then(() => {
       if (focus) document.getElementById(`tab-${id}`)?.focus();
     });
   }

@@ -1,8 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { daemonInfo, loginCancel, loginOpen, loginStart, loginState, startDaemon, type LoginState } from '$lib/api';
-  import { displayName, live, refresh } from '$lib/live.svelte';
-  import { account, preview, profile, reachable, signedIn } from '$lib/settings/account.svelte';
+  import { daemonInfo, loginCancel, loginOpen, loginStart, loginState, startDaemon, type LoginState } from '#lib/api.ts';
+  import { displayName, live, refresh } from '#lib/live.svelte.ts';
+  import { account, preview, profile, reachable, signedIn } from '#lib/settings/account.svelte.ts';
   import { next, say } from './flow.svelte';
 
   const isIn = $derived(signedIn());

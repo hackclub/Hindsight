@@ -12,10 +12,10 @@
     setStartAtLogin,
     syncNow,
     type Device
-  } from '$lib/api';
-  import { live, refresh } from '$lib/live.svelte';
+  } from '#lib/api.ts';
+  import { live, refresh } from '#lib/live.svelte.ts';
   import { preview, reachable, sampleDevices, signedIn, wait } from './account.svelte';
-  import { restart } from '$lib/setup/flow.svelte';
+  import { restart } from '#lib/setup/flow.svelte.ts';
 
   /** Walk through first-run setup with Byte again, from the welcome. */
   function runSetup() {

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { connectTools, getConnections, type ToolSetup } from '$lib/api';
-  import { preview } from '$lib/settings/account.svelte';
+  import { connectTools, getConnections, type ToolSetup } from '#lib/api.ts';
+  import { preview } from '#lib/settings/account.svelte.ts';
   import { next, say } from './flow.svelte';
 
   // Each row is one tool as people know it; some are two things `connect` sets up (Cursor's

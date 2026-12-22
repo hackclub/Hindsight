@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick, untrack, type Snippet } from 'svelte';
-  import { formatDuration, formatShortDay } from '$lib/api';
-  import { addDays, type LogDay } from '$lib/dashboard';
+  import { formatDuration, formatShortDay } from '#lib/api.ts';
+  import { addDays, type LogDay } from '#lib/dashboard.ts';
 
   // What happened in one project, newest first (days, and the entries in each day):
   // sessions, commits, check-ins, snapshots.

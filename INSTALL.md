@@ -136,7 +136,7 @@ Hindsight is gone; delete `.git/hooks/post-commit` to remove it.
 
 ## Building the installer
 
-You need Rust, Node 20+ and, on Linux, Tauri's system libraries (the list is in
+You need Rust, Node 22.17+ and, on Linux, Tauri's system libraries (the list is in
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)). From the repo root:
 
 ```sh
