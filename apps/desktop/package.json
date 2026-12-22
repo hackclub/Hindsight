@@ -3,6 +3,9 @@
   "version": "0.1.5",
   "private": true,
   "type": "module",
+  "imports": {
+    "#lib/*": "./src/lib/*"
+  },
   "license": "AGPL-3.0-only",
   "scripts": {
     "dev": "vite dev",
@@ -18,14 +21,14 @@
     "@tauri-apps/api": "^2.12.5"
   },
   "devDependencies": {
-    "@sveltejs/adapter-static": "^3.0.11",
-    "@sveltejs/kit": "^2.70.4",
-    "@sveltejs/vite-plugin-svelte": "^6.2.4",
+    "@sveltejs/adapter-static": "^4.0.2",
+    "@sveltejs/kit": "^3.6.0",
+    "@sveltejs/vite-plugin-svelte": "^7.4.0",
     "@tauri-apps/cli": "^2.12.6",
     "@types/node": "^24.19.2",
     "svelte": "^5.59.1",
-    "svelte-check": "^4.7.8",
-    "typescript": "^5.9.3",
-    "vite": "^7.3.8"
+    "svelte-check": "^4.8.2",
+    "typescript": "^6.0.3",
+    "vite": "^8.4.5"
   }
 }

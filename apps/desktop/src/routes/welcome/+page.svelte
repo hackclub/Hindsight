@@ -1,19 +1,19 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { inTauri } from '$lib/api';
-  import { startPolling } from '$lib/live.svelte';
-  import { account } from '$lib/settings/account.svelte';
-  import '$lib/settings/settings.css';
-  import '$lib/setup/setup.css';
-  import { back, counted, flow, go, steps } from '$lib/setup/flow.svelte';
-  import TitleBar from '$lib/components/TitleBar.svelte';
-  import HelloStep from '$lib/setup/HelloStep.svelte';
-  import SignInStep from '$lib/setup/SignInStep.svelte';
-  import ToolsStep from '$lib/setup/ToolsStep.svelte';
-  import AboutStep from '$lib/setup/AboutStep.svelte';
-  import PrefsStep from '$lib/setup/PrefsStep.svelte';
-  import PrivacyStep from '$lib/setup/PrivacyStep.svelte';
-  import DoneStep from '$lib/setup/DoneStep.svelte';
+  import { inTauri } from '#lib/api.ts';
+  import { startPolling } from '#lib/live.svelte.ts';
+  import { account } from '#lib/settings/account.svelte.ts';
+  import '#lib/settings/settings.css';
+  import '#lib/setup/setup.css';
+  import { back, counted, flow, go, steps } from '#lib/setup/flow.svelte.ts';
+  import TitleBar from '#lib/components/TitleBar.svelte';
+  import HelloStep from '#lib/setup/HelloStep.svelte';
+  import SignInStep from '#lib/setup/SignInStep.svelte';
+  import ToolsStep from '#lib/setup/ToolsStep.svelte';
+  import AboutStep from '#lib/setup/AboutStep.svelte';
+  import PrefsStep from '#lib/setup/PrefsStep.svelte';
+  import PrivacyStep from '#lib/setup/PrivacyStep.svelte';
+  import DoneStep from '#lib/setup/DoneStep.svelte';
 
   // The window has no native frame, so setup draws the dashboard's title bar, see-through.
   const framed = inTauri();

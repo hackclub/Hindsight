@@ -1,8 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { formatShortDay, localDate } from '$lib/api';
-  import { dashboard, historyMessage } from '$lib/live.svelte';
-  import { projectHref } from '$lib/dashboard';
+  import { formatShortDay, localDate } from '#lib/api.ts';
+  import { dashboard, historyMessage } from '#lib/live.svelte.ts';
+  import { projectHref } from '#lib/dashboard.ts';
   import {
     byPrice,
     compactTokens,
@@ -15,9 +15,9 @@
     usd,
     withoutCache,
     type UsageRange
-  } from '$lib/usage';
-  import UsageColumns from '$lib/components/UsageColumns.svelte';
-  import UsageList from '$lib/components/UsageList.svelte';
+  } from '#lib/usage.ts';
+  import UsageColumns from '#lib/components/UsageColumns.svelte';
+  import UsageList from '#lib/components/UsageList.svelte';
 
   const d = $derived(dashboard());
 

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { byPrice, compactTokens, exact, percent, tokenKinds, usd, type UsageLine } from '$lib/usage';
+  import { byPrice, compactTokens, exact, percent, tokenKinds, usd, type UsageLine } from '#lib/usage.ts';
 
   // Models, agents or projects over a range, one row each: the name, a bar of its tokens split
   // by kind (as long as its share of the biggest row), then the numbers. The exact count of

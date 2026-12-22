@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { formatDuration } from '$lib/api';
+  import { formatDuration } from '#lib/api.ts';
 
   // Where the time went: Hands-on (ink) and Watching (accent) make up Effort; Unattended (hatched) is never counted.
   // Hovering a ring segment or a legend row shows that slice in the centre.

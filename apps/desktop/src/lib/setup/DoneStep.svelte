@@ -1,7 +1,7 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
-  import { displayName } from '$lib/live.svelte';
-  import { preview, profile } from '$lib/settings/account.svelte';
+  import { displayName } from '#lib/live.svelte.ts';
+  import { preview, profile } from '#lib/settings/account.svelte.ts';
   import { markSetupDone, say } from './flow.svelte';
 
   // Reaching the end counts as done, even if the window is closed here.
@@ -12,7 +12,7 @@
 
   function finish() {
     markSetupDone();
-    void goto('/', { replaceState: true });
+    void goto('/', { replace: true });
   }
 </script>
 

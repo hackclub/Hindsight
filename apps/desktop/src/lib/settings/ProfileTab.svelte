@@ -9,8 +9,8 @@
     setProfile,
     type LoginState,
     type ProfileChange
-  } from '$lib/api';
-  import { refresh } from '$lib/live.svelte';
+  } from '#lib/api.ts';
+  import { refresh } from '#lib/live.svelte.ts';
   import { account, keepProfile, preview, profile, reachable, signedIn, wait } from './account.svelte';
   import { countries, countryName, localZone, timeIn, zoneCity, zones } from './places';
   import Select from './Select.svelte';

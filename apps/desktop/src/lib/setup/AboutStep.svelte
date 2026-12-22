@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { setProfile, type ProfileChange } from '$lib/api';
-  import { keepProfile, preview, profile, reachable, signedIn, wait } from '$lib/settings/account.svelte';
-  import { countries, localZone, timeIn, zoneCity, zones } from '$lib/settings/places';
-  import Select from '$lib/settings/Select.svelte';
+  import { setProfile, type ProfileChange } from '#lib/api.ts';
+  import { keepProfile, preview, profile, reachable, signedIn, wait } from '#lib/settings/account.svelte.ts';
+  import { countries, localZone, timeIn, zoneCity, zones } from '#lib/settings/places.ts';
+  import Select from '#lib/settings/Select.svelte';
   import { go, next, say } from './flow.svelte';
 
   const p = $derived(profile());

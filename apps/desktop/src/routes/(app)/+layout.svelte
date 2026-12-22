@@ -2,11 +2,11 @@
   import { onMount } from 'svelte';
   import { afterNavigate } from '$app/navigation';
   import { page } from '$app/state';
-  import { dashboard, displayName, live, startPolling } from '$lib/live.svelte';
-  import { inTauri } from '$lib/api';
-  import { streaks } from '$lib/dashboard';
-  import StreakFlame, { flameLit } from '$lib/components/StreakFlame.svelte';
-  import TitleBar from '$lib/components/TitleBar.svelte';
+  import { dashboard, displayName, live, startPolling } from '#lib/live.svelte.ts';
+  import { inTauri } from '#lib/api.ts';
+  import { streaks } from '#lib/dashboard.ts';
+  import StreakFlame, { flameLit } from '#lib/components/StreakFlame.svelte';
+  import TitleBar from '#lib/components/TitleBar.svelte';
 
   let { children } = $props();
 

@@ -8,7 +8,7 @@
     inTauri,
     onBytePrompt,
     type BytePrompt
-  } from '$lib/api';
+  } from '#lib/api.ts';
 
   // Demo prompts so the UI can be checked in a plain browser tab (`npm run dev`):
   // /byte, /byte?mode=note, /byte?mode=info, /byte?mode=error

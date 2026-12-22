@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { setProfile } from '$lib/api';
-  import { live } from '$lib/live.svelte';
-  import { keepProfile, preview, profile, reachable, signedIn, wait } from '$lib/settings/account.svelte';
+  import { setProfile } from '#lib/api.ts';
+  import { live } from '#lib/live.svelte.ts';
+  import { keepProfile, preview, profile, reachable, signedIn, wait } from '#lib/settings/account.svelte.ts';
   import { next, say } from './flow.svelte';
   import { change, current } from './settings.svelte';
 

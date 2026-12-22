@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { refreshSlack } from '$lib/api';
+  import { refreshSlack } from '#lib/api.ts';
   import { keepProfile, preview, profile, reachable, signedIn, wait } from './account.svelte';
 
   const p = $derived(profile());

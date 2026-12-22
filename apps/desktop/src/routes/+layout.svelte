@@ -1,7 +1,7 @@
 <script lang="ts">
   import '../app.css';
   import { onMount } from 'svelte';
-  import { watchTheme } from '$lib/theme.svelte';
+  import { watchTheme } from '#lib/theme.svelte.ts';
 
   let { children } = $props();
 

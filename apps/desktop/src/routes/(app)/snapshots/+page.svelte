@@ -9,9 +9,9 @@
     snapshotPictureUrl,
     takeSnapshot,
     verifySnapshotPicture
-  } from '$lib/api';
-  import { dashboard, historyMessage, live, loadHistory } from '$lib/live.svelte';
-  import type { Snapshot } from '$lib/mock';
+  } from '#lib/api.ts';
+  import { dashboard, historyMessage, live, loadHistory } from '#lib/live.svelte.ts';
+  import type { Snapshot } from '#lib/mock.ts';
 
   /** A picture belongs to the snapshot recorded within this long of it. */
   const MATCH_MS = 5_000;

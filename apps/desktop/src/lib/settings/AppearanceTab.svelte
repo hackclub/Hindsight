@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { setTheme, theme, type ThemeChoice } from '$lib/theme.svelte';
+  import { setTheme, theme, type ThemeChoice } from '#lib/theme.svelte.ts';
 
   const choices: { id: ThemeChoice; label: string }[] = [
     { id: 'light', label: 'Light' },

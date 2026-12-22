@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { daemonInfo, inTauri, startDaemon, type DaemonInfo } from '$lib/api';
+  import { daemonInfo, inTauri, startDaemon, type DaemonInfo } from '#lib/api.ts';
 
   let { onretry }: { onretry: () => void | Promise<void> } = $props();
 

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { getSummaryAgents, type Settings, type SummaryAgents } from '$lib/api';
+  import { getSummaryAgents, type Settings, type SummaryAgents } from '#lib/api.ts';
   import { preview } from './account.svelte';
 
   // Day summaries in one dropdown: which agent writes them, or off. Only agents installed on

@@ -1,13 +1,13 @@
 <script lang="ts">
   import { page } from '$app/state';
-  import { formatDuration, localDate } from '$lib/api';
-  import { dashboard, historyMessage } from '$lib/live.svelte';
-  import { addDays, compactNumber, dollars, lastActive, pct, ratio, sumMaps, withOther, type ProjectDayRow } from '$lib/dashboard';
-  import * as mock from '$lib/mock';
-  import ActivityCalendar from '$lib/components/ActivityCalendar.svelte';
-  import EffortColumns from '$lib/components/EffortColumns.svelte';
-  import ProjectLog from '$lib/components/ProjectLog.svelte';
-  import Ranks from '$lib/components/Ranks.svelte';
+  import { formatDuration, localDate } from '#lib/api.ts';
+  import { dashboard, historyMessage } from '#lib/live.svelte.ts';
+  import { addDays, compactNumber, dollars, lastActive, pct, ratio, sumMaps, withOther, type ProjectDayRow } from '#lib/dashboard.ts';
+  import * as mock from '#lib/mock.ts';
+  import ActivityCalendar from '#lib/components/ActivityCalendar.svelte';
+  import EffortColumns from '#lib/components/EffortColumns.svelte';
+  import ProjectLog from '#lib/components/ProjectLog.svelte';
+  import Ranks from '#lib/components/Ranks.svelte';
 
   // One project: its effort over a range, what happened in it, how the agent work landed.
   const name = $derived(page.url.searchParams.get('name') ?? '');
