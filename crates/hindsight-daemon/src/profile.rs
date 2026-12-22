@@ -1,9 +1,9 @@
-//! Your profile and your computers, for the app's Settings: each route passes the request on
+//! Your profile and your computers, for the app's Settings, and the leaderboard: each route passes the request on
 //! to the server with this computer's key and hands back what the server said, its errors in
 //! its own words (`{"error": "..."}`).
 
 use axum::body::Bytes;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{header, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
@@ -19,6 +19,7 @@ pub fn routes() -> Router<AppState> {
         .route("/v1/profile", get(get_profile).patch(patch_profile))
         .route("/v1/profile/slack", post(post_slack))
         .route("/v1/devices", get(get_devices))
+        .route("/v1/leaderboard", get(get_leaderboard))
         .route(
             "/v1/devices/{id}",
             patch(patch_device).delete(delete_device),
@@ -102,6 +103,40 @@ async fn get_devices(State(s): State<AppState>) -> Response {
     forward(&s, Method::GET, "/api/v1/devices", None).await
 }
 
+/// The leaderboard's range, what ranks it and which page, as the server names them.
+#[derive(Debug, Default, serde::Deserialize)]
+struct LeaderboardQuery {
+    range: Option<String>,
+    by: Option<String>,
+    page: Option<String>,
+}
+
+/// The server's path for `q`. Anything that isn't a plain word is left out rather than passed
+/// on, and the server's default stands.
+fn leaderboard_path(q: &LeaderboardQuery) -> String {
+    let word = |v: &Option<String>| {
+        v.clone()
+            .filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_alphanumeric()))
+    };
+    let query: Vec<String> = [
+        ("range", word(&q.range)),
+        ("by", word(&q.by)),
+        ("page", word(&q.page)),
+    ]
+    .into_iter()
+    .filter_map(|(k, v)| v.map(|v| format!("{k}={v}")))
+    .collect();
+    if query.is_empty() {
+        "/api/v1/leaderboard".into()
+    } else {
+        format!("/api/v1/leaderboard?{}", query.join("&"))
+    }
+}
+
+async fn get_leaderboard(State(s): State<AppState>, Query(q): Query<LeaderboardQuery>) -> Response {
+    forward(&s, Method::GET, &leaderboard_path(&q), None).await
+}
+
 async fn patch_device(State(s): State<AppState>, Path(id): Path<Uuid>, body: Bytes) -> Response {
     forward(
         &s,
@@ -114,4 +149,32 @@ async fn patch_device(State(s): State<AppState>, Path(id): Path<Uuid>, body: Byt
 
 async fn delete_device(State(s): State<AppState>, Path(id): Path<Uuid>) -> Response {
     forward(&s, Method::DELETE, &format!("/api/v1/devices/{id}"), None).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_leaderboard_passes_on_plain_words_only() {
+        let q = |range: Option<&str>, by: Option<&str>| LeaderboardQuery {
+            range: range.map(Into::into),
+            by: by.map(Into::into),
+            page: None,
+        };
+        assert_eq!(leaderboard_path(&q(None, None)), "/api/v1/leaderboard");
+        assert_eq!(
+            leaderboard_path(&q(Some("24h"), Some("tokens"))),
+            "/api/v1/leaderboard?range=24h&by=tokens"
+        );
+        assert_eq!(
+            leaderboard_path(&q(Some("7d&x=1"), Some(""))),
+            "/api/v1/leaderboard"
+        );
+        let third = LeaderboardQuery {
+            page: Some("3".into()),
+            ..Default::default()
+        };
+        assert_eq!(leaderboard_path(&third), "/api/v1/leaderboard?page=3");
+    }
 }

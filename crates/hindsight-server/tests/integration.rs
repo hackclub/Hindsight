@@ -1465,6 +1465,7 @@ async fn profile_and_devices_change_from_settings() {
     assert_eq!(me["username"], "orpheus");
     assert_eq!(me["display_name"], "Orpheus");
     assert_eq!(me["public_profile"], false);
+    assert_eq!(me["on_leaderboard"], true);
     assert!(me["username_locked_until"].is_null());
 
     // Name, country and zone.
@@ -3658,5 +3659,179 @@ async fn a_device_reports_its_app_version() {
     );
     assert_eq!(version().await.as_deref(), Some("0.1.5"));
 
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn the_leaderboard_ranks_who_is_on_it_and_shows_you_your_place() {
+    let Some((db, app, state)) = fresh().await else {
+        return;
+    };
+    let pool = &db.pool;
+    let now = Utc::now();
+    let minutes = |from_h: i64, n: i64| -> Vec<chrono::DateTime<Utc>> {
+        let start = chrono::DateTime::from_timestamp(minute_ago(from_h * 60), 0).unwrap();
+        (0..n).map(|m| start + Duration::minutes(m)).collect()
+    };
+    let run = |hours_ago: i64, input: u64, cache_read: u64| {
+        let mut e = Event::new(
+            now - Duration::hours(hours_ago),
+            Source::ClaudeCode,
+            EventKind::AgentRunFinished,
+        );
+        e.meta.input_tokens = Some(input);
+        e.meta.cache_read_tokens = Some(cache_read);
+        e
+    };
+
+    // Ada: an hour today. Kim: two hours, three days ago, and most tokens. Me: half an hour,
+    // switched off, though my stats are public. Held: the most time of all, but held. A new
+    // account starts on the board.
+    let ada = user(pool, "ident!ada", "ada").await;
+    let kim = user(pool, "ident!kim", "kim").await;
+    let me = user(pool, "ident!me", "me-too").await;
+    let held = user(pool, "ident!held", "held").await;
+    credit(pool, ada, "app", &minutes(5, 60), 40, 20).await;
+    credit(pool, kim, "secret-project", &minutes(72, 120), 60, 0).await;
+    credit(pool, me, "app", &minutes(3, 30), 60, 0).await;
+    credit(pool, held, "app", &minutes(10, 300), 60, 0).await;
+    let laptop = device_key(pool, kim, "hsd_kim_laptop").await;
+    let desktop = device_key(pool, kim, "hsd_kim_desktop").await;
+    let ada_pc = device_key(pool, ada, "hsd_ada").await;
+    device_key(pool, me, "hsd_me").await;
+    // Kim's run reached the server from both computers: it counts once.
+    let shared = run(48, 1_000, 9_000);
+    store_events(pool, kim, laptop, 1, std::slice::from_ref(&shared)).await;
+    store_events(pool, kim, desktop, 1, &[shared, run(47, 500, 0)]).await;
+    // One of Ada's is dated after the server got it: it doesn't count.
+    let mut early = run(0, 1_000_000, 0);
+    early.ts = now - Duration::minutes(1);
+    store_events(pool, ada, ada_pc, 1, &[early, run(2, 200, 0)]).await;
+    sqlx::query("UPDATE chain_batches SET received_at = $2 WHERE device_id = $1")
+        .bind(ada_pc)
+        .bind(now - Duration::hours(1))
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE users SET public_profile = true, on_leaderboard = false WHERE id = $1")
+        .bind(me)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE users SET held_at = now() WHERE id = $1")
+        .bind(held)
+        .execute(pool)
+        .await
+        .unwrap();
+
+    let board = async |query: &str| {
+        let uri = format!("/api/v1/leaderboard{query}");
+        call(&app, "GET", &uri, Some("hsd_me"), None).await
+    };
+    let names = |b: &Value| -> Vec<(u64, String)> {
+        b["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| {
+                (
+                    r["rank"].as_u64().unwrap(),
+                    r["username"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect()
+    };
+
+    let (st, _) = call(&app, "GET", "/api/v1/leaderboard", None, None).await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+    for bad in ["?range=30d", "?range=all", "?by=cost"] {
+        assert_eq!(board(bad).await.0, StatusCode::BAD_REQUEST);
+    }
+
+    // A week by time: Kim, then Ada; my own place would be third.
+    let (st, b) = board("").await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+    assert_eq!((&b["range"], &b["by"]), (&json!("7d"), &json!("time")));
+    assert_eq!(names(&b), [(1, "kim".into()), (2, "ada".into())]);
+    assert_eq!(b["rows"][1]["hands_on_s"], 2400);
+    assert_eq!(b["rows"][1]["watching_s"], 1200);
+    assert_eq!((&b["people"], &b["me"]["rank"]), (&json!(2), &json!(3)));
+    assert_eq!(b["me"]["listed"], false);
+    assert_eq!(b["me"]["on_leaderboard"], false);
+    assert_eq!(b["me"]["ahead"]["name"], "ada");
+    assert_eq!(b["me"]["ahead"]["gap"], 1800);
+    let text = b.to_string();
+    assert!(
+        !text.contains("held") && !text.contains("secret-project"),
+        "{text}"
+    );
+
+    // The last day: Kim's hours are older than that.
+    let (_, b) = board("?range=24h").await;
+    assert_eq!(names(&b), [(1, "ada".into())]);
+
+    // A page past the end is the last one.
+    let (_, p) = board("?page=9").await;
+    assert_eq!((&p["page"], &p["pages"]), (&json!(1), &json!(1)));
+    assert_eq!(names(&p).len(), 2);
+
+    // By tokens: a run two computers sent once, one from the future not at all.
+    let (_, b) = board("?by=tokens").await;
+    assert_eq!(names(&b), [(1, "kim".into()), (2, "ada".into())]);
+    assert_eq!(b["rows"][0]["tokens"]["cache_read"], 9_000);
+    assert_eq!(b["rows"][0]["tokens"]["input"], 1_500);
+    assert_eq!(b["rows"][1]["tokens"]["input"], 200);
+    assert_eq!(b["me"]["rank"], Value::Null);
+
+    // The switch counts at once, though the totals are kept. It leaves Public stats
+    // alone.
+    let switch = |key: &'static str, on: bool| {
+        let body = json!({ "on_leaderboard": on });
+        call(&app, "PATCH", "/api/v1/me", Some(key), Some(body))
+    };
+    let (st, p) = switch("hsd_me", true).await;
+    assert_eq!(st, StatusCode::OK, "{p}");
+    assert_eq!(
+        (&p["on_leaderboard"], &p["public_profile"]),
+        (&json!(true), &json!(true))
+    );
+    let (_, p) = switch("hsd_kim_laptop", false).await;
+    assert_eq!(
+        (&p["on_leaderboard"], &p["public_profile"]),
+        (&json!(false), &json!(false))
+    );
+    let (_, b) = board("").await;
+    assert_eq!(names(&b), [(1, "ada".into()), (2, "me-too".into())]);
+    assert_eq!(b["rows"][1]["you"], true);
+
+    // The website's tab, signed in and out.
+    let web = async |uri: &str, cookie: Option<String>| {
+        let mut req = Request::builder().uri(uri);
+        if let Some(c) = cookie {
+            req = req.header(header::COOKIE, c);
+        }
+        let resp = app
+            .clone()
+            .oneshot(req.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let status = resp.status();
+        let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        (status, String::from_utf8_lossy(&bytes).into_owned())
+    };
+    let (st, _) = web("/leaderboard", None).await;
+    assert_eq!(st, StatusCode::SEE_OTHER);
+    let (st, page) = web(
+        "/leaderboard?by=tokens&range=24h",
+        Some(session(&state, me)),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(page.contains(r#"<a href="/leaderboard" aria-current="page">"#));
+    assert!(
+        page.contains("Your place by tokens, last 24 hours"),
+        "{page}"
+    );
+    assert!(page.contains("ds-lb__row") && !page.contains("@kim"));
     db.drop().await;
 }

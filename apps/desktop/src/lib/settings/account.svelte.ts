@@ -1,6 +1,7 @@
 // What Settings knows about the account, shared by its tabs. In the app it comes from the
 // daemon (`live`); the browser preview (`vite dev`, no daemon) acts it out with a sample
-// account so every tab can be seen. `?signed=out` starts the preview signed out.
+// account so every tab can be seen. `?signed=out` starts the preview signed out, `?listed=off` off the
+// leaderboard.
 
 import { inTauri, type Device, type Profile } from '#lib/api.ts';
 import { live } from '#lib/live.svelte.ts';
@@ -15,6 +16,8 @@ const sampleProfile: Profile = {
   country: 'US',
   timezone: 'America/New_York',
   public_profile: true,
+  on_leaderboard:
+    typeof location === 'undefined' || new URLSearchParams(location.search).get('listed') !== 'off',
   username_locked_until: null
 };
 

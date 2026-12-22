@@ -5,7 +5,7 @@
   import { next, say } from './flow.svelte';
   import { change, current } from './settings.svelte';
 
-  say('agent', 'Nothing leaves this computer unless you say so. You can find both of these under Privacy in Settings.');
+  say('agent', 'You decide what you share. You can change all of this later, under Privacy in Settings.');
 
   const p = $derived(profile());
   const isIn = $derived(signedIn());
@@ -13,25 +13,27 @@
   const ready = $derived(preview || !!live.history);
   const settings = $derived(current());
 
-  let publicBusy = $state(false);
+  let shareBusy = $state(false);
   let picturesBusy = $state(false);
   let error = $state<string | null>(null);
 
-  async function togglePublic() {
+  // Public stats and the leaderboard: two choices, each its own field.
+  async function toggleShare(field: 'public_profile' | 'on_leaderboard') {
     if (!p) return;
-    publicBusy = true;
+    const change = { [field]: !p[field] };
+    shareBusy = true;
     error = null;
     try {
       if (preview) {
         await wait(250);
-        keepProfile({ ...p, public_profile: !p.public_profile });
+        keepProfile({ ...p, ...change });
       } else {
-        keepProfile(await setProfile({ public_profile: !p.public_profile }));
+        keepProfile(await setProfile(change));
       }
     } catch (e) {
       error = String(e);
     } finally {
-      publicBusy = false;
+      shareBusy = false;
     }
   }
 
@@ -66,7 +68,18 @@
           </div>
           <div class="st-control">
             <button type="button" role="switch" class="st-switch" aria-checked={p?.public_profile ?? false} aria-labelledby="su-public-label"
-              aria-describedby="su-public-hint" disabled={!p || publicBusy || !canAct} onclick={togglePublic}><span class="knob"></span></button>
+              aria-describedby="su-public-hint" disabled={!p || shareBusy || !canAct} onclick={() => toggleShare('public_profile')}><span class="knob"></span></button>
+          </div>
+        </div>
+
+        <div class="st-row">
+          <div class="st-row-text">
+            <span class="st-label" id="su-board-label">Leaderboard</span>
+            <span class="st-hint" id="su-board-hint">Everyone signed in sees your name, picture, time and tokens on the leaderboard.</span>
+          </div>
+          <div class="st-control">
+            <button type="button" role="switch" class="st-switch" aria-checked={p?.on_leaderboard ?? false} aria-labelledby="su-board-label"
+              aria-describedby="su-board-hint" disabled={!p || shareBusy || !canAct} onclick={() => toggleShare('on_leaderboard')}><span class="knob"></span></button>
           </div>
         </div>
       {/if}

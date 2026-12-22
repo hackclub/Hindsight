@@ -15,6 +15,7 @@ pub mod evidence;
 pub mod extras;
 pub mod health;
 pub mod history;
+pub mod leaderboard;
 pub mod my;
 pub mod oauth;
 pub mod profile;
@@ -114,6 +115,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/checkins", get(checkins::list))
         .route("/api/v1/history", get(history::get_history))
         .route("/api/v1/rollups", get(rollups::get_rollups))
+        .route("/api/v1/leaderboard", get(leaderboard::get))
         .route(
             "/api/v1/extras",
             put(extras::put).layer(DefaultBodyLimit::max(MAX_EXTRAS_BYTES)),
@@ -152,6 +154,7 @@ pub fn router(state: AppState) -> Router {
         .route("/projects", get(dashboard::projects))
         .route("/projects/{name}", get(dashboard::project))
         .route("/usage", get(dashboard::usage))
+        .route("/leaderboard", get(dashboard::leaderboard))
         .route("/recaps", get(dashboard::recaps))
         .route("/snapshots", get(dashboard::snapshots))
         .route("/settings", get(dashboard::settings))

@@ -37,6 +37,8 @@ pub struct Profile {
     /// An IANA zone, like `Europe/Warsaw`. None: each computer uses its own clock.
     pub timezone: Option<String>,
     pub public_profile: bool,
+    /// Listed on the leaderboard; its own choice, whatever `public_profile` says.
+    pub on_leaderboard: bool,
     /// When the username can change next; None when it can now.
     pub username_locked_until: Option<DateTime<Utc>>,
 }
@@ -51,6 +53,7 @@ struct Row {
     country: Option<String>,
     timezone: Option<String>,
     public_profile: bool,
+    on_leaderboard: bool,
     username_changed_at: Option<DateTime<Utc>>,
     slack_copied_at: Option<DateTime<Utc>>,
 }
@@ -66,6 +69,7 @@ impl Row {
             country: self.country,
             timezone: self.timezone,
             public_profile: self.public_profile,
+            on_leaderboard: self.on_leaderboard,
             username_locked_until: self
                 .username_changed_at
                 .map(|at| at + USERNAME_EVERY)
@@ -77,7 +81,7 @@ impl Row {
 async fn row(pool: &PgPool, user_id: Uuid) -> AppResult<Row> {
     Ok(sqlx::query_as(
         "SELECT username, display_name, avatar_url, slack_id, email, country, timezone,
-                public_profile, username_changed_at, slack_copied_at
+                public_profile, on_leaderboard, username_changed_at, slack_copied_at
          FROM users WHERE id = $1",
     )
     .bind(user_id)
@@ -154,6 +158,7 @@ pub struct ProfileChange {
     pub country: Option<String>,
     pub timezone: Option<String>,
     pub public_profile: Option<bool>,
+    pub on_leaderboard: Option<bool>,
 }
 
 /// A username someone may pick: what [`slugify`] would make of it, 2 to 32 characters, and
@@ -254,6 +259,13 @@ pub async fn patch(
         sqlx::query("UPDATE users SET public_profile = $2, updated_at = now() WHERE id = $1")
             .bind(auth.user_id)
             .bind(public)
+            .execute(&mut *tx)
+            .await?;
+    }
+    if let Some(on) = change.on_leaderboard {
+        sqlx::query("UPDATE users SET on_leaderboard = $2, updated_at = now() WHERE id = $1")
+            .bind(auth.user_id)
+            .bind(on)
             .execute(&mut *tx)
             .await?;
     }
