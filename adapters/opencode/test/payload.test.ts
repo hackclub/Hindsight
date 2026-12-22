@@ -91,6 +91,85 @@ test("a run nobody prompted is a bare run start", () => {
   assert.deepEqual(t.event(deliver("s1", "m")), []);
 });
 
+/** A subagent's session names the session that spawned it. */
+const created = (sessionID: string, parentID?: string, directory = DIR) =>
+  ev("session.created", { sessionID, ...(parentID ? { parentID } : {}) }, directory);
+
+const SUBAGENT = "You are a subagent spawned by another session.\n";
+
+test("a subagent's task is the agent's, not a prompt of yours", () => {
+  const t = new Tracker(DIR);
+  const all = [
+    ...t.event(created("s1")),
+    ...t.event(enqueue("s1", "m1", "map the code")),
+    ...t.event(bare("session.execution.started", "s1")),
+    ...t.event(deliver("s1", "m1")),
+    ...t.event(created("sub", "s1")),
+    ...t.event(enqueue("sub", "m2", `${SUBAGENT}Read every file.`)),
+    ...t.event(bare("session.execution.started", "sub")),
+    ...t.event(deliver("sub", "m2")),
+    ...step("sub", "claude-haiku-5-5", [1, 2, 0, 0, 0]).flatMap((e) => t.event(e)),
+    ...t.event(bare("session.execution.succeeded", "sub")),
+    // The agent asks the same subagent for more: OpenCode adds no note to that one.
+    ...t.event(enqueue("sub", "m3", "Now read the tests.")),
+    ...t.event(bare("session.execution.started", "sub")),
+    ...t.event(deliver("sub", "m3")),
+    ...t.event(bare("session.execution.succeeded", "sub")),
+    ...t.event(bare("session.execution.succeeded", "s1")),
+  ];
+  assert.deepEqual(
+    all.map((p) => [p.session_id, p.hook_event_name]),
+    [
+      ["s1", "UserPromptSubmit"],
+      ["sub", "AgentRunStart"],
+      ["sub", "Stop"],
+      ["sub", "AgentRunStart"],
+      ["sub", "Stop"],
+      ["s1", "Stop"],
+    ],
+  );
+  // Its tokens still count, and its task never leaves the plugin.
+  assert.equal(all[2].agent_usage?.output, 2);
+  assert.ok(!JSON.stringify(all).includes("Read every file"));
+});
+
+test("a task sent to a working subagent doesn't split its run", () => {
+  const t = new Tracker(DIR);
+  const all = [
+    ...t.event(created("sub", "s1")),
+    ...t.event(enqueue("sub", "m1", `${SUBAGENT}Read every file.`)),
+    ...t.event(bare("session.execution.started", "sub")),
+    ...t.event(deliver("sub", "m1")),
+    ...t.event(enqueue("sub", "m2", "Skip the tests.", "steer")),
+    ...t.event(deliver("sub", "m2")),
+    ...t.event(bare("session.execution.succeeded", "sub")),
+  ];
+  assert.deepEqual(names(all), ["AgentRunStart", "Stop"]);
+});
+
+test("a subagent created before the plugin loaded is told by OpenCode's note", () => {
+  const t = new Tracker(DIR);
+  const all = [
+    ...t.event(enqueue("sub", "m1", `${SUBAGENT}Read every file.`)),
+    ...t.event(bare("session.execution.started", "sub")),
+    ...t.event(deliver("sub", "m1")),
+    ...t.event(enqueue("sub", "m2", "Now read the tests.")),
+    ...t.event(deliver("sub", "m2")),
+  ];
+  assert.deepEqual(names(all), ["AgentRunStart"]);
+});
+
+test("a session you start yourself keeps its prompts, whatever they mention", () => {
+  const t = new Tracker(DIR);
+  const all = [
+    ...t.event(created("s1")),
+    ...t.event(enqueue("s1", "m1", `Why does it say "${SUBAGENT.trim()}"?`)),
+    ...t.event(bare("session.execution.started", "s1")),
+    ...t.event(deliver("s1", "m1")),
+  ];
+  assert.deepEqual(names(all), ["UserPromptSubmit"]);
+});
+
 test("a prompt queued mid-run starts the next run, not a run inside this one", () => {
   const t = new Tracker(DIR);
   const all = [
