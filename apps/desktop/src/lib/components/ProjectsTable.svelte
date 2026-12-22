@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { formatDuration, localDate } from '#lib/api.ts';
+  import { formatDuration, localDate, percentWords } from '#lib/api.ts';
   import { addDays, projectHref } from '#lib/dashboard.ts';
   import type { Project } from '#lib/mock.ts';
 
@@ -92,9 +92,10 @@
 
             <span class="num total">
               <span class="mono">{formatDuration(p.totalSeconds)}</span>
-              <span class="split" title="{p.handShare}% hands-on, {100 - p.handShare}% watching">
-                <span class="hand" style:flex-grow={p.handShare}></span>
-                <span class="ai" style:flex-grow={100 - p.handShare}></span>
+              <span class="split" title={percentWords(p.shares)}>
+                <span class="hand" style:flex-grow={p.shares.hand}></span>
+                <span class="ai" style:flex-grow={p.shares.ai}></span>
+                {#if p.shares.test}<span class="test" style:flex-grow={p.shares.test}></span>{/if}
               </span>
             </span>
 

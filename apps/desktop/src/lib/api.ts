@@ -21,6 +21,8 @@ export interface RecapProject {
   project: string | null;
   human_seconds: number;
   ai_assisted_seconds: number;
+  /** Missing from servers older than Testing. */
+  testing_seconds?: number;
   unattended_seconds: number;
 }
 
@@ -28,6 +30,8 @@ export interface Recap {
   date: string;
   human_seconds: number;
   ai_assisted_seconds: number;
+  /** Missing from servers older than Testing. */
+  testing_seconds?: number;
   unattended_seconds: number;
   checkins: number;
   projects: RecapProject[];
@@ -76,6 +80,7 @@ export interface ProjectDay {
   project: string | null;
   hand: number;
   ai: number;
+  test: number;
   away: number;
   prompts: number;
   tasks: number;
@@ -128,6 +133,7 @@ export interface DayRollup {
   date: string;
   hand: number;
   ai: number;
+  test: number;
   away: number;
   checkins: number;
   projects: ProjectDay[];
@@ -408,3 +414,36 @@ export function ago(iso: string | null, now = Date.now()): string | null {
 /** `14:05` in the user's own clock style. */
 export const formatClock = (date: Date): string =>
   date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+
+/** Seconds by kind. Hands-on, Watching and Testing make up effort; Unattended isn't counted. */
+export interface Split {
+  hand: number;
+  ai: number;
+  test: number;
+  away: number;
+}
+
+export const effort = (t: Omit<Split, 'away'>) => t.hand + t.ai + t.test;
+
+/** Hands-on, Watching and Testing as whole percents of effort, which add up to 100. */
+export function percents(t: Omit<Split, 'away'>): Omit<Split, 'away'> {
+  const total = effort(t);
+  if (!total) return { hand: 0, ai: 0, test: 0 };
+  const hand = Math.round((t.hand / total) * 100);
+  const test = Math.min(100 - hand, Math.round((t.test / total) * 100));
+  return { hand, ai: 100 - hand - test, test };
+}
+
+/** `1h 20m hands-on, 40m watching`, and the testing if there was any. */
+export const splitWords = (t: Omit<Split, 'away'>, sep = ', ') =>
+  [
+    `${formatDuration(t.hand)} hands-on`,
+    `${formatDuration(t.ai)} watching`,
+    ...(t.test ? [`${formatDuration(t.test)} testing`] : [])
+  ].join(sep);
+
+/** The same as shares. */
+export function percentWords(t: Omit<Split, 'away'>) {
+  const p = percents(t);
+  return `${p.hand}% hands-on, ${p.ai}% watching${t.test ? `, ${p.test}% testing` : ''}`;
+}

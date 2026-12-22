@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { formatDuration, formatShortDay, localDate } from '#lib/api.ts';
+  import { effort, formatDuration, formatShortDay, localDate, splitWords } from '#lib/api.ts';
   import type { DayActivity } from '#lib/mock.ts';
 
   // Effort per day (or per week for long ranges) on the dark panel: Hands-on at the base,
-  // Watching on top of it, Unattended hatched above (shown, never counted). One shared scale.
+  // Watching then Testing on top of it, Unattended hatched above (shown, never counted). One
+  // shared scale.
   let { days }: { days: DayActivity[] } = $props();
 
   type Bucket = DayActivity & { label: string };
@@ -17,21 +18,22 @@
       const last = out[out.length - 1];
       if (!last || monday) {
         const start = localDate(d.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
-        out.push({ date: d.date, hand: d.hand, ai: d.ai, away: d.away, label: `Week of ${start}` });
+        out.push({ date: d.date, hand: d.hand, ai: d.ai, test: d.test, away: d.away, label: `Week of ${start}` });
       } else {
         last.hand += d.hand;
         last.ai += d.ai;
+        last.test += d.test;
         last.away += d.away;
       }
     }
     return out;
   });
 
-  const peak = $derived(Math.max(1, ...buckets.map((b) => b.hand + b.ai + b.away)));
+  const peak = $derived(Math.max(1, ...buckets.map((b) => effort(b) + b.away)));
   const best = $derived(
-    buckets.reduce<Bucket | null>((b, x) => (x.hand + x.ai > (b ? b.hand + b.ai : 0) ? x : b), null)
+    buckets.reduce<Bucket | null>((b, x) => (effort(x) > (b ? effort(b) : 0) ? x : b), null)
   );
-  const counted = $derived(buckets.filter((b) => b.hand + b.ai > 0).length);
+  const counted = $derived(buckets.filter((b) => effort(b) > 0).length);
   const axis = (b: Bucket | undefined) =>
     b ? localDate(b.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '';
 
@@ -42,12 +44,12 @@
   <p class="readout" aria-live="polite">
     {#if hover}
       <b>{hover.label}</b>
-      <span class="mono">{formatDuration(hover.hand + hover.ai)}</span>
-      {#if hover.hand + hover.ai}<span class="muted">{formatDuration(hover.hand)} hands-on, {formatDuration(hover.ai)} watching{#if hover.away}, {formatDuration(hover.away)} unattended{/if}</span>{/if}
+      <span class="mono">{formatDuration(effort(hover))}</span>
+      {#if effort(hover)}<span class="muted">{splitWords(hover)}{#if hover.away}, {formatDuration(hover.away)} unattended{/if}</span>{/if}
     {:else if best}
       <span class="muted">Best {byWeek ? 'week' : 'day'}</span>
       <b>{best.label}</b>
-      <span class="mono">{formatDuration(best.hand + best.ai)}</span>
+      <span class="mono">{formatDuration(effort(best))}</span>
     {:else}
       <span class="muted">Nothing counted in this range</span>
     {/if}
@@ -60,7 +62,7 @@
     aria-label="Effort per {byWeek ? 'week' : 'day'}: {counted} of {buckets.length} with counted time"
   >
     {#each buckets as b, i (b.date)}
-      {@const total = b.hand + b.ai + b.away}
+      {@const total = effort(b) + b.away}
       <span
         class="col"
         class:on={hover?.date === b.date}
@@ -74,6 +76,7 @@
         {:else}
           <span class="stack" style:height="{(total / peak) * 100}%" style:--i={i}>
             {#if b.away}<span class="away hatched" style:flex-grow={b.away}></span>{/if}
+            {#if b.test}<span class="test" style:flex-grow={b.test}></span>{/if}
             {#if b.ai}<span class="ai" style:flex-grow={b.ai}></span>{/if}
             {#if b.hand}<span class="hand" style:flex-grow={b.hand}></span>{/if}
           </span>
@@ -167,6 +170,10 @@
 
   .ai {
     background: var(--accent);
+  }
+
+  .test {
+    background: var(--test);
   }
 
   .away {

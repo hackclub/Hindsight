@@ -3,7 +3,7 @@
  * Source: design/DESIGN.md. Flat surfaces, no borders or shadows on cards, one accent.
  *
  * The accent marks the primary action, counted time, check-ins and the AI share. Nothing else.
- * Ink marks your own effort and commits. Agent time with nobody there is hatched (never credit).
+ * Ink marks your own effort and commits, a pale step of the accent Testing. Agent time with nobody there is hatched (never credit).
  */
 @import '@fontsource-variable/geist';
 @import '@fontsource-variable/geist-mono';
@@ -25,6 +25,7 @@
   --accent-hover: #1238a8;
   --accent-ink: #ffffff;
   --accent-tint: rgb(26 75 224 / 0.16);
+  --test: color-mix(in oklab, var(--accent) 50%, #ffffff);
   --hatch: rgb(17 17 17 / 0.22);
 
   /* the one dark panel per screen */
@@ -97,6 +98,7 @@
   --accent-hover: #7b9cff;
   --accent-ink: #ffffff;
   --accent-tint: rgb(91 132 255 / 0.24);
+  --test: color-mix(in oklab, var(--accent) 50%, var(--ink));
   --hatch: rgb(241 241 242 / 0.24);
 
   --field: #26262a;
@@ -447,7 +449,7 @@ a {
 
 /* ---- small data marks ---------------------------------------------------------------- */
 
-/* Effort / AI split: ink then accent, 2px surface gap between the two. */
+/* Effort split: ink, accent, then its pale step, with a 2px surface gap between them. */
 .split {
   display: flex;
   gap: 2px;
@@ -465,6 +467,10 @@ a {
 
 .split .ai {
   background: var(--accent);
+}
+
+.split .test {
+  background: var(--test);
 }
 
 .hatched {

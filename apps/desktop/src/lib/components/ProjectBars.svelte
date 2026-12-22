@@ -3,25 +3,26 @@
     name: string | null;
     hand: number;
     ai: number;
+    test: number;
   }
 </script>
 
 <script lang="ts">
-  import { formatDuration } from '#lib/api.ts';
+  import { effort, formatDuration, splitWords } from '#lib/api.ts';
   import { projectHref } from '#lib/dashboard.ts';
 
-  // Effort per project, longest first: Hands-on (ink) then Watching (accent).
+  // Effort per project, longest first: Hands-on (ink), Watching (accent), then Testing (its pale step).
   // Bars share one scale, so lengths compare across rows. A real project's row opens its page.
   // Past the limit, the last row shown fades out under a pill that opens the full list.
   let { rows, limit = 6 }: { rows: BarRow[]; limit?: number } = $props();
 
   const sorted = $derived(
-    [...rows].filter((r) => r.hand + r.ai > 0).sort((a, b) => b.hand + b.ai - (a.hand + a.ai))
+    [...rows].filter((r) => effort(r) > 0).sort((a, b) => effort(b) - effort(a))
   );
   const overflow = $derived(sorted.length > limit);
   const shown = $derived(sorted.slice(0, limit));
   const linkable = (r: BarRow) => !!r.name && r.name !== 'No project';
-  const max = $derived(Math.max(1, ...shown.map((r) => r.hand + r.ai)));
+  const max = $derived(Math.max(1, ...shown.map(effort)));
 
   let active = $state<number | null>(null);
 </script>
@@ -32,7 +33,7 @@
   <div class="list">
   <ul class="bars">
     {#each shown as r, i (r.name ?? i)}
-      {@const total = r.hand + r.ai}
+      {@const total = effort(r)}
       {@const share = Math.round((r.hand / total) * 100)}
       {@const peek = overflow && i === shown.length - 1}
       <li
@@ -56,10 +57,11 @@
             class="bar"
             style:width="{(total / max) * 100}%"
             role="img"
-            aria-label="{formatDuration(r.hand)} hands-on, {formatDuration(r.ai)} watching"
+            aria-label="{splitWords(r)}"
           >
             {#if r.hand > 0}<span class="hand" style:flex-grow={r.hand} title="Hands-on: {formatDuration(r.hand)}"></span>{/if}
             {#if r.ai > 0}<span class="ai" style:flex-grow={r.ai} title="Watching: {formatDuration(r.ai)}"></span>{/if}
+            {#if r.test > 0}<span class="test" style:flex-grow={r.test} title="Testing: {formatDuration(r.test)}"></span>{/if}
           </span>
         </span>
         <span class="mono dur">{formatDuration(total)}</span>
@@ -200,6 +202,10 @@
 
   .ai {
     background: var(--accent);
+  }
+
+  .test {
+    background: var(--test);
   }
 
   .dur {
