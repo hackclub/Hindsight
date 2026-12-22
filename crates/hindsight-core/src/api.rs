@@ -253,11 +253,14 @@ pub struct StatsData {
     pub editors: Vec<StatsProject>,
     pub status: String,
     pub is_up_to_date: bool,
-    // Hindsight extras. `total_seconds` is Effort: Hands-on + Watching.
+    // Hindsight extras. `total_seconds` is Effort: Hands-on + Watching + Testing.
     /// Hands-on.
     pub human_seconds: f64,
     /// Watching.
     pub ai_assisted_seconds: f64,
+    /// Testing.
+    #[serde(default)]
+    pub testing_seconds: f64,
     /// Unattended: agent time nobody was watching. Not part of the total.
     #[serde(default)]
     pub unattended_seconds: f64,
@@ -357,9 +360,19 @@ pub struct RecapProject {
     /// Watching: an agent was working while you were there, hands off, and you reacted
     /// within 20s afterwards. Counts toward effort. (Field name kept for wire compatibility.)
     pub ai_assisted_seconds: u64,
+    /// Testing: trying out your own app or local site after changing it. Counts toward effort.
+    #[serde(default)]
+    pub testing_seconds: u64,
     /// Unattended: an agent was running with no one there. Not effort.
     #[serde(default)]
     pub unattended_seconds: u64,
+}
+
+impl RecapProject {
+    /// See [`Recap::effort_seconds`].
+    pub fn effort_seconds(&self) -> u64 {
+        self.human_seconds + self.ai_assisted_seconds + self.testing_seconds
+    }
 }
 
 /// `GET /api/v1/checkins`: your own Byte answers, notes and snapshots. Only the devices of
@@ -384,6 +397,8 @@ pub struct Recap {
     pub human_seconds: u64,
     pub ai_assisted_seconds: u64,
     #[serde(default)]
+    pub testing_seconds: u64,
+    #[serde(default)]
     pub unattended_seconds: u64,
     pub checkins: u64,
     pub projects: Vec<RecapProject>,
@@ -394,9 +409,9 @@ pub struct Recap {
 }
 
 impl Recap {
-    /// Everything that counts: Hands-on plus Watching.
+    /// Everything that counts: Hands-on, Watching and Testing.
     pub fn effort_seconds(&self) -> u64 {
-        self.human_seconds + self.ai_assisted_seconds
+        self.human_seconds + self.ai_assisted_seconds + self.testing_seconds
     }
 
     /// Effort plus Unattended. The two never overlap.
@@ -418,8 +433,17 @@ pub struct HistoryProject {
     pub project: Option<String>,
     pub human_seconds: u64,
     pub ai_assisted_seconds: u64,
+    #[serde(default)]
+    pub testing_seconds: u64,
     pub unattended_seconds: u64,
     pub checkins: u64,
+}
+
+impl HistoryProject {
+    /// See [`Recap::effort_seconds`].
+    pub fn effort_seconds(&self) -> u64 {
+        self.human_seconds + self.ai_assisted_seconds + self.testing_seconds
+    }
 }
 
 /// A local calendar day (`YYYY-MM-DD` in the time zone the request named).
@@ -551,7 +575,10 @@ pub struct ExtrasRequest {
 pub struct TimeFigures {
     pub hands_on_s: u64,
     pub watching_s: u64,
-    /// Hands-on plus Watching: what counts.
+    /// Trying out your own app or local site after changing it.
+    #[serde(default)]
+    pub testing_s: u64,
+    /// Hands-on, Watching and Testing: what counts.
     pub effort_s: u64,
     /// Shown, never counted.
     pub unattended_s: u64,
@@ -559,11 +586,18 @@ pub struct TimeFigures {
 }
 
 impl TimeFigures {
-    pub fn new(hands_on_s: u64, watching_s: u64, unattended_s: u64, checkins: u64) -> Self {
+    pub fn new(
+        hands_on_s: u64,
+        watching_s: u64,
+        testing_s: u64,
+        unattended_s: u64,
+        checkins: u64,
+    ) -> Self {
         TimeFigures {
             hands_on_s,
             watching_s,
-            effort_s: hands_on_s + watching_s,
+            testing_s,
+            effort_s: hands_on_s + watching_s + testing_s,
             unattended_s,
             checkins,
         }
@@ -573,6 +607,7 @@ impl TimeFigures {
         *self = TimeFigures::new(
             self.hands_on_s + o.hands_on_s,
             self.watching_s + o.watching_s,
+            self.testing_s + o.testing_s,
             self.unattended_s + o.unattended_s,
             self.checkins + o.checkins,
         );
@@ -660,10 +695,12 @@ pub struct ProjectSummary {
 pub struct Span {
     pub start_time: DateTime<Utc>,
     pub end_time: DateTime<Utc>,
-    /// Credited seconds inside the span (Hands-on plus Watching).
+    /// Credited seconds inside the span (Hands-on, Watching and Testing).
     pub duration: u64,
     pub hands_on_s: u64,
     pub watching_s: u64,
+    #[serde(default)]
+    pub testing_s: u64,
     pub project: Option<String>,
 }
 
@@ -945,10 +982,10 @@ mod tests {
 
     #[test]
     fn time_figures_add_up_effort() {
-        let mut a = TimeFigures::new(60, 30, 10, 1);
-        assert_eq!(a.effort_s, 90);
-        a.add(&TimeFigures::new(1, 2, 3, 4));
-        assert_eq!(a, TimeFigures::new(61, 32, 13, 5));
+        let mut a = TimeFigures::new(60, 30, 20, 10, 1);
+        assert_eq!(a.effort_s, 110);
+        a.add(&TimeFigures::new(1, 2, 5, 3, 4));
+        assert_eq!(a, TimeFigures::new(61, 32, 25, 13, 5));
         let json = serde_json::to_value(TimeReport {
             start: Utc::now(),
             end: Utc::now(),

@@ -61,22 +61,23 @@ fn project(name: String) -> Option<String> {
     (name != "unknown").then_some(name)
 }
 
-type Row = (String, String, i64, i64, i64, i64);
+type Row = (String, String, i64, i64, i64, i64, i64);
 
 fn group(rows: Vec<Row>) -> Vec<HistoryDay> {
     let mut days: BTreeMap<String, Vec<HistoryProject>> = BTreeMap::new();
-    for (day, name, h, a, u, c) in rows {
+    for (day, name, h, a, t, u, c) in rows {
         days.entry(day).or_default().push(HistoryProject {
             project: project(name),
             human_seconds: h.max(0) as u64,
             ai_assisted_seconds: a.max(0) as u64,
+            testing_seconds: t.max(0) as u64,
             unattended_seconds: u.max(0) as u64,
             checkins: c.max(0) as u64,
         });
     }
     days.into_iter()
         .map(|(date, mut projects)| {
-            projects.sort_by_key(|p| std::cmp::Reverse(p.human_seconds + p.ai_assisted_seconds));
+            projects.sort_by_key(|p| std::cmp::Reverse(p.effort_seconds()));
             HistoryDay { date, projects }
         })
         .collect()
@@ -121,6 +122,7 @@ pub async fn load(
                 p.name,
                 SUM(m.hands_on_s)::bigint,
                 SUM(m.watching_s)::bigint,
+                SUM(m.testing_s)::bigint,
                 SUM(m.unattended_s)::bigint,
                 SUM(m.checkins)::bigint
          FROM credited_minutes m
@@ -213,14 +215,24 @@ mod tests {
     #[test]
     fn groups_rows_into_days_and_restores_missing_projects() {
         let rows = vec![
-            ("2026-11-20".into(), "unknown".into(), 60, 0, 0, 0),
-            ("2026-11-20".into(), "hindsight".into(), 600, 1200, 300, 2),
-            ("2026-11-21".into(), "hindsight".into(), 30, 0, 0, 0),
+            ("2026-11-20".into(), "unknown".into(), 60, 0, 0, 0, 0),
+            (
+                "2026-11-20".into(),
+                "hindsight".into(),
+                600,
+                1200,
+                90,
+                300,
+                2,
+            ),
+            ("2026-11-21".into(), "hindsight".into(), 30, 0, 0, 0, 0),
         ];
         let days = group(rows);
         assert_eq!(days.len(), 2);
         assert_eq!(days[0].projects[0].project.as_deref(), Some("hindsight"));
         assert_eq!(days[0].projects[1].project, None);
         assert_eq!(days[0].projects[0].checkins, 2);
+        assert_eq!(days[0].projects[0].testing_seconds, 90);
+        assert_eq!(days[0].projects[0].unattended_seconds, 300);
     }
 }

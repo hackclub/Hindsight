@@ -200,7 +200,7 @@ fn bulk_inner(
 
 async fn statusbar_today(State(s): State<AppState>) -> Result<Json<Value>, ApiError> {
     let r = s.today.get(&s.db, &s.cfg).await?;
-    let total = (r.human_seconds + r.ai_assisted_seconds) as f64;
+    let total = r.effort_seconds() as f64;
     let (h, m) = (
         (total / 3600.0).floor() as u64,
         ((total % 3600.0) / 60.0).floor() as u64,

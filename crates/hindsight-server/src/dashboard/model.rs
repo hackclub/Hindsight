@@ -45,7 +45,7 @@ impl DerefMut for Day {
 
 impl Day {
     pub fn effort(&self) -> u64 {
-        self.hand + self.ai
+        self.hand + self.ai + self.test
     }
 }
 
@@ -74,7 +74,7 @@ impl Model {
     }
 
     pub fn is_empty(&self) -> bool {
-        !self.days.iter().any(|d| d.hand + d.ai + d.away > 0)
+        !self.days.iter().any(|d| d.effort() + d.away > 0)
     }
 
     /// Unix ms of `d`'s midnight.
@@ -133,11 +133,13 @@ pub fn build(
         // The server's credited time wins over what a rollup estimated.
         d.hand = 0;
         d.ai = 0;
+        d.test = 0;
         d.away = 0;
         d.checkins = 0;
         for p in &mut d.projects {
             p.hand = 0;
             p.ai = 0;
+            p.test = 0;
             p.away = 0;
         }
         if let Some(o) = official.get(key.as_str()) {
@@ -145,9 +147,11 @@ pub fn build(
                 let p = d.r.project_mut(&op.project);
                 p.hand = op.human_seconds;
                 p.ai = op.ai_assisted_seconds;
+                p.test = op.testing_seconds;
                 p.away = op.unattended_seconds;
                 d.hand += op.human_seconds;
                 d.ai += op.ai_assisted_seconds;
+                d.test += op.testing_seconds;
                 d.away += op.unattended_seconds;
                 d.checkins += op.checkins;
             }
@@ -160,7 +164,7 @@ pub fn build(
                 p.ai_lines_kept = 0;
             }
         }
-        d.projects.sort_by_key(|p| std::cmp::Reverse(p.hand + p.ai));
+        d.projects.sort_by_key(|p| std::cmp::Reverse(p.effort()));
         if let Some(s) = summaries.get(key.as_str()) {
             d.summary = Some((*s).to_string());
         }
@@ -299,10 +303,64 @@ pub fn last<T>(xs: &[T], span: Option<usize>) -> &[T] {
     }
 }
 
-pub struct ProjectEffort {
-    pub name: String,
+/// Time by kind: the three that make effort, and what isn't counted.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Split {
     pub hand: u64,
     pub ai: u64,
+    pub test: u64,
+    pub away: u64,
+}
+
+impl Split {
+    pub fn effort(&self) -> u64 {
+        self.hand + self.ai + self.test
+    }
+
+    pub fn add(&mut self, o: &Split) {
+        self.hand += o.hand;
+        self.ai += o.ai;
+        self.test += o.test;
+        self.away += o.away;
+    }
+
+    /// Hands-on, Watching and Testing as whole percents of effort, which add up to 100.
+    pub fn percents(&self) -> [u64; 3] {
+        let effort = self.effort();
+        if effort == 0 {
+            return [0; 3];
+        }
+        let hand = super::text::share(self.hand, effort);
+        let test = super::text::share(self.test, effort).min(100 - hand);
+        [hand, 100 - hand - test, test]
+    }
+}
+
+impl From<&DayRollup> for Split {
+    fn from(d: &DayRollup) -> Split {
+        Split {
+            hand: d.hand,
+            ai: d.ai,
+            test: d.test,
+            away: d.away,
+        }
+    }
+}
+
+impl From<&ProjectDay> for Split {
+    fn from(p: &ProjectDay) -> Split {
+        Split {
+            hand: p.hand,
+            ai: p.ai,
+            test: p.test,
+            away: p.away,
+        }
+    }
+}
+
+pub struct ProjectEffort {
+    pub name: String,
+    pub time: Split,
 }
 
 pub struct Steering {
@@ -318,9 +376,7 @@ pub struct Steering {
 
 pub struct Overview<'a> {
     pub slice: &'a [Day],
-    pub hand: u64,
-    pub ai: u64,
-    pub away: u64,
+    pub time: Split,
     pub counted: u64,
     pub active_days: usize,
     pub best_day: Option<&'a Day>,
@@ -364,9 +420,11 @@ pub fn overview(m: &Model, range: Range) -> Overview<'_> {
     let span = range.days();
     let slice = last(&m.days, span);
     let sum = |f: &dyn Fn(&Day) -> u64, ds: &[Day]| ds.iter().map(f).sum::<u64>();
-    let hand = sum(&|d| d.hand, slice);
-    let ai = sum(&|d| d.ai, slice);
-    let away = sum(&|d| d.away, slice);
+    let mut time = Split::default();
+    for d in slice {
+        time.add(&Split::from(&d.r));
+    }
+    let counted = time.effort();
     let best_day = top_by(slice.iter(), |d| d.effort());
 
     let mut projects: Vec<ProjectEffort> = Vec::new();
@@ -374,19 +432,15 @@ pub fn overview(m: &Model, range: Range) -> Overview<'_> {
         for p in &d.projects {
             let name = project_name(&p.project);
             match projects.iter_mut().find(|x| x.name == name) {
-                Some(row) => {
-                    row.hand += p.hand;
-                    row.ai += p.ai;
-                }
+                Some(row) => row.time.add(&p.into()),
                 None => projects.push(ProjectEffort {
                     name: name.to_string(),
-                    hand: p.hand,
-                    ai: p.ai,
+                    time: p.into(),
                 }),
             }
         }
     }
-    projects.retain(|p| p.hand + p.ai > 0);
+    projects.retain(|p| p.time.effort() > 0);
 
     let reprompts = |ds: &[Day]| ratio(sum(&|d| d.reprompts, ds), sum(&|d| d.tasks, ds));
     let before: &[Day] = match span {
@@ -401,14 +455,12 @@ pub fn overview(m: &Model, range: Range) -> Overview<'_> {
     let agent = sum(&|d| d.agent_lines, slice);
     Overview {
         slice,
-        hand,
-        ai,
-        away,
-        counted: hand + ai,
+        time,
+        counted,
         active_days: slice.iter().filter(|d| d.effort() > 0).count(),
         best_day,
         projects,
-        languages: with_other(sum_maps(slice.iter().map(|d| &d.languages)), hand + ai, 6),
+        languages: with_other(sum_maps(slice.iter().map(|d| &d.languages)), counted, 6),
         tools: sum_maps(slice.iter().map(|d| &d.tools))
             .into_iter()
             .take(6)
@@ -530,7 +582,7 @@ pub struct ProjectRow {
     pub today_seconds: u64,
     /// Minutes of effort per week, oldest first.
     pub weeks: Vec<u64>,
-    pub hand_share: u64,
+    pub time: Split,
     pub active_days: usize,
     pub last_ts: Option<i64>,
 }
@@ -550,16 +602,17 @@ pub fn project_list(m: &Model) -> Vec<ProjectRow> {
     let week_from = add_days(m.end, -6);
     per.into_iter()
         .map(|(name, rows)| {
-            let effort = |p: &ProjectDay| p.hand + p.ai;
             let worked: Vec<&(NaiveDate, &ProjectDay)> =
-                rows.iter().filter(|(_, p)| effort(p) > 0).collect();
-            let hand: u64 = rows.iter().map(|(_, p)| p.hand).sum();
-            let total: u64 = rows.iter().map(|(_, p)| effort(p)).sum();
+                rows.iter().filter(|(_, p)| p.effort() > 0).collect();
+            let mut time = Split::default();
+            for (_, p) in &rows {
+                time.add(&(*p).into());
+            }
             let mut bins = vec![0f64; weeks];
             for (date, p) in &worked {
                 let back = (days_between(*date, m.end) / 7) as usize;
                 if back < weeks {
-                    bins[weeks - 1 - back] += effort(p) as f64 / 60.0;
+                    bins[weeks - 1 - back] += p.effort() as f64 / 60.0;
                 }
             }
             let langs = sum_maps(rows.iter().map(|(_, p)| &p.languages));
@@ -580,19 +633,19 @@ pub fn project_list(m: &Model) -> Vec<ProjectRow> {
             ProjectRow {
                 name,
                 stack,
-                total_seconds: total,
+                total_seconds: time.effort(),
                 week_seconds: worked
                     .iter()
                     .filter(|(d, _)| *d >= week_from)
-                    .map(|(_, p)| effort(p))
+                    .map(|(_, p)| p.effort())
                     .sum(),
                 today_seconds: worked
                     .iter()
                     .filter(|(d, _)| *d == m.end)
-                    .map(|(_, p)| effort(p))
+                    .map(|(_, p)| p.effort())
                     .sum(),
                 weeks: bins.into_iter().map(|b| b.round() as u64).collect(),
-                hand_share: super::text::share(hand, total),
+                time,
                 active_days: dates.len(),
                 last_ts,
             }
@@ -703,11 +756,11 @@ pub fn project_detail<'a>(m: &'a Model, name: &str) -> Option<ProjectDetail<'a>>
         timed.sort_by_key(|t| t.0);
         log.push(LogDay {
             date: d.date,
-            seconds: rows[i].p.hand + rows[i].p.ai,
+            seconds: rows[i].p.effort(),
             entries: timed.into_iter().map(|t| t.1).collect(),
         });
     }
-    if log.is_empty() && !rows.iter().any(|r| r.p.hand + r.p.ai + r.p.away > 0) {
+    if log.is_empty() && !rows.iter().any(|r| r.p.effort() + r.p.away > 0) {
         return None;
     }
     let last_ts = rows
@@ -723,15 +776,9 @@ fn facts_line(d: &Day) -> String {
     let top: Vec<String> = d
         .projects
         .iter()
-        .filter(|p| p.hand + p.ai > 0)
+        .filter(|p| p.effort() > 0)
         .take(2)
-        .map(|p| {
-            format!(
-                "{} on {}",
-                dur((p.hand + p.ai) as f64),
-                project_name(&p.project)
-            )
-        })
+        .map(|p| format!("{} on {}", dur(p.effort() as f64), project_name(&p.project)))
         .collect();
     let parts: Vec<String> = [
         top.join(", "),
@@ -758,9 +805,7 @@ fn facts_line(d: &Day) -> String {
 
 pub struct Recap {
     pub date: NaiveDate,
-    pub hand: u64,
-    pub ai: u64,
-    pub away: u64,
+    pub time: Split,
     pub checkins: u64,
     /// Name and effort, largest first.
     pub projects: Vec<(String, u64)>,
@@ -769,7 +814,7 @@ pub struct Recap {
 
 impl Recap {
     pub fn effort(&self) -> u64 {
-        self.hand + self.ai
+        self.time.effort()
     }
 }
 
@@ -784,17 +829,15 @@ pub fn recaps(m: &Model, from: NaiveDate, to: NaiveDate) -> Vec<Recap> {
             .map(|d| {
                 d.projects
                     .iter()
-                    .filter(|p| p.hand + p.ai > 0)
-                    .map(|p| (project_name(&p.project).to_string(), p.hand + p.ai))
+                    .filter(|p| p.effort() > 0)
+                    .map(|p| (project_name(&p.project).to_string(), p.effort()))
                     .collect()
             })
             .unwrap_or_default();
         projects.sort_by_key(|p| std::cmp::Reverse(p.1));
         out.push(Recap {
             date,
-            hand: d.map_or(0, |d| d.hand),
-            ai: d.map_or(0, |d| d.ai),
-            away: d.map_or(0, |d| d.away),
+            time: d.map_or(Split::default(), |d| Split::from(&d.r)),
             checkins: d.map_or(0, |d| d.checkins),
             projects,
             summary: match d {
@@ -904,6 +947,7 @@ mod tests {
                 project: p.map(Into::into),
                 human_seconds: *h,
                 ai_assisted_seconds: *a,
+                testing_seconds: 0,
                 unattended_seconds: 0,
                 checkins: 0,
             };

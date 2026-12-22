@@ -53,6 +53,10 @@ const MAX_RUN_TOKENS: u64 = 10_000_000_000;
 const MAX_LINES: u32 = 100_000_000;
 const MAX_TEXT_LEN: u32 = 10_000_000;
 const MAX_DURATION_MS: u64 = 7 * 24 * 3_600_000;
+/// A test's input is recorded every 15 seconds, give or take a sample.
+const MAX_TEST_INPUT_SECS: u32 = 60;
+/// A hundred years: a program's file can carry any date, but not one that old.
+const MAX_BUILD_AGE_S: u64 = 100 * 366 * 86_400;
 /// Interrupts on one finished run. Stopping the agent ends its run, so a run is stopped at
 /// most once: the daemon records each stopped run as its own finish.
 const MAX_RUN_INTERRUPTS: u32 = 1;
@@ -89,6 +93,12 @@ fn check_numbers(e: &Event) -> Result<(), &'static str> {
     ];
     if lines.into_iter().flatten().any(|n| n > MAX_LINES) {
         return Err("a line or file count is out of range");
+    }
+    if m.input_secs.is_some_and(|n| n > MAX_TEST_INPUT_SECS) {
+        return Err("a test can't have input in that many seconds");
+    }
+    if m.build_age_s.is_some_and(|n| n > MAX_BUILD_AGE_S) {
+        return Err("build_age_s is out of range");
     }
     let tokens = [
         m.input_tokens,
@@ -132,6 +142,11 @@ pub fn set_aside_reason(e: &Event, now: DateTime<Utc>) -> Option<&'static str> {
     }
     if check_numbers(e).is_err() {
         return Some("numbers");
+    }
+    // Only presence sees a test, and the daemon takes one from nobody else.
+    let is_test = matches!(e.kind, EventKind::TestStarted | EventKind::TestInput);
+    if is_test && e.source != Source::Daemon {
+        return Some("test_source");
     }
     let too_long = |v: &Option<String>, max: usize| v.as_ref().is_some_and(|s| s.len() > max);
     let m = &e.meta;
@@ -600,6 +615,29 @@ mod tests {
         };
         assert_eq!(reason(&stopped(1)), None);
         assert_eq!(reason(&stopped(2)), numbers);
+        // A test comes from the daemon, with no more input than its time holds.
+        let test = |e: &mut Event| {
+            e.kind = EventKind::TestInput;
+            e.source = Source::Daemon;
+            e.project = Some("game".into());
+            e.meta.test_kind = Some(hindsight_core::TestKind::App);
+            e.meta.input_secs = Some(15);
+        };
+        assert_eq!(reason(&test), None);
+        assert_eq!(
+            reason(&|e| {
+                test(e);
+                e.source = Source::ClaudeCode;
+            }),
+            Some("test_source")
+        );
+        assert_eq!(
+            reason(&|e| {
+                test(e);
+                e.meta.input_secs = Some(900);
+            }),
+            numbers
+        );
         // Deletions belong on an edit, and are some of its keystrokes.
         let edit = |e: &mut Event| {
             e.kind = EventKind::EditorActivity;

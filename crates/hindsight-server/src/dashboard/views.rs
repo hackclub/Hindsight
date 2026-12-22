@@ -15,7 +15,7 @@ use crate::profile::Profile;
 use super::model::{
     self, last, overview, project_detail, project_list, project_name, recaps, snapshots, streaks,
     sum_maps, timeline_weeks, tokens_of, top_by, with_other, Day, LogDay, LogEntry, Model,
-    ProjectRow, Range, Share, Snapshot, Unit,
+    ProjectRow, Range, Share, Snapshot, Split, Unit,
 };
 use super::text::{
     add_days, clock_minutes, compact_number, day_month, days_between, dollars, dur, esc,
@@ -233,42 +233,73 @@ fn project_link(name: &str, inner: &str) -> String {
     }
 }
 
-/// Bars of effort per project, split into hands-on and watching.
-fn bars(rows: &[(String, u64, u64)], limit: usize) -> String {
-    let mut sorted: Vec<&(String, u64, u64)> = rows.iter().filter(|r| r.1 + r.2 > 0).collect();
-    sorted.sort_by_key(|r| std::cmp::Reverse(r.1 + r.2));
+/// The parts of effort, hands-on first, each as wide as its share.
+fn split_parts(t: &Split) -> String {
+    [("hand", t.hand), ("ai", t.ai), ("test", t.test)]
+        .into_iter()
+        .filter(|(_, v)| *v > 0)
+        .map(|(class, v)| format!(r#"<span class="{class}" style="flex-grow:{v}"></span>"#))
+        .collect()
+}
+
+/// The same upright: hands-on at the bottom.
+fn stack_parts(t: &Split) -> String {
+    let parts = [("test", t.test), ("ai", t.ai), ("hand", t.hand)];
+    parts
+        .into_iter()
+        .filter(|(_, v)| *v > 0)
+        .map(|(class, v)| format!(r#"<span class="{class}" style="flex-grow:{v}"></span>"#))
+        .collect()
+}
+
+/// `1h 20m hands-on, 40m watching`, and the testing if there was any.
+fn split_words(t: &Split, sep: &str) -> String {
+    let mut out = format!("{} hands-on{sep}{} watching", dur(f(t.hand)), dur(f(t.ai)));
+    if t.test > 0 {
+        let _ = write!(out, "{sep}{} testing", dur(f(t.test)));
+    }
+    out
+}
+
+/// The same as shares.
+fn split_percents(t: &Split) -> String {
+    let [hand, ai, test] = t.percents();
+    let mut out = format!("{hand}% hands-on, {ai}% watching");
+    if t.test > 0 {
+        let _ = write!(out, ", {test}% testing");
+    }
+    out
+}
+
+/// What the colours of effort mean.
+const KEY: &str = r#"<i class="dk-hand"></i>Hands-on <i class="dk-ai"></i>Watching <i class="dk-test"></i>Testing"#;
+
+/// Bars of effort per project, split into hands-on, watching and testing.
+fn bars(rows: &[(String, Split)], limit: usize) -> String {
+    let mut sorted: Vec<&(String, Split)> = rows.iter().filter(|r| r.1.effort() > 0).collect();
+    sorted.sort_by_key(|r| std::cmp::Reverse(r.1.effort()));
     if sorted.is_empty() {
         return r#"<p class="ds-empty">No effort yet. Projects show up here as you work.</p>"#
             .into();
     }
     let shown = &sorted[..sorted.len().min(limit)];
-    let max = shown.iter().map(|r| r.1 + r.2).max().unwrap_or(1).max(1);
+    let max = shown.iter().map(|r| r.1.effort()).max().unwrap_or(1).max(1);
     let mut out = String::from(r#"<ul class="ds-bars" data-hover-list>"#);
-    for (name, hand, ai) in shown.iter().copied() {
-        let total = hand + ai;
+    for (name, time) in shown.iter().copied() {
+        let total = time.effort();
         let _ = write!(
             out,
-            r#"<li{}><span class="ds-bars__name">{}<span class="ds-bars__share">{}% hands-on</span></span><span class="ds-bars__track"><span class="ds-bars__bar" style="width:{}%" role="img" aria-label="{} hands-on, {} watching">{}{}</span></span><span class="ds-bars__dur mono">{}</span></li>"#,
+            r#"<li{}><span class="ds-bars__name">{}<span class="ds-bars__share">{}% hands-on</span></span><span class="ds-bars__track"><span class="ds-bars__bar" style="width:{}%" role="img" aria-label="{}">{}</span></span><span class="ds-bars__dur mono">{}</span></li>"#,
             if name != "No project" {
                 r#" class="linked""#
             } else {
                 ""
             },
             project_link(name, &esc(name)),
-            share(*hand, total),
+            share(time.hand, total),
             f(total) / f(max) * 100.0,
-            dur(f(*hand)),
-            dur(f(*ai)),
-            if *hand > 0 {
-                format!(r#"<span class="hand" style="flex-grow:{hand}"></span>"#)
-            } else {
-                String::new()
-            },
-            if *ai > 0 {
-                format!(r#"<span class="ai" style="flex-grow:{ai}"></span>"#)
-            } else {
-                String::new()
-            },
+            split_words(time, ", "),
+            split_parts(time),
             dur(f(total)),
         );
     }
@@ -283,31 +314,21 @@ fn bars(rows: &[(String, u64, u64)], limit: usize) -> String {
     out
 }
 
-/// The time ring: hands-on, watching and (hatched, not counted) unattended.
-fn donut(hand: u64, ai: u64, away: u64, size: u32) -> String {
+/// The time ring: hands-on, watching, testing and (hatched, not counted) unattended.
+fn donut(t: &Split, size: u32) -> String {
     let r = 50.0;
     let c = 2.0 * std::f64::consts::PI * r;
-    let (total, counted) = (hand + ai + away, hand + ai);
-    let p = |v: u64| share(v, counted);
+    let counted = t.effort();
+    let total = counted + t.away;
+    let note = |v: u64| format!("{}% of effort", share(v, counted));
     let slices = [
-        (
-            "hand",
-            "Hands-on",
-            hand,
-            format!("{}% of effort", p(hand)),
-            "dk-hand",
-        ),
-        (
-            "ai",
-            "Watching",
-            ai,
-            format!("{}% of effort", p(ai)),
-            "dk-ai",
-        ),
+        ("hand", "Hands-on", t.hand, note(t.hand), "dk-hand"),
+        ("ai", "Watching", t.ai, note(t.ai), "dk-ai"),
+        ("test", "Testing", t.test, note(t.test), "dk-test"),
         (
             "away",
             "Unattended",
-            away,
+            t.away,
             "Not counted".to_string(),
             "dk-away",
         ),
@@ -343,7 +364,7 @@ fn donut(hand: u64, ai: u64, away: u64, size: u32) -> String {
     format!(
         r#"<div class="ds-donut" data-donut style="--size:{size}px" data-total="{counted}">
     <div class="ds-donut__ring">
-      <svg viewBox="0 0 120 120" role="img" aria-label="{} hands-on, {} watching, {} unattended">
+      <svg viewBox="0 0 120 120" role="img" aria-label="{}, {} unattended">
         <defs><pattern id="ds-hatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="5" height="5" class="hatch-bg"/><line x1="0" y1="0" x2="0" y2="5" class="hatch-line"/></pattern></defs>
         <circle cx="60" cy="60" r="{r}" class="track"/>{arcs}
       </svg>
@@ -351,9 +372,8 @@ fn donut(hand: u64, ai: u64, away: u64, size: u32) -> String {
     </div>
     <ul class="ds-legend">{legend}</ul>
   </div>"#,
-        dur(f(hand)),
-        dur(f(ai)),
-        dur(f(away)),
+        split_words(t, ", "),
+        dur(f(t.away)),
         dur(f(counted)),
     )
 }
@@ -484,68 +504,60 @@ fn calendar(days: &[(NaiveDate, u64)], from: Option<NaiveDate>, end: NaiveDate) 
 }
 
 /// Small effort columns inside a dark panel: a day each, or a week each past two months.
-fn effort_columns(rows: &[(NaiveDate, u64, u64, u64)]) -> String {
+fn effort_columns(rows: &[(NaiveDate, Split)]) -> String {
     struct Bucket {
         date: NaiveDate,
-        hand: u64,
-        ai: u64,
-        away: u64,
+        time: Split,
         label: String,
     }
     let by_week = rows.len() > 62;
     let mut buckets: Vec<Bucket> = Vec::new();
-    for &(date, hand, ai, away) in rows {
+    for &(date, time) in rows {
         if by_week {
             let mon = monday(date);
             if buckets.last().is_none_or(|b| b.date != mon) {
                 buckets.push(Bucket {
                     date: mon,
-                    hand: 0,
-                    ai: 0,
-                    away: 0,
+                    time: Split::default(),
                     label: format!("Week of {}", day_month(mon)),
                 });
             }
             if let Some(b) = buckets.last_mut() {
-                b.hand += hand;
-                b.ai += ai;
-                b.away += away;
+                b.time.add(&time);
             }
         } else {
             buckets.push(Bucket {
                 date,
-                hand,
-                ai,
-                away,
+                time,
                 label: short_day(date),
             });
         }
     }
     let peak = buckets
         .iter()
-        .map(|b| b.hand + b.ai + b.away)
+        .map(|b| b.time.effort() + b.time.away)
         .max()
         .unwrap_or(1)
         .max(1);
-    let busiest = top_by(buckets.iter(), |b| b.hand + b.ai);
+    let busiest = top_by(buckets.iter(), |b| b.time.effort());
     let idle = match busiest {
         Some(b) => format!(
             "Busiest {}: <b>{}</b>, {}",
             if by_week { "week" } else { "day" },
             esc(&b.label),
-            dur(f(b.hand + b.ai))
+            dur(f(b.time.effort()))
         ),
         None => r#"<span class="muted">Nothing counted in this range</span>"#.into(),
     };
     let mut cols = String::new();
     for (i, b) in buckets.iter().enumerate() {
-        let t = b.hand + b.ai + b.away;
+        let t = b.time.effort() + b.time.away;
         let read = format!(
             "<b>{}</b>, {}{}",
             esc(&b.label),
-            dur(f(b.hand + b.ai)),
-            if b.away > 0 {
-                format!(" · {} unattended", dur(f(b.away)))
+            dur(f(b.time.effort())),
+            if b.time.away > 0 {
+                format!(" · {} unattended", dur(f(b.time.away)))
             } else {
                 String::new()
             }
@@ -555,26 +567,17 @@ fn effort_columns(rows: &[(NaiveDate, u64, u64, u64)]) -> String {
         } else {
             format!(
                 // --i staggers the columns' grow (dashboard.css), as in the app.
-                r#"<span class="stack" style="height:{}%;--i:{i}">{}{}{}</span>"#,
+                r#"<span class="stack" style="height:{}%;--i:{i}">{}{}</span>"#,
                 f(t) / f(peak) * 100.0,
-                if b.away > 0 {
+                if b.time.away > 0 {
                     format!(
                         r#"<span class="away dk-hatched" style="flex-grow:{}"></span>"#,
-                        b.away
+                        b.time.away
                     )
                 } else {
                     String::new()
                 },
-                if b.ai > 0 {
-                    format!(r#"<span class="ai" style="flex-grow:{}"></span>"#, b.ai)
-                } else {
-                    String::new()
-                },
-                if b.hand > 0 {
-                    format!(r#"<span class="hand" style="flex-grow:{}"></span>"#, b.hand)
-                } else {
-                    String::new()
-                },
+                stack_parts(&b.time),
             )
         };
         let _ = write!(
@@ -609,9 +612,11 @@ fn effort_columns(rows: &[(NaiveDate, u64, u64, u64)]) -> String {
 pub fn home(m: &Model, v: &Viewer, range: Range) -> String {
     let o = overview(m, range);
     let st = streaks(m);
-    let hand_pct = share(o.hand, o.counted);
+    let [hand_pct, ai_pct, test_pct] = o.time.percents();
     let top_project = top_by(
-        o.projects.iter().map(|p| (p.name.as_str(), p.hand + p.ai)),
+        o.projects
+            .iter()
+            .map(|p| (p.name.as_str(), p.time.effort())),
         |p| p.1,
     );
     let top_language = top_by(o.languages.iter().filter(|l| !l.other), |l| l.seconds);
@@ -643,10 +648,10 @@ pub fn home(m: &Model, v: &Viewer, range: Range) -> String {
         .iter()
         .map(|r| (home_url(*r), r.label(), *r == range))
         .collect();
-    let projects: Vec<(String, u64, u64)> = o
+    let projects: Vec<(String, Split)> = o
         .projects
         .iter()
-        .map(|p| (p.name.clone(), p.hand, p.ai))
+        .map(|p| (p.name.clone(), p.time))
         .collect();
     let cal_days: Vec<(NaiveDate, u64)> = m.days.iter().map(|d| (d.date, d.effort())).collect();
     let weekday_name = chrono_weekday_long(st.weekday);
@@ -656,8 +661,8 @@ pub fn home(m: &Model, v: &Viewer, range: Range) -> String {
     <div class="ds-hero__total">
       <span class="ds-hero__label" id="ds-hero-label">Effort, {}</span>
       <span class="ds-hero__value">{}</span>
-      <span class="ds-split ds-hero__split" role="img" aria-label="{hand_pct}% hands-on, {}% watching"><span class="hand" style="flex-grow:{}"></span><span class="ai" style="flex-grow:{}"></span></span>
-      <span class="ds-hero__key"><span><i class="dk-hand"></i>{hand_pct}% hands-on</span><span><i class="dk-ai"></i>{}% watching</span></span>
+      <span class="ds-split ds-hero__split" role="img" aria-label="{}">{}</span>
+      <span class="ds-hero__key"><span><i class="dk-hand"></i>{hand_pct}% hands-on</span><span><i class="dk-ai"></i>{ai_pct}% watching</span><span><i class="dk-test"></i>{test_pct}% testing</span></span>
     </div>
     <dl class="ds-facts">
       {}
@@ -667,7 +672,7 @@ pub fn home(m: &Model, v: &Viewer, range: Range) -> String {
     </dl>
   </section>
   <div class="ds-duo">
-    <section class="ds-card" aria-labelledby="h-proj"><div class="ds-card__head"><h2 id="h-proj" class="ds-card__title">Projects</h2><span class="ds-key" aria-hidden="true"><i class="dk-hand"></i>Hands-on <i class="dk-ai"></i>Watching</span></div>{}</section>
+    <section class="ds-card" aria-labelledby="h-proj"><div class="ds-card__head"><h2 id="h-proj" class="ds-card__title">Projects</h2><span class="ds-key" aria-hidden="true">{KEY}</span></div>{}</section>
     <section class="ds-card" aria-labelledby="h-split"><div class="ds-card__head"><div><h2 id="h-split" class="ds-card__title">Where the time went</h2><span class="ds-sub">{} active day{}, {} on each</span></div></div>{}</section>
   </div>
   <div class="ds-duo ds-duo--even">
@@ -704,10 +709,8 @@ pub fn home(m: &Model, v: &Viewer, range: Range) -> String {
         ),
         esc(&range.label().to_lowercase()),
         dur(f(o.counted)),
-        100 - hand_pct,
-        o.hand,
-        o.ai,
-        100 - hand_pct,
+        split_percents(&o.time),
+        split_parts(&o.time),
         fact(
             "Top project",
             esc(top_project.map_or("–", |p| p.0)),
@@ -742,7 +745,7 @@ pub fn home(m: &Model, v: &Viewer, range: Range) -> String {
         } else {
             0.0
         }),
-        donut(o.hand, o.ai, o.away, 168),
+        donut(&o.time, 168),
         ranks(&o.languages, o.counted),
         ranks(&o.tools, o.counted),
         calendar(
@@ -994,10 +997,10 @@ pub fn today(m: &Model, v: &Viewer) -> String {
         .map(|b| b.seconds)
         .sum();
     let notes: Vec<_> = d.markers.iter().filter(|k| k.text.is_some()).collect();
-    let projects: Vec<(String, u64, u64)> = d
+    let projects: Vec<(String, Split)> = d
         .projects
         .iter()
-        .map(|p| (project_name(&p.project).to_string(), p.hand, p.ai))
+        .map(|p| (project_name(&p.project).to_string(), Split::from(p)))
         .collect();
     let notes_html = if notes.is_empty() {
         r#"<p class="ds-empty">No notes yet. Write them from Byte’s popup in the app.</p>"#
@@ -1022,7 +1025,7 @@ pub fn today(m: &Model, v: &Viewer) -> String {
         r#"{}
   <div class="ds-duo ds-duo--today">
     <section class="ds-card" aria-labelledby="t-time"><div class="ds-card__head"><h2 id="t-time" class="ds-card__title">Time today</h2></div>{}</section>
-    <section class="ds-card" aria-labelledby="t-proj"><div class="ds-card__head"><h2 id="t-proj" class="ds-card__title">Projects today</h2><span class="ds-key" aria-hidden="true"><i class="dk-hand"></i>Hands-on <i class="dk-ai"></i>Watching</span></div>{}</section>
+    <section class="ds-card" aria-labelledby="t-proj"><div class="ds-card__head"><h2 id="t-proj" class="ds-card__title">Projects today</h2><span class="ds-key" aria-hidden="true">{KEY}</span></div>{}</section>
   </div>
   <div class="ds-duo ds-duo--tl">
     <section class="ds-card" aria-labelledby="t-tl"><div class="ds-card__head"><div class="ds-titlegroup"><h2 id="t-tl" class="ds-card__title">Timeline</h2><span class="mono ds-counted">{} counted</span></div></div>
@@ -1037,7 +1040,7 @@ pub fn today(m: &Model, v: &Viewer) -> String {
     </section>
   </div>"#,
         head(&format_day(m.end), "Today", ""),
-        donut(d.hand, d.ai, d.away, 176),
+        donut(&Split::from(&d.r), 176),
         bars(&projects, 6),
         dur(f(counted)),
         if m.detailed {
@@ -1225,7 +1228,7 @@ pub fn project_rows(m: &Model, all: Vec<ProjectRow>, sort: Sort, q: &str) -> Str
         <span class="who">{}{}</span>
         <span class="weeks" role="img" aria-label="{}">{wk}</span>
         <span class="num mono{}">{}</span>
-        <span class="num total"><span class="mono">{}</span><span class="ds-split" title="{}% hands-on, {}% watching"><span class="hand" style="flex-grow:{}"></span><span class="ai" style="flex-grow:{}"></span></span></span>
+        <span class="num total"><span class="mono">{}</span><span class="ds-split" title="{}">{}</span></span>
         <span class="num last"><span class="when">{}{}</span>{}</span>
       </li>"#,
                 if linked { " linked" } else { "" },
@@ -1254,10 +1257,8 @@ pub fn project_rows(m: &Model, all: Vec<ProjectRow>, sort: Sort, q: &str) -> Str
                     "–".into()
                 },
                 dur(f(p.total_seconds)),
-                p.hand_share,
-                100 - p.hand_share,
-                p.hand_share,
-                100 - p.hand_share,
+                split_percents(&p.time),
+                split_parts(&p.time),
                 esc(&last_active(m.tz, now_of(m), p.last_ts)),
                 if linked { ICON_ARROW } else { "" },
                 if p.today_seconds > 0 {
@@ -1293,7 +1294,7 @@ pub fn project(m: &Model, name: &str, range: Range) -> String {
         );
     };
     let span = range.days();
-    let first_work = p.rows.iter().position(|r| r.p.hand + r.p.ai > 0);
+    let first_work = p.rows.iter().position(|r| r.p.effort() > 0);
     let slice = match span {
         Some(_) => last(&p.rows, span),
         None => &p.rows[first_work.unwrap_or(0)..],
@@ -1302,11 +1303,12 @@ pub fn project(m: &Model, name: &str, range: Range) -> String {
         rs.iter().map(|r| f(r)).sum::<u64>()
     };
     let sl: Vec<&model::ProjectDayRow> = slice.iter().collect();
-    let hand = sum(&|r| r.p.hand, &sl);
-    let ai = sum(&|r| r.p.ai, &sl);
-    let away = sum(&|r| r.p.away, &sl);
-    let counted = hand + ai;
-    let active_days = sl.iter().filter(|r| r.p.hand + r.p.ai > 0).count();
+    let mut time = Split::default();
+    for r in &sl {
+        time.add(&(&r.p).into());
+    }
+    let counted = time.effort();
+    let active_days = sl.iter().filter(|r| r.p.effort() > 0).count();
     let kept_rows: Vec<&model::ProjectDayRow> = match span {
         Some(n) => {
             let (lo, hi) = (add_days(m.end, -(n as i64) - 6), add_days(m.end, -7));
@@ -1327,7 +1329,7 @@ pub fn project(m: &Model, name: &str, range: Range) -> String {
         sum(&|r| r.p.ai_lines_checked, &kept_rows),
     );
     let own_pct = pct(own, own + agent);
-    let hand_pct = share(hand, counted);
+    let [hand_pct, ai_pct, test_pct] = time.percents();
     let langs = sum_maps(p.rows.iter().map(|r| &r.p.languages));
     let tool = sum_maps(p.rows.iter().map(|r| &r.p.tools))
         .into_iter()
@@ -1340,12 +1342,8 @@ pub fn project(m: &Model, name: &str, range: Range) -> String {
         .iter()
         .map(|r| (project_url(name, *r), r.label(), *r == range))
         .collect();
-    let cols: Vec<(NaiveDate, u64, u64, u64)> = sl
-        .iter()
-        .map(|r| (r.date, r.p.hand, r.p.ai, r.p.away))
-        .collect();
-    let cal_days: Vec<(NaiveDate, u64)> =
-        p.rows.iter().map(|r| (r.date, r.p.hand + r.p.ai)).collect();
+    let cols: Vec<(NaiveDate, Split)> = sl.iter().map(|r| (r.date, (&r.p).into())).collect();
+    let cal_days: Vec<(NaiveDate, u64)> = p.rows.iter().map(|r| (r.date, r.p.effort())).collect();
     format!(
         r#"<header class="ds-head"><div class="ds-titlecol">{back}<h1 class="ds-title">{}</h1>
       <p class="ds-meta">{}<span>{} · last active {}</span></p></div>
@@ -1354,8 +1352,8 @@ pub fn project(m: &Model, name: &str, range: Range) -> String {
     <div class="ds-hero__total">
       <span class="ds-hero__label" id="p-hero">Effort, {}</span>
       <span class="ds-hero__value">{}</span>
-      <span class="ds-split ds-hero__split" role="img" aria-label="{hand_pct}% hands-on, {}% watching">{}</span>
-      <span class="ds-hero__key"><span><i class="dk-hand"></i>{hand_pct}% hands-on</span><span><i class="dk-ai"></i>{}% watching</span>{}</span>
+      <span class="ds-split ds-hero__split" role="img" aria-label="{}">{}</span>
+      <span class="ds-hero__key"><span><i class="dk-hand"></i>{hand_pct}% hands-on</span><span><i class="dk-ai"></i>{ai_pct}% watching</span><span><i class="dk-test"></i>{test_pct}% testing</span>{}</span>
     </div>
     {}
     <dl class="ds-facts ds-facts--row">
@@ -1402,19 +1400,16 @@ pub fn project(m: &Model, name: &str, range: Range) -> String {
         segmented("Date range", &ranges),
         esc(&range.label().to_lowercase()),
         dur(f(counted)),
-        100 - hand_pct,
+        split_percents(&time),
         if counted > 0 {
-            format!(
-                r#"<span class="hand" style="flex-grow:{hand}"></span><span class="ai" style="flex-grow:{ai}"></span>"#
-            )
+            split_parts(&time)
         } else {
             r#"<span class="none"></span>"#.into()
         },
-        if counted > 0 { 100 - hand_pct } else { 0 },
-        if away > 0 {
+        if time.away > 0 {
             format!(
                 r#"<span><i class="dk-away dk-hatched"></i>{} unattended</span>"#,
-                dur(f(away))
+                dur(f(time.away))
             )
         } else {
             String::new()
@@ -1656,7 +1651,7 @@ pub fn recaps_page(m: &Model, unit: Unit, back: i64) -> String {
     let recs = recaps(m, from, to);
     let by_date: HashMap<NaiveDate, &model::Recap> = recs.iter().map(|r| (r.date, r)).collect();
     let total: u64 = recs.iter().map(|r| r.effort()).sum();
-    let hand: u64 = recs.iter().map(|r| r.hand).sum();
+    let hand: u64 = recs.iter().map(|r| r.time.hand).sum();
     let active = recs.iter().filter(|r| r.effort() > 0).count();
     let ceiling = (recs.iter().map(|r| r.effort()).max().unwrap_or(1).max(1) as f64 / 3600.0)
         .ceil()
@@ -1769,25 +1764,15 @@ pub fn recaps_page(m: &Model, unit: Unit, back: i64) -> String {
                 let s = r.effort();
                 let _ = write!(
                     cols,
-                    r##"<a class="col" href="#rday-{}" aria-label="{}: {}. Show the day." title="{}: {} ({} hands-on, {} watching)"><span class="stack" style="height:{}%">{}{}</span><span class="day mono{}">{label}</span></a>"##,
+                    r##"<a class="col" href="#rday-{}" aria-label="{}: {}. Show the day." title="{}: {} ({})"><span class="stack" style="height:{}%">{}</span><span class="day mono{}">{label}</span></a>"##,
                     iso(target.get(&d).copied().unwrap_or(d)),
                     short_day(d),
                     dur(f(s)),
                     short_day(d),
                     dur(f(s)),
-                    dur(f(r.hand)),
-                    dur(f(r.ai)),
+                    split_words(&r.time, ", "),
                     f(s) / ceiling * 100.0,
-                    if r.ai > 0 {
-                        format!(r#"<span class="ai" style="flex-grow:{}"></span>"#, r.ai)
-                    } else {
-                        String::new()
-                    },
-                    if r.hand > 0 {
-                        format!(r#"<span class="hand" style="flex-grow:{}"></span>"#, r.hand)
-                    } else {
-                        String::new()
-                    },
+                    stack_parts(&r.time),
                     if d == m.end { " today" } else { "" },
                 );
             }
@@ -1835,8 +1820,8 @@ pub fn recaps_page(m: &Model, unit: Unit, back: i64) -> String {
         <span class="when"><span class="dnum">{}</span><span class="wd">{}</span></span>
         <div class="body"><p class="summary">{}</p>
           {chips}
-          <span class="meta">{} hands-on · {} watching{}{}</span></div>
-        <span class="sum"><span class="mono">{}</span><span class="ds-split" aria-hidden="true"><span class="hand" style="flex-grow:{}"></span><span class="ai" style="flex-grow:{}"></span></span></span>
+          <span class="meta">{}{}{}</span></div>
+        <span class="sum"><span class="mono">{}</span><span class="ds-split" aria-hidden="true">{}</span></span>
       </li>"#,
                     iso(r.date),
                     r.date.day(),
@@ -1846,21 +1831,19 @@ pub fn recaps_page(m: &Model, unit: Unit, back: i64) -> String {
                         r.date.format("%a").to_string()
                     },
                     esc(&r.summary),
-                    dur(f(r.hand)),
-                    dur(f(r.ai)),
+                    split_words(&r.time, " · "),
                     if r.checkins > 0 {
                         format!(" · {}", plural(r.checkins, "check-in"))
                     } else {
                         String::new()
                     },
-                    if r.away > 0 {
-                        format!(" · {} unattended", dur(f(r.away)))
+                    if r.time.away > 0 {
+                        format!(" · {} unattended", dur(f(r.time.away)))
                     } else {
                         String::new()
                     },
                     dur(f(r.effort())),
-                    r.hand,
-                    r.ai,
+                    split_parts(&r.time),
                 );
             }
             Entry::Quiet { id, from, to, n } => {
@@ -1964,7 +1947,7 @@ pub fn recaps_page(m: &Model, unit: Unit, back: i64) -> String {
       <div class="ds-rchart{}"><span class="ds-rchart__ceil mono" aria-hidden="true">{}</span>
         <div class="ds-rchart__cols">{cols}</div>
       </div>
-      <div class="ds-key" aria-hidden="true"><i class="dk-hand"></i>Hands-on <i class="dk-ai"></i>Watching</div>
+      <div class="ds-key" aria-hidden="true">{KEY}</div>
     </section>
     <section class="ds-card" aria-labelledby="r-where"><h2 id="r-where" class="ds-card__title ds-card__title--sm">Where the time went</h2>
       {where_html}
@@ -2392,7 +2375,8 @@ mod tests {
                 projects: vec![HistoryProject {
                     project: Some("my <app>".into()),
                     human_seconds: 3000,
-                    ai_assisted_seconds: 2400,
+                    ai_assisted_seconds: 1800,
+                    testing_seconds: 600,
                     unattended_seconds: 1200,
                     checkins: 1,
                 }],
@@ -2434,6 +2418,9 @@ mod tests {
         let home = home(&m, &v, Range::Week);
         assert!(home.contains("Good afternoon, Orpheus"));
         assert!(home.contains("1h 30m"));
+        assert!(home.contains("56% hands-on, 33% watching, 11% testing"));
+        assert!(home.contains(r#"<span class="test" style="flex-grow:600"></span>"#));
+        assert!(home.contains(r#"data-k="test" data-v="600" data-label="Testing""#));
         assert!(home.contains("my &lt;app&gt;"));
         assert!(!home.contains("my <app>"));
         // Habits' flame, before the streak's number.

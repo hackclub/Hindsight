@@ -53,7 +53,7 @@ impl Probe {
         if names.is_empty() {
             Window::Nothing
         } else {
-            Window::App(names)
+            Window::App { names, exe }
         }
     }
 

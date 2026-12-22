@@ -6,7 +6,8 @@
 //! - [`chain`]: the tamper-evident hash chain over event batches
 //! - [`evidence`]: commitments to snapshot pictures, revealed only when you choose
 //! - [`receipt`]: the server's clock, sealed into a device's chain after each upload
-//! - [`attention`]: attention-window crediting (Hands-on, Watching, Unattended)
+//! - [`attention`]: attention-window crediting (Hands-on, Watching, Testing, Unattended)
+//! - [`testing`]: the part of it that credits trying out what you build
 //! - [`files`]: credited time split by the file you were on, for reviewers
 //! - [`recap`]: per-day totals built on [`attention`], shared by daemon and server
 //! - [`rollup`]: one device's day for the dashboard, built by the daemon and the server
@@ -25,5 +26,6 @@ pub mod privacy;
 pub mod recap;
 pub mod receipt;
 pub mod rollup;
+pub mod testing;
 
-pub use event::{Event, EventKind, EventMeta, Source, SCHEMA_VERSION};
+pub use event::{Event, EventKind, EventMeta, Source, TestKind, SCHEMA_VERSION};

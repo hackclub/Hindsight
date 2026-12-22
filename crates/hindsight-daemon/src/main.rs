@@ -39,7 +39,9 @@ mod presence;
 mod profile;
 mod recap;
 mod review;
+mod site;
 mod sync;
+mod testing;
 mod typing;
 mod wakatime;
 mod watchdog;
@@ -182,7 +184,7 @@ fn real_main(cli: Cli) -> Result<()> {
                 )
                 .with_writer(std::io::stderr)
                 .init();
-            runtime()?.block_on(presence::check())
+            runtime()?.block_on(presence::check(Db::open(&cfg.db_path()).ok()))
         }
         Command::ZedAgent => runtime()?.block_on(zed_agent::check()),
         Command::InstallGitHook { path } => {
@@ -649,10 +651,11 @@ fn status(cfg: &Config, verify: bool) -> Result<()> {
         println!("  today:         (estimate: server not reachable, this computer only)");
     }
     println!(
-        "  today:         {} effort ({} hands-on, {} watching), {} unattended, {} total, {} check-ins",
+        "  today:         {} effort ({} hands-on, {} watching, {} testing), {} unattended, {} total, {} check-ins",
         hindsight_core::api::human_readable(r.effort_seconds() as f64),
         hindsight_core::api::human_readable(r.human_seconds as f64),
         hindsight_core::api::human_readable(r.ai_assisted_seconds as f64),
+        hindsight_core::api::human_readable(r.testing_seconds as f64),
         hindsight_core::api::human_readable(r.unattended_seconds as f64),
         hindsight_core::api::human_readable(r.total_seconds() as f64),
         r.checkins
@@ -698,7 +701,9 @@ async fn run(cfg: Config) -> Result<()> {
         history: Arc::new(history::History::new()?),
         account: Arc::new(account::Account::new()?),
         shutdown: Default::default(),
+        site: Default::default(),
     };
+    let site = state.site.clone();
     let shutdown = state.shutdown.clone();
     tokio::spawn(sync::run_loop(db.clone(), cfg.clone()));
     tokio::spawn(history::run_loop(
@@ -706,7 +711,7 @@ async fn run(cfg: Config) -> Result<()> {
         cfg.clone(),
         state.history.clone(),
     ));
-    presence::spawn(db.clone());
+    presence::spawn(db.clone(), site);
     watchdog::start();
     tokio::spawn(zed_agent::run_loop(db.clone()));
 

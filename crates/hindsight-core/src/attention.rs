@@ -69,7 +69,9 @@
 //!   [`READ_CHARS_PER_SEC`] and the lines it changed at [`READ_LINES_PER_SEC`], at least
 //!   [`MIN_READ_SECS`], at most the contribution reach. Scrolling a two-line answer for ten
 //!   minutes doesn't. See [`reading_time`].
-//! * **Effort** = Hands-on (`H`) + Watching. **Total** = Effort + Unattended.
+//! * **Testing**: trying out your own app or local site, credited by its own rules. See
+//!   [`crate::testing`]. A second of it is never Hands-on, Watching or Unattended too.
+//! * **Effort** = Hands-on (`H`) + Watching + Testing. **Total** = Effort + Unattended.
 //!
 //! Output intervals are sorted, never overlap, and are merged when they touch.
 
@@ -80,6 +82,7 @@ use chrono::{DateTime, Duration, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::event::{CheckinKind, Event, EventKind, Source};
+use crate::testing;
 
 /// Default attention window: how long after your last input a stretch still counts.
 pub const DEFAULT_WINDOW_SECS: i64 = 35;
@@ -162,7 +165,7 @@ pub const GLANCE_SECS: i64 = 15;
 /// credit the same events differently.** The server stores the version (with its configured
 /// windows) and recomputes everyone's stored time when it changes, so no minute stays
 /// credited under rules that no longer apply.
-pub const RULES_VERSION: u32 = 12;
+pub const RULES_VERSION: u32 = 13;
 
 /// How far after `e` credit may count, if `e` is a contribution: `full` (the configured
 /// contribution window), or at most [`QUICK_REPLY_SECS`] for a quick reply. See
@@ -410,6 +413,8 @@ pub enum CreditKind {
     HandsOn,
     /// An agent was working and you were there, hands off (and confirmed it afterwards).
     Watching,
+    /// You were trying out what you're building (see [`crate::testing`]).
+    Testing,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -436,6 +441,9 @@ pub struct MinuteBucket {
     pub human_s: u32,
     /// Watching seconds.
     pub ai_s: u32,
+    /// Testing seconds.
+    #[serde(default)]
+    pub testing_s: u32,
     /// Unattended seconds (parallel agents unioned, so at most 60). Never counted.
     #[serde(default)]
     pub unattended_s: u32,
@@ -446,7 +454,7 @@ pub struct MinuteBucket {
 // Interval-set helpers (milliseconds, half-open, sorted & merged)
 // ---------------------------------------------------------------------------
 
-type Span = (i64, i64);
+pub(crate) type Span = (i64, i64);
 
 fn merge(mut v: Vec<Span>) -> Vec<Span> {
     v.retain(|(s, e)| e > s);
@@ -517,7 +525,7 @@ struct Run {
     project: Option<String>,
 }
 
-type Segs = Vec<(Span, Option<String>)>;
+pub(crate) type Segs = Vec<(Span, Option<String>)>;
 
 /// A finished (or force-closed) agent run.
 struct RunSeg {
@@ -544,11 +552,12 @@ fn close_run(run: Run, end: i64, session: Option<String>, runs: &mut Vec<RunSeg>
     });
 }
 
-/// Hands-on, Watching and Unattended time, computed together so they
+/// Hands-on, Watching, Testing and Unattended time, computed together so they
 /// always agree with each other.
 struct Analysis {
     human: Segs,
     ai: Segs,
+    testing: Segs,
     unattended: Segs,
 }
 
@@ -797,6 +806,31 @@ fn analyze(events: &[(Device, &Event)], cfg: &AttentionConfig, now: DateTime<Utc
         Some(near) => clip(human, near),
         None => human,
     };
+
+    // --- Testing, which takes its time from the others ---------------------------------
+    // A test of a few seconds is a glance away from the agent app, which Hands-on carries
+    // on through: that time is Testing, not both.
+    let returns: Vec<testing::Return> = tagged
+        .iter()
+        .filter(|&&(d, e)| e.is_contribution() && typed(d, e))
+        .filter_map(|&(_, e)| {
+            Some(testing::Return {
+                at: e.ts.timestamp_millis(),
+                project: e.project.as_deref()?,
+                quick: is_quick_reply(e) || repeats.is_repeat(e),
+            })
+        })
+        .collect();
+    let tests = disjoint(testing::credited(&tagged, &returns, n, n_full));
+    let test_set = merge(tests.iter().map(|(s, _)| *s).collect());
+    let human: Segs = human
+        .into_iter()
+        .flat_map(|(span, project)| {
+            subtract(&[span], &test_set)
+                .into_iter()
+                .map(move |s| (s, project.clone()))
+        })
+        .collect();
     let human_set = merge(human.iter().map(|(s, _)| *s).collect());
 
     // --- agent runs, and which one you were watching -----------------------------------
@@ -812,15 +846,16 @@ fn analyze(events: &[(Device, &Event)], cfg: &AttentionConfig, now: DateTime<Utc
     }
     let owned = owned_pieces(&runs, &prompts);
 
-    // --- Watching candidates = (owned A ∩ W) − H; attended = owned A ∩ W ----------------
+    // --- Watching candidates = (owned A ∩ W) − H − Testing; attended = owned A ∩ W ----------------
     // Split at every human signal, so each piece is confirmed by the signal that ends it:
     // keyboard or mouse input while an agent works falls inside Watching (see the gaps
     // above), and shows you were there up to that moment.
     let signal_times: Vec<i64> = signals.iter().map(|&(t, _, _, _)| t).collect();
+    let taken = merge(human_set.iter().chain(&test_set).copied().collect());
     let mut candidates: Vec<(Span, usize)> = Vec::new();
     for (piece, i) in owned {
         let inside = intersect(&[piece], &window);
-        for sp in subtract(&inside, &human_set) {
+        for sp in subtract(&inside, &taken) {
             candidates.extend(split_at(sp, &signal_times).into_iter().map(|sp| (sp, i)));
         }
     }
@@ -838,7 +873,7 @@ fn analyze(events: &[(Device, &Event)], cfg: &AttentionConfig, now: DateTime<Utc
     // Agent time while nothing counted. An agent working while you're busy with another one
     // (switching between the two) isn't unattended: you were right there.
     let credited = merge(
-        human_set
+        taken
             .iter()
             .chain(ai.iter().map(|(sp, _)| sp))
             .copied()
@@ -856,6 +891,7 @@ fn analyze(events: &[(Device, &Event)], cfg: &AttentionConfig, now: DateTime<Utc
     Analysis {
         human,
         ai,
+        testing: tests,
         unattended,
     }
 }
@@ -982,12 +1018,13 @@ pub fn breakdown_devices(
     let Analysis {
         human,
         ai,
+        testing,
         unattended,
     } = analyze(events, cfg, now);
-    (assemble(human, ai), to_unattended(unattended))
+    (assemble(human, ai, testing), to_unattended(unattended))
 }
 
-fn assemble(human_segs: Segs, ai_segs: Segs) -> Vec<CreditedInterval> {
+fn assemble(human_segs: Segs, ai_segs: Segs, test_segs: Segs) -> Vec<CreditedInterval> {
     // --- assemble, sort, merge touching neighbours ------------------------------------
     let mut all: Vec<CreditedInterval> = human_segs
         .into_iter()
@@ -996,6 +1033,11 @@ fn assemble(human_segs: Segs, ai_segs: Segs) -> Vec<CreditedInterval> {
             ai_segs
                 .into_iter()
                 .map(|(sp, p)| (sp, p, CreditKind::Watching)),
+        )
+        .chain(
+            test_segs
+                .into_iter()
+                .map(|(sp, p)| (sp, p, CreditKind::Testing)),
         )
         .filter(|((s, e), _, _)| e > s)
         .map(|((s, e), project, kind)| CreditedInterval {
@@ -1146,8 +1188,9 @@ pub fn minute_buckets<'a>(
     events: impl IntoIterator<Item = &'a Event>,
 ) -> Vec<MinuteBucket> {
     const MIN_MS: i64 = 60_000;
-    // (minute_start_ms, project) -> (human_ms, ai_ms, checkins)
-    let mut acc: BTreeMap<(i64, Option<String>), (i64, i64, u32)> = BTreeMap::new();
+    // (minute_start_ms, project), and what happened then: (human_ms, ai_ms, checkins, testing_ms)
+    type Minute = (i64, Option<String>);
+    let mut acc: BTreeMap<Minute, (i64, i64, u32, i64)> = BTreeMap::new();
     // Unattended spans of parallel agents overlap, so collect them and union per minute.
     let mut away: BTreeMap<(i64, Option<String>), Vec<Span>> = BTreeMap::new();
     for run in unattended {
@@ -1178,6 +1221,7 @@ pub fn minute_buckets<'a>(
             match iv.kind {
                 CreditKind::HandsOn => entry.0 += chunk_end - s,
                 CreditKind::Watching => entry.1 += chunk_end - s,
+                CreditKind::Testing => entry.3 += chunk_end - s,
             }
             s = chunk_end;
         }
@@ -1191,9 +1235,10 @@ pub fn minute_buckets<'a>(
     }
 
     acc.into_iter()
-        .map(|((minute, project), (h, a, checkins))| {
+        .map(|((minute, project), (h, a, checkins, tested))| {
             let human_s = ((h + 500) / 1000).min(60);
-            let ai_s = ((a + 500) / 1000).min(60 - human_s);
+            let testing_s = ((tested + 500) / 1000).min(60 - human_s);
+            let ai_s = ((a + 500) / 1000).min(60 - human_s - testing_s);
             let away_ms = away.get(&(minute, project.clone())).copied().unwrap_or(0);
             let unattended_s = ((away_ms + 500) / 1000).min(60);
             MinuteBucket {
@@ -1201,12 +1246,13 @@ pub fn minute_buckets<'a>(
                 project,
                 human_s: human_s as u32,
                 ai_s: ai_s as u32,
+                testing_s: testing_s as u32,
                 unattended_s: unattended_s as u32,
                 checkins,
             }
         })
         // Sub-second blips round to nothing; don't store empty buckets.
-        .filter(|b| b.human_s > 0 || b.ai_s > 0 || b.unattended_s > 0 || b.checkins > 0)
+        .filter(|b| b.human_s + b.ai_s + b.testing_s + b.unattended_s + b.checkins > 0)
         .collect()
 }
 
