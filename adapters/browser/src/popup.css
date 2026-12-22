@@ -1,0 +1,23 @@
+/* The desktop app's colours (apps/desktop/src/app.css). */
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#ffffff, #0f0f0f);
+  --ink: light-dark(#111111, #f2f2f2);
+  --faint: light-dark(#cfcfcf, #4a4a4a);
+  --accent: light-dark(#1a4be0, #6d8dff);
+}
+body {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: max-content;
+  max-width: 300px;
+  margin: 0;
+  padding: 14px 16px;
+  background: var(--bg);
+  color: var(--ink);
+  font: 14px/1.4 system-ui, sans-serif;
+}
+p { margin: 0; overflow-wrap: anywhere; }
+#dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--faint); }
+#dot.on { background: var(--accent); }
