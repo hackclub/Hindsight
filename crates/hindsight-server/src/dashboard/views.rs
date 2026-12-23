@@ -37,6 +37,8 @@ pub struct Viewer {
     /// Days in a row with counted time (Habits' streak), for the flame beside their name;
     /// `None` when their days couldn't be loaded, and then there is no flame.
     pub streak: Option<u64>,
+    /// The review panel suspended their account (`users.held_at`): every page says so.
+    pub held: bool,
 }
 
 impl Viewer {
@@ -56,6 +58,7 @@ impl Viewer {
             admin_url,
             profile,
             streak: None,
+            held: false,
         }
     }
 

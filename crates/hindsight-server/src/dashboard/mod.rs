@@ -240,6 +240,25 @@ async fn admin_url(s: &AppState, user_id: Uuid) -> AppResult<Option<String>> {
         .then(|| s.cfg.admin_url.clone()))
 }
 
+/// Whether the review panel suspended the account. Only these pages tell its owner; the app
+/// isn't told (`GET /api/v1/me` leaves it out).
+async fn is_held(s: &AppState, user_id: Uuid) -> AppResult<bool> {
+    Ok(
+        sqlx::query_scalar("SELECT held_at IS NOT NULL FROM users WHERE id = $1")
+            .bind(user_id)
+            .fetch_one(&s.pool)
+            .await?,
+    )
+}
+
+/// Above every page of a suspended account.
+fn held_banner() -> String {
+    format!(
+        r#"<div class="ds-oauth-warn" role="note">{}<p><strong>Your account has been suspended for fraud.</strong> Your profile is hidden and you’re off the leaderboard.</p></div>"#,
+        crate::oauth::ICON_WARN
+    )
+}
+
 fn html(status: StatusCode, body: String) -> Response {
     (
         status,
@@ -274,6 +293,7 @@ async fn page(
         return Ok(None);
     };
     let profile = crate::profile::load(s, user_id).await?;
+    let held = is_held(s, user_id).await?;
     let tz = day_zone(s, &profile, headers).await;
     let mut data = settings::SettingsData::default();
     if tab == Tab::Settings {
@@ -288,7 +308,7 @@ async fn page(
             data.grants = crate::oauth::grants_of(&s.pool, user_id).await?;
         }
     }
-    let (status, viewer, body) = match load(s, user_id, profile.clone(), tz, tab).await {
+    let (status, mut viewer, body) = match load(s, user_id, profile.clone(), tz, tab).await {
         Ok((viewer, Some(m))) => {
             // The leaderboard is about everyone, so it's worth a look before your first hour.
             let body = if m.is_empty() && !matches!(tab, Tab::Settings | Tab::Leaderboard) {
@@ -312,6 +332,7 @@ async fn page(
             (StatusCode::SERVICE_UNAVAILABLE, viewer, views::trouble())
         }
     };
+    viewer.held = held;
     Ok(Some(html(
         status,
         shell(tab, title.unwrap_or(tab.title()), &viewer, &body),
@@ -338,6 +359,7 @@ fn shell(tab: Tab, title: &str, v: &Viewer, body: &str) -> String {
         ));
     }
     let same = v.name == v.username;
+    let held = if v.held { held_banner() } else { String::new() };
     let system_css = crate::site::versioned("assets/system.css");
     let dashboard_css = crate::site::versioned("assets/dashboard.css");
     let dashboard_js = crate::site::versioned("assets/dashboard.js");
@@ -384,7 +406,7 @@ fn shell(tab: Tab, title: &str, v: &Viewer, body: &str) -> String {
     </div>
   </aside>
   <main class="ds-main" aria-label="Your hours">
-    <div class="ds-content">{body}</div>
+    <div class="ds-content">{held}{body}</div>
   </main>
 </div>
 </body>
@@ -859,6 +881,20 @@ mod tests {
             "{page}"
         );
         assert!(page.contains(">Admin</a></nav>"));
+    }
+
+    #[test]
+    fn a_suspended_account_is_told_so_on_every_page() {
+        let mut v = Viewer::sample("orpheus");
+        let said = "Your account has been suspended for fraud.";
+        for tab in [Tab::Home, Tab::Settings] {
+            v.held = false;
+            assert!(!shell(tab, "Page", &v, "<p>body</p>").contains(said));
+            v.held = true;
+            let page = shell(tab, "Page", &v, "<p>body</p>");
+            assert!(page.find(said) < page.find("<p>body</p>"), "{page}");
+            assert!(page.contains(said));
+        }
     }
 
     #[test]
