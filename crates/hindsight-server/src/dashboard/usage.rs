@@ -140,7 +140,7 @@ impl Choice {
 // ---- the four kinds of token -----------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub(super) enum Kind {
     CacheRead,
     Input,
     CacheWrite,
@@ -148,10 +148,11 @@ enum Kind {
 }
 
 /// Cheapest per token first: how bars stack (from the base) and how the legend reads.
-const BY_PRICE: [Kind; 4] = [Kind::CacheRead, Kind::Input, Kind::CacheWrite, Kind::Output];
+pub(super) const BY_PRICE: [Kind; 4] =
+    [Kind::CacheRead, Kind::Input, Kind::CacheWrite, Kind::Output];
 
 impl Kind {
-    fn key(self) -> &'static str {
+    pub(super) fn key(self) -> &'static str {
         match self {
             Kind::CacheRead => "cache_read",
             Kind::Input => "input",
@@ -160,7 +161,7 @@ impl Kind {
         }
     }
 
-    fn label(self) -> &'static str {
+    pub(super) fn label(self) -> &'static str {
         match self {
             Kind::CacheRead => "Cache read",
             Kind::Input => "Input",
@@ -169,7 +170,7 @@ impl Kind {
         }
     }
 
-    fn of(self, t: &Tokens) -> u64 {
+    pub(super) fn of(self, t: &Tokens) -> u64 {
         match self {
             Kind::CacheRead => t.cache_read,
             Kind::Input => t.input,
@@ -460,7 +461,7 @@ fn claude_label(raw: &str) -> Option<String> {
 // ---- formatting ------------------------------------------------------------------------------
 
 /// `3_412_000` -> `3.4M`, `48_200` -> `48.2K`, `912` -> `912`.
-fn compact(n: u64) -> String {
+pub(super) fn compact(n: u64) -> String {
     let one = |v: f64| {
         if v >= 100.0 {
             format!("{}", v.round())

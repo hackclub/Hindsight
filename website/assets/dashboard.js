@@ -477,14 +477,15 @@ document.querySelectorAll('[data-device]').forEach((row) => {
   });
 });
 
-document.querySelectorAll('[data-public]').forEach((sw) => sw.addEventListener('click', async () => {
+// Settings, Privacy: each switch names the profile field it turns on and off.
+document.querySelectorAll('[data-share]').forEach((sw) => sw.addEventListener('click', async () => {
   const status = sw.closest('.ds-card').querySelector('[data-status]');
   const next = sw.getAttribute('aria-checked') !== 'true';
   sw.disabled = true;
   say(status, '');
   try {
-    const p = await api('PATCH', '/api/v1/me', { public_profile: next });
-    sw.setAttribute('aria-checked', String(!!p?.public_profile));
+    const p = await api('PATCH', '/api/v1/me', { [sw.dataset.share]: next });
+    sw.setAttribute('aria-checked', String(!!p?.[sw.dataset.share]));
   } catch (err) {
     say(status, err.message, 'error');
   } finally {

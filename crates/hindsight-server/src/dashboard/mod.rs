@@ -2,12 +2,14 @@
 //! in with Hack Club, each at its own address.
 //!
 //! - `/` Home (signed out, the landing page instead)
-//! - `/today`, `/projects`, `/projects/{name}`, `/usage`, `/recaps`, `/snapshots`, `/settings`
+//! - `/today`, `/projects`, `/projects/{name}`, `/usage`, `/leaderboard`, `/recaps`,
+//!   `/snapshots`, `/settings`
 //!
 //! Signed out, every page but `/` sends you to sign in and back. Days are the viewer's own:
 //! the page keeps their browser's time zone in the `hs_tz` cookie (a line of script in the page
 //! head sets it, and reloads once when it changes), and UTC stands in until it has.
 
+mod leaderboard;
 mod model;
 mod settings;
 mod text;
@@ -24,6 +26,7 @@ use uuid::Uuid;
 
 use crate::auth::OptionalSession;
 use crate::error::AppResult;
+use crate::leaderboard as board;
 use crate::profile::Profile;
 use crate::state::AppState;
 use model::{Model, Range, Unit, SPAN_DAYS};
@@ -40,6 +43,7 @@ enum Tab {
     Today,
     Projects,
     Usage,
+    Leaderboard,
     Recaps,
     Snapshots,
     Settings,
@@ -47,11 +51,17 @@ enum Tab {
 
 impl Tab {
     /// Each tab's path, name and icon, as the desktop app's sidebar draws them.
-    const NAV: [(Tab, &'static str, &'static str, &'static str); 6] = [
+    const NAV: [(Tab, &'static str, &'static str, &'static str); 7] = [
         (Tab::Home, "/", "Home", ICON_HOME),
         (Tab::Today, "/today", "Today", ICON_TODAY),
         (Tab::Projects, "/projects", "Projects", ICON_PROJECTS),
         (Tab::Usage, "/usage", "Usage", ICON_USAGE),
+        (
+            Tab::Leaderboard,
+            "/leaderboard",
+            "Leaderboard",
+            ICON_LEADERBOARD,
+        ),
         (Tab::Recaps, "/recaps", "Recaps", ICON_RECAPS),
         (Tab::Snapshots, "/snapshots", "Snapshots", ICON_SNAPSHOTS),
     ];
@@ -62,6 +72,7 @@ impl Tab {
             Tab::Today => "Today",
             Tab::Projects => "Projects",
             Tab::Usage => "Usage",
+            Tab::Leaderboard => "Leaderboard",
             Tab::Recaps => "Recaps",
             Tab::Snapshots => "Snapshots",
             Tab::Settings => "Settings",
@@ -84,6 +95,10 @@ pub struct PageQuery {
     part: Option<String>,
     /// Usage: `off` leaves cache reads and writes out of the token counts.
     cache: Option<String>,
+    /// Leaderboard: `tokens` ranks by tokens; else by time.
+    by: Option<String>,
+    /// Leaderboard: which page of the list, from 1.
+    page: Option<String>,
     /// The Settings tab: `appearance`, `setup`, `connections` or `privacy`; else Profile.
     tab: Option<String>,
 }
@@ -125,10 +140,12 @@ async fn signed_in(s: &AppState, session: Option<Uuid>) -> AppResult<Option<Uuid
     Ok(exists.then_some(id))
 }
 
-/// How many days of rollups a page needs: Today only its own (and yesterday's, for Byte).
+/// How many days of rollups a page needs: Today only its own (and yesterday's, for Byte), the
+/// leaderboard hardly any: it draws other numbers.
 fn rollup_days(tab: Tab) -> Option<i64> {
     match tab {
         Tab::Settings => None,
+        Tab::Leaderboard => Some(1),
         Tab::Today => Some(2),
         _ => Some(SPAN_DAYS),
     }
@@ -273,7 +290,8 @@ async fn page(
     }
     let (status, viewer, body) = match load(s, user_id, profile.clone(), tz, tab).await {
         Ok((viewer, Some(m))) => {
-            let body = if m.is_empty() && tab != Tab::Settings {
+            // The leaderboard is about everyone, so it's worth a look before your first hour.
+            let body = if m.is_empty() && !matches!(tab, Tab::Settings | Tab::Leaderboard) {
                 views::start(&m, &viewer)
             } else {
                 draw(&m, &viewer)
@@ -467,12 +485,13 @@ fn streak_chip(days: u64) -> String {
 }
 
 /// The admin link's mark: a person with a star (Lucide's `user-star`), for the review panel.
-// The tabs' icons, left of their names: Lucide's house, calendar-days, folder-git-2, chart-column-big,
-// scroll-text and camera (lucide.dev, v1.82.0, ISC licence), the same as the desktop app's sidebar.
+// The tabs' icons, left of their names: Lucide's house, calendar-days, folder-git-2,
+// chart-column-big, trophy, scroll-text and camera (lucide.dev, v1.82.0, ISC licence), the same as the desktop app's sidebar.
 const ICON_HOME: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>"#;
 pub const ICON_TODAY: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2v3"/><path d="M16 2v3"/><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M8 13h.01"/><path d="M12 13h.01"/><path d="M16 13h.01"/><path d="M8 17h.01"/><path d="M12 17h.01"/><path d="M16 17h.01"/></svg>"#;
 pub const ICON_PROJECTS: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 19a5 5 0 0 1-5-5v8"/><path d="M9 20H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H20a2 2 0 0 1 2 2v5"/><circle cx="13" cy="12" r="2"/><circle cx="20" cy="19" r="2"/></svg>"#;
 const ICON_USAGE: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 13H7"/><path d="M19 9h-4"/><path d="M3 3v16a2 2 0 0 0 2 2h16"/><rect x="15" y="5" width="4" height="12" rx="1"/><rect x="7" y="8" width="4" height="9" rx="1"/></svg>"#;
+const ICON_LEADERBOARD: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14.66V17a1 1 0 0 1-1 1 2 2 0 0 0-2 2v2"/><path d="M14 14.66V17a1 1 0 0 0 1 1 2 2 0 0 1 2 2v2"/><path d="M17.916 10H19.5A2.5 2.5 0 0 0 22 7.5V5a1 1 0 0 0-1-1h-3"/><path d="M4 22h16"/><path d="M6 9a6 6 0 0 0 12 0V3a1 1 0 0 0-1-1H7a1 1 0 0 0-1 1z"/><path d="M6.084 10H4.5A2.5 2.5 0 0 1 2 7.5V5a1 1 0 0 1 1-1h3"/></svg>"#;
 const ICON_RECAPS: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 12h-5"/><path d="M15 8h-5"/><path d="M19 17V5a2 2 0 0 0-2-2H4"/><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"/></svg>"#;
 const ICON_SNAPSHOTS: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.997 4a2 2 0 0 1 1.76 1.05l.486.9A2 2 0 0 0 18.003 7H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h1.997a2 2 0 0 0 1.759-1.048l.489-.904A2 2 0 0 1 10.004 4z"/><circle cx="12" cy="13" r="3"/></svg>"#;
 /// The gear beside your name, to Settings; the admin panel draws the same one.
@@ -694,6 +713,39 @@ pub async fn usage(
         None,
         settings::SettingsTab::Profile.into(),
         |m, _| usage::page(m, choice),
+    )
+    .await?;
+    Ok(page.unwrap_or_else(|| sign_in(&uri)))
+}
+
+/// `GET /leaderboard`: everyone who is on it, by time or by tokens.
+pub async fn leaderboard(
+    State(s): State<AppState>,
+    OptionalSession(session): OptionalSession,
+    headers: HeaderMap,
+    uri: Uri,
+    Query(q): Query<PageQuery>,
+) -> AppResult<Response> {
+    let choice = leaderboard::Choice {
+        range: (q.range.as_deref().and_then(board::Range::parse)).unwrap_or(board::Range::Week),
+        by: (q.by.as_deref().and_then(board::By::parse)).unwrap_or(board::By::Time),
+        page: q.page.as_deref().and_then(|p| p.parse().ok()).unwrap_or(1),
+    };
+    let Some(user_id) = signed_in(&s, session).await? else {
+        return Ok(sign_in(&uri));
+    };
+    let board = board::load(&s, user_id, choice.range, choice.by, choice.page)
+        .await
+        .inspect_err(|e| tracing::warn!("leaderboard failed: {e:?}"))
+        .ok();
+    let page = page(
+        &s,
+        session,
+        &headers,
+        Tab::Leaderboard,
+        None,
+        settings::SettingsTab::Profile.into(),
+        |_, v| leaderboard::page(board.as_ref(), choice, v.now),
     )
     .await?;
     Ok(page.unwrap_or_else(|| sign_in(&uri)))

@@ -41,6 +41,8 @@ pub struct AppState {
     pub claim_key: Arc<ed25519_dalek::SigningKey>,
     /// Wakes the Slack channel bot ([`crate::slack_channels`]) when someone signs in.
     pub slack_invites: Arc<tokio::sync::Notify>,
+    /// Everyone's totals for the leaderboard, kept a few minutes.
+    pub leaderboard: Arc<crate::leaderboard::Cache>,
 }
 
 impl FromRef<AppState> for Key {
@@ -79,6 +81,7 @@ impl AppState {
             api_rate: Arc::default(),
             claim_key,
             slack_invites: Arc::default(),
+            leaderboard: Arc::default(),
         })
     }
 }

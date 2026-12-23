@@ -79,6 +79,7 @@ pub const RESERVED_USERNAMES: &[&str] = &[
     "settings",
     "today",
     "projects",
+    "leaderboard",
     "recaps",
     "snapshots",
     "auth",
