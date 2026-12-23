@@ -3737,6 +3737,7 @@ async fn the_leaderboard_ranks_who_is_on_it_and_shows_you_your_place() {
     let desktop = device_key(pool, kim, "hsd_kim_desktop").await;
     let ada_pc = device_key(pool, ada, "hsd_ada").await;
     device_key(pool, me, "hsd_me").await;
+    device_key(pool, held, "hsd_held").await;
     // Kim's run reached the server from both computers: it counts once.
     let shared = run(48, 1_000, 9_000);
     store_events(pool, kim, laptop, 1, std::slice::from_ref(&shared)).await;
@@ -3871,5 +3872,18 @@ async fn the_leaderboard_ranks_who_is_on_it_and_shows_you_your_place() {
         "{page}"
     );
     assert!(page.contains("ds-lb__row") && !page.contains("@kim"));
+
+    // A suspended account is told so on the website, on every page, and nobody else is. The
+    // app isn't told.
+    let suspended = "Your account has been suspended for fraud.";
+    assert!(!page.contains(suspended));
+    for uri in ["/", "/leaderboard", "/settings"] {
+        let (st, page) = web(uri, Some(session(&state, held))).await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(page.contains(suspended), "{uri}: {page}");
+    }
+    let (_, p) = call(&app, "GET", "/api/v1/me", Some("hsd_held"), None).await;
+    assert!(p["username"].is_string(), "{p}");
+    assert!(p.get("held").is_none() && p.get("held_at").is_none(), "{p}");
     db.drop().await;
 }
