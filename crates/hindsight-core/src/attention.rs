@@ -848,7 +848,7 @@ fn analyze(events: &[(Device, &Event)], cfg: &AttentionConfig, now: DateTime<Utc
             })
         })
         .collect();
-    let tests = disjoint(testing::credited(&tagged, &returns, n, n_full));
+    let tests = testing::cap_hours(disjoint(testing::credited(&tagged, &returns, n, n_full)));
     let test_set = merge(tests.iter().map(|(s, _)| *s).collect());
     let human: Segs = human
         .into_iter()

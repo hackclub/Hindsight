@@ -6,8 +6,10 @@
 //! hash them and count how many you typed (file names only to skip lockfiles); the lines,
 //! hashes and names are never stored or uploaded.
 
+use std::collections::BTreeMap;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
@@ -431,6 +433,120 @@ pub fn tracked_files(root: &Path) -> Vec<PathBuf> {
         .filter(|p| !p.is_empty())
         .map(|p| root.join(String::from_utf8_lossy(p).as_ref()))
         .collect()
+}
+
+/// The most files whose contents [`code_state`] reads: the uncommitted ones.
+const MAX_READ_FILES: usize = 2_000;
+/// And the largest. A bigger one counts by its size and when it was written.
+const MAX_READ_BYTES: u64 = 1024 * 1024;
+
+/// A hash of every file in the checkout as it is on disk now, but for the ignored ones: two
+/// are the same exactly when the files are. Committing changes nothing, and neither does
+/// changing something and changing it back. Only for comparing: it is keyed before it is
+/// stored ([`crate::testing`]).
+pub fn code_state(checkout: &Path) -> Option<String> {
+    let list = |args: &[&str]| -> Option<Vec<String>> {
+        // Without taking the index's lock, which a git command of yours may want.
+        let out = git(checkout)
+            .arg("--no-optional-locks")
+            .args(args)
+            .output()
+            .ok()?;
+        out.status.success().then(|| {
+            out.stdout
+                .split(|&b| b == 0)
+                .filter(|p| !p.is_empty())
+                .map(|p| String::from_utf8_lossy(p).into_owned())
+                .collect()
+        })
+    };
+    // `<mode> <id> <stage>\t<path>`: what git has of each file, which holds for all but the
+    // changed ones.
+    let mut files: BTreeMap<String, String> = list(&["ls-files", "-s", "-z"])?
+        .iter()
+        .filter_map(|l| {
+            let (info, path) = l.split_once('\t')?;
+            Some((path.to_string(), info.split(' ').nth(1)?.to_string()))
+        })
+        .collect();
+    let mut changed = list(&["diff-files", "--name-only", "-z"])?;
+    changed.extend(list(&["ls-files", "-o", "--exclude-standard", "-z"])?);
+    let mut read = Vec::new();
+    for path in changed {
+        files.remove(&path);
+        let Ok(meta) = std::fs::metadata(checkout.join(&path)) else {
+            continue; // deleted
+        };
+        if !meta.is_file() {
+            continue; // a repository inside this one
+        }
+        if meta.len() <= MAX_READ_BYTES && read.len() < MAX_READ_FILES && !path.contains('\n') {
+            read.push(path);
+        } else {
+            let written = meta.modified().ok().map(DateTime::<Utc>::from);
+            let written = written.map_or(0, |t| t.timestamp_millis());
+            files.insert(path, format!("{}:{written}", meta.len()));
+        }
+    }
+    let ids = blob_ids(checkout, &read)?;
+    files.extend(read.into_iter().zip(ids));
+
+    let mut hash = blake3::Hasher::new();
+    for (path, id) in &files {
+        for part in [path, id] {
+            hash.update(part.as_bytes());
+            hash.update(&[0]);
+        }
+    }
+    Some(hash.finalize().to_hex().to_string())
+}
+
+/// The id git would give each of these files, without storing them.
+fn blob_ids(checkout: &Path, paths: &[String]) -> Option<Vec<String>> {
+    if paths.is_empty() {
+        return Some(Vec::new());
+    }
+    let mut child = git(checkout)
+        .args(["hash-object", "--stdin-paths"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut stdin = child.stdin.take()?;
+    let lines = paths.join("\n") + "\n";
+    // Written from a thread of its own: git answers while it still reads.
+    let out = std::thread::scope(|s| {
+        s.spawn(move || stdin.write_all(lines.as_bytes()));
+        child.wait_with_output()
+    })
+    .ok()?;
+    let ids: Vec<String> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(str::to_string)
+        .collect();
+    (out.status.success() && ids.len() == paths.len()).then_some(ids)
+}
+
+/// A checkout and every other working tree of its repository.
+pub fn checkouts(checkout: &Path) -> Vec<PathBuf> {
+    let mut out = vec![checkout.to_path_buf()];
+    let main = main_repo(checkout);
+    if !main.bare {
+        out.push(main.path);
+    }
+    let linked = common_git_dir(checkout).map(|d| d.join("worktrees"));
+    for entry in linked.and_then(|d| d.read_dir().ok()).into_iter().flatten() {
+        // `gitdir` holds the path of the worktree's `.git` file.
+        let tree = entry
+            .ok()
+            .and_then(|e| std::fs::read_to_string(e.path().join("gitdir")).ok())
+            .and_then(|g| Path::new(g.trim()).parent().map(Path::to_path_buf));
+        out.extend(tree.filter(|t| t.join(".git").exists()));
+    }
+    out.sort();
+    out.dedup();
+    out
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -949,6 +1065,73 @@ diff --git a/web/package-lock.json b/web/package-lock.json
         std::fs::create_dir_all(&wt).unwrap();
         std::fs::write(wt.join(".git"), "gitdir: ../proj/.git/worktrees/w\n").unwrap();
         assert_eq!(project_name(&wt).as_deref(), Some("proj"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_state_of_the_code_is_what_the_files_hold() {
+        let dir = temp_dir("state");
+        let main = dir.join("game");
+        std::fs::create_dir_all(main.join("src")).unwrap();
+        let ok = |root: &Path, args: &[&str]| {
+            let out = git(root)
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+                .args(["-c", "commit.gpgsign=false"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}: {out:?}");
+        };
+        assert_eq!(code_state(&main), None, "not a repo");
+        ok(&main, &["init"]);
+        let write = |name: &str, text: &str| std::fs::write(main.join(name), text).unwrap();
+        let state = || code_state(&main).unwrap();
+        let empty = state();
+        write(".gitignore", "target\n");
+        write("src/main.rs", "one\n");
+        write("src/with space é.rs", "two\n");
+        let first = state();
+        assert_ne!(first, empty);
+        // Committing it isn't a change, and nor is what's ignored.
+        ok(&main, &["add", "."]);
+        assert_eq!(state(), first);
+        ok(&main, &["commit", "-m", "first"]);
+        assert_eq!(state(), first);
+        std::fs::create_dir_all(main.join("target")).unwrap();
+        write("target/game.exe", "built");
+        assert_eq!(state(), first);
+        // A change is, until it's undone.
+        write("src/main.rs", "one!\n");
+        let changed = state();
+        assert_ne!(changed, first);
+        ok(&main, &["commit", "-am", "second"]);
+        assert_eq!(state(), changed);
+        write("src/main.rs", "one\n");
+        assert_eq!(state(), first);
+        // So is a file more or less.
+        write("src/new.rs", "");
+        assert_ne!(state(), first);
+        std::fs::remove_file(main.join("src/new.rs")).unwrap();
+        assert_eq!(state(), first);
+        std::fs::remove_file(main.join("src/main.rs")).unwrap();
+        assert_ne!(state(), first);
+        write("src/main.rs", "one\n");
+        // One too large to read.
+        write("level.bin", &"x".repeat(1 << 20 | 1));
+        assert_ne!(state(), first);
+        std::fs::remove_file(main.join("level.bin")).unwrap();
+        // More answers than a pipe holds at once.
+        for i in 0..1500 {
+            write(&format!("src/{i}.rs"), "x");
+        }
+        assert!(code_state(&main).is_some());
+
+        assert_eq!(checkouts(&main), std::slice::from_ref(&main));
+        let wt = dir.join("agent-wt");
+        ok(&main, &["worktree", "add", wt.to_str().unwrap()]);
+        for from in [&main, &wt] {
+            assert_eq!(checkouts(from).len(), 2, "{from:?}: {:?}", checkouts(from));
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

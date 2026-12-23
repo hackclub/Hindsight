@@ -533,6 +533,7 @@ async fn run_loop(db: Db, open: site::Open) {
     );
     let mut sampler = Sampler::default();
     let (mut own_apps, mut testing) = (OwnApps::default(), Tracker::default());
+    let tests = testing::writer(db.clone());
     let mut probe = os::Probe::new().await;
     let mut pace = Pace::default();
     loop {
@@ -551,8 +552,8 @@ async fn run_loop(db: Db, open: site::Open) {
             }
             let yours = subject(&db, &mut own_apps, &open, now, &window, focus);
             let moments = testing.step(now, idle, yours);
-            if let Err(e) = testing::write(&db, &moments) {
-                tracing::warn!(error = %e, "recording a test failed");
+            if !moments.is_empty() && tests.send(moments).is_err() {
+                tracing::warn!("recording a test failed: its thread ended");
             }
         }
         SAMPLES.fetch_add(1, Ordering::Relaxed);

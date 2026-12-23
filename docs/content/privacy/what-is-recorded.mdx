@@ -85,6 +85,7 @@ An event's `meta` is a closed struct. A field that isn't on this list is rejecte
 | `test_kind` | `app` or `site`: what you were testing | Tests |
 | `input_secs` | In how many seconds there was input since the test's last event. A count, never what the input was | Input in a test |
 | `build_age_s` | How many seconds before the test the program was built | The start of an app's test |
+| `code_hash` | Keyed hash of all the project's files together. It says whether two tests were of the same code, and nothing about the code | The start and end of a test |
 | `receipt` | The server's upload receipt | Receipt events, which carry nothing else |
 
 Outside `meta`, an event has `schema_version`, `id`, `ts`, `source`, `kind` and `project`. The project name is usually the folder name of the git repo you were working in. `source` is one of `claude_code`, `editor`, `desktop`, `daemon`, `browser`, `git`, or the name of another agent (`opencode`, `zed-agent`, `codex`, `cursor-agent`, `antigravity-agent`, `copilot`, `gemini-cli`).
@@ -177,6 +178,8 @@ When the app in front isn't an agent app, the daemon checks whether the program 
 The events carry the project, `app`, a keyed hash of the program's path, in how many seconds there was input, and how long before the test the program was built. The program's name and path are thrown away. Two tests of the same program have the same hash, and nobody can turn it back into a name.
 
 With the [browser extension](/tools/browser), a page on `localhost` is a test too. The extension can only see pages on your own computer. It tells the daemon the page's port and path, which become a keyed hash in the same two events, with `site` as the kind. Anything after a `?` or `#` is dropped before it's hashed.
+
+When a test starts and when it ends, the daemon also works out one hash for the state of the project's files, so testing a change can be told from testing the same code again. It asks git which files there are and which changed, and has git hash the changed ones. Ignored files are left out. All of that becomes one hash, keyed with [your hash key](#only-on-your-computer), and only that is kept. Nobody can get a file, a name or a number of files back out of it. For a project without git, or one that takes longer than 5 seconds to look through, there's no hash.
 
 [Testing time](/counting/testing) explains how these events turn into time.
 

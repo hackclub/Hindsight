@@ -14,6 +14,14 @@
 //!   ([`budget_secs`]): [`MIN_BUDGET_SECS`], plus a second for every [`LINES_PER_SEC`]
 //!   changed lines, up to [`MAX_BUDGET_SECS`]. A change is worth testing for
 //!   [`CHANGE_LASTS_SECS`]; testing the same code again only uses what's left.
+//! * **It wasn't tested already.** A test says which code it was of
+//!   ([`crate::event::EventMeta::code_hash`]). Code that was tested in the last
+//!   [`CHANGE_LASTS_SECS`] opens no new budget: a change that was undone, or a command that
+//!   changed nothing.
+//! * **It runs the change.** A program built [`OLD_BUILD_SECS`] before its test or longer ago
+//!   can't have the change in it, though what it loads may: [`MIN_BUDGET_SECS`] at most.
+//! * **At most [`MAX_HOUR_SECS`] in a clock hour**, of all projects together
+//!   ([`cap_hours`]), so the smallest budgets don't add up to hours of play.
 //! * **One budget for each time you came back.** An agent changing code all night opens one
 //!   budget, not one for every edit: everything between two of your contributions shares it.
 //!   A quick reply ("works, continue") confirms at most [`QUICK_REPLY_MAX_SECS`].
@@ -24,7 +32,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use crate::attention::{Device, Segs, Span, QUICK_REPLY_SECS};
-use crate::event::{Event, EventKind, Source};
+use crate::event::{Event, EventKind, Source, TestKind};
 
 /// Testing counts for this long after a change, however small...
 pub const MIN_BUDGET_SECS: u64 = 2 * 60;
@@ -41,6 +49,13 @@ pub const MAX_SESSION_SECS: i64 = 30 * 60;
 
 /// The most a quick reply confirms: what it's worth to Hands-on, either side of it.
 pub const QUICK_REPLY_MAX_SECS: i64 = 2 * QUICK_REPLY_SECS;
+
+/// A program built this long before its test isn't what you're working on.
+pub const OLD_BUILD_SECS: u64 = 24 * 60 * 60;
+
+/// The most testing that counts in a clock hour. By the clock, and not in any 60 minutes, so
+/// what counts in one hour never depends on the hour before it.
+pub const MAX_HOUR_SECS: i64 = 20 * 60;
 
 /// How far forward in time an event can change testing time: a change opens a budget for
 /// [`CHANGE_LASTS_SECS`], and how much of it is left can depend on a test that long before.
@@ -69,7 +84,9 @@ fn runs_commands(tool: &str) -> bool {
     )
 }
 
-/// How many lines `e` changed, or `None` if it changed no code.
+/// How many lines `e` changed, or `None` if it changed no code. Of an edit in an editor only
+/// what you typed: a paste is a change, but its size is no work, and an agent's edit to an
+/// open file is counted by the agent.
 pub fn changed_lines(e: &Event) -> Option<u64> {
     let m = &e.meta;
     match e.kind {
@@ -80,7 +97,10 @@ pub fn changed_lines(e: &Event) -> Option<u64> {
             (lines > 0 || m.tool_name.as_deref().is_some_and(runs_commands)).then_some(lines)
         }
         EventKind::EditorActivity => {
-            Some(u64::from(m.text_len.unwrap_or(0)).div_ceil(CHARS_PER_LINE))
+            let typed = u64::from(m.text_len.unwrap_or(0))
+                * u64::from(m.typed_permille.unwrap_or(0).min(1000))
+                / 1000;
+            Some(typed.div_ceil(CHARS_PER_LINE))
         }
         _ => None,
     }
@@ -96,11 +116,11 @@ pub(crate) struct Return<'a> {
 
 /// Everything about one project that decides its testing time, in time order.
 #[derive(Default)]
-struct Project {
-    /// Time between two inputs of a test.
-    active: Vec<Span>,
-    /// Every moment of a test.
-    moments: Vec<i64>,
+struct Project<'a> {
+    /// Time between two inputs of a test, and whether it was in an old program.
+    active: Vec<(Span, bool)>,
+    /// Every moment of a test, and the code it was of where it says so.
+    moments: Vec<(i64, Option<&'a str>)>,
     /// `(when, lines)`
     changes: Vec<(i64, u64)>,
     /// `(when, quick)`
@@ -112,7 +132,39 @@ struct Project {
 struct Round {
     first: i64,
     last: i64,
-    active: Vec<Span>,
+    active: Vec<(Span, bool)>,
+    /// It says what code it was of, and all of that was tested before.
+    same_code: bool,
+}
+
+/// Whether a test that starts with `e` is of a program too old to be what you're building.
+/// One that doesn't say when it was built doesn't get the benefit of the doubt.
+fn is_old(e: &Event) -> bool {
+    e.meta.test_kind == Some(TestKind::App)
+        && e.meta.build_age_s.is_none_or(|s| s >= OLD_BUILD_SECS)
+}
+
+/// `tests` in time order, with no more than [`MAX_HOUR_SECS`] of each clock hour: the first.
+pub(crate) fn cap_hours(tests: Segs) -> Segs {
+    const HOUR: i64 = 60 * 60 * 1000;
+    let mut out = Vec::new();
+    let (mut hour, mut left) = (i64::MIN, 0);
+    for ((mut s, e), project) in tests {
+        while s < e {
+            let h = s.div_euclid(HOUR);
+            if h != hour {
+                (hour, left) = (h, MAX_HOUR_SECS * 1000);
+            }
+            let end = e.min((h + 1) * HOUR);
+            let counts = left.min(end - s);
+            if counts > 0 {
+                out.push(((s, s + counts), project.clone()));
+                left -= counts;
+            }
+            s = end;
+        }
+    }
+    out
 }
 
 /// Testing time that counts. `events` in time order; `window` is the attention window and
@@ -123,9 +175,9 @@ pub(crate) fn credited(
     window: i64,
     confirm: i64,
 ) -> Segs {
-    let mut projects: BTreeMap<&str, Project> = BTreeMap::new();
-    // Per device: the test going on there, and its last moment.
-    let mut open: HashMap<Device, (&str, i64)> = HashMap::new();
+    let mut projects: BTreeMap<&str, Project<'_>> = BTreeMap::new();
+    // Per device: the test going on there, its last moment, and if it's of an old program.
+    let mut open: HashMap<Device, (&str, i64, bool)> = HashMap::new();
     for &(device, e) in events {
         let Some(name) = e.project.as_deref() else {
             continue;
@@ -133,11 +185,16 @@ pub(crate) fn credited(
         let t = e.ts.timestamp_millis();
         if is_test(e) {
             let p = projects.entry(name).or_default();
-            p.moments.push(t);
-            let before = open.insert(device, (name, t));
-            if let (EventKind::TestInput, Some((same, last))) = (e.kind, before) {
+            p.moments.push((t, e.meta.code_hash.as_deref()));
+            let before = open.get(&device).copied();
+            let old = match (e.kind, before) {
+                (EventKind::TestInput, Some((.., old))) => old,
+                _ => e.kind == EventKind::TestStarted && is_old(e),
+            };
+            open.insert(device, (name, t, old));
+            if let (EventKind::TestInput, Some((same, last, _))) = (e.kind, before) {
                 if same == name && t > last && t - last <= window {
-                    p.active.push((last, t));
+                    p.active.push(((last, t), old));
                 }
             }
         } else if let Some(lines) = changed_lines(e) {
@@ -163,32 +220,50 @@ pub(crate) fn credited(
         .collect()
 }
 
-impl Project {
+impl Project<'_> {
     fn credited(mut self, confirm: i64) -> Vec<Span> {
         self.returns.sort_unstable();
         // The return that ends each round, by its place in `returns`.
         let next = |t: i64| self.returns.partition_point(|&(at, _)| at < t);
+        let lasts = CHANGE_LASTS_SECS * 1000;
         let mut rounds: BTreeMap<usize, Round> = BTreeMap::new();
-        for &t in &self.moments {
-            let r = rounds.entry(next(t)).or_insert_with(|| Round {
+        // When each version of the code was last tested.
+        let mut tested: HashMap<&str, i64> = HashMap::new();
+        // The round going on, and if it has shown code that wasn't tested before.
+        let mut new_code = (usize::MAX, false);
+        for &(t, code) in &self.moments {
+            let i = next(t);
+            if new_code.0 != i {
+                new_code = (i, false);
+            }
+            let r = rounds.entry(i).or_insert_with(|| Round {
                 first: t,
                 ..Round::default()
             });
             r.last = t;
+            // The end of a test that says nothing (the computer slept) may be of new code.
+            r.same_code = false;
+            if let Some(code) = code {
+                let before = tested.insert(code, t);
+                new_code.1 |= before.is_none_or(|b| t - b > lasts);
+                r.same_code = !new_code.1;
+            }
         }
-        for &(s, e) in &self.active {
-            if let Some(r) = rounds.get_mut(&next(e)) {
-                r.active.push((s, e));
+        for &(span, old) in &self.active {
+            if let Some(r) = rounds.get_mut(&next(span.1)) {
+                r.active.push((span, old));
             }
         }
 
-        let lasts = CHANGE_LASTS_SECS * 1000;
         let mut out = Vec::new();
         // What's left of the budget, and when the change that opened it was made.
         let (mut left, mut changed_at) = (0, i64::MIN);
         let mut tested_to = i64::MIN;
+        // A change that wasn't in the code yet when it was tested: an edit not saved.
+        let mut unsaved: Option<i64> = None;
         for (i, r) in rounds {
-            let from = tested_to.max(r.first.saturating_sub(lasts));
+            let oldest = r.first.saturating_sub(lasts);
+            let from = tested_to.max(oldest);
             let new = self
                 .changes
                 .iter()
@@ -197,7 +272,14 @@ impl Project {
                     let (_, sum) = acc.unwrap_or_default();
                     Some((t, sum.saturating_add(lines)))
                 });
+            if r.same_code {
+                unsaved = new.map(|(t, _)| t).or(unsaved);
+            }
+            let new = new
+                .or(unsaved.filter(|&t| t > oldest).map(|t| (t, 0)))
+                .filter(|_| !r.same_code);
             if let Some((t, lines)) = new {
+                unsaved = None;
                 left = i64::try_from(budget_secs(lines) * 1000).unwrap_or(i64::MAX);
                 changed_at = t;
             } else if r.first.saturating_sub(changed_at) > lasts {
@@ -216,13 +298,22 @@ impl Project {
             } else {
                 left
             };
-            for (s, e) in r.active {
+            let mut allowed_old = MIN_BUDGET_SECS as i64 * 1000;
+            for ((s, e), old) in r.active {
+                let most = if old {
+                    allowed.min(allowed_old)
+                } else {
+                    allowed
+                };
                 let s = s.max(back - MAX_SESSION_SECS * 1000);
-                let e = e.min(s.saturating_add(allowed));
+                let e = e.min(s.saturating_add(most));
                 if e > s {
                     out.push((s, e));
                     allowed -= e - s;
                     left -= e - s;
+                    if old {
+                        allowed_old -= e - s;
+                    }
                 }
             }
         }
@@ -447,6 +538,166 @@ mod tests {
     fn only_the_last_half_hour_of_a_long_test_counts() {
         let events = all([vec![edit(0, 2000)], test(100, 3000), prompt(3010).into()]);
         assert_eq!(spans(&events), [(1210, 1810)]);
+    }
+
+    /// `events` with every test in them of the code named `code`.
+    fn of_code(code: &str, mut events: Vec<Event>) -> Vec<Event> {
+        for e in events.iter_mut().filter(|e| is_test(e)) {
+            e.meta.code_hash = Some(code.into());
+        }
+        events
+    }
+
+    #[test]
+    fn code_tested_already_opens_nothing_new() {
+        let round = |at: i64, code: &str| {
+            all([
+                vec![edit(at, 1000)],
+                of_code(code, test(at + 10, at + 110)),
+                prompt(at + 120).into(),
+            ])
+        };
+        // A change each time: 100 seconds each.
+        let changed = all([round(0, "a"), round(200, "b"), round(400, "c")]);
+        assert_eq!(total(&changed), 300);
+        // Added, removed and added again: what the first round opened, 620 up to 600, has to
+        // do for all of it.
+        let undone = |rounds: i64| {
+            let codes = ["a", "b"];
+            total(&all(
+                (0..rounds).map(|i| round(i * 200, codes[(i % 2) as usize]))
+            ))
+        };
+        assert_eq!(undone(2), 200);
+        assert_eq!(undone(8), 700, "b's 600, after the 100 of a");
+        // The same for a command that changed nothing.
+        let mut ls = ev(ToolUsed, 200);
+        ls.meta.tool_name = Some("Bash".into());
+        let events = all([
+            vec![edit(0, 1)],
+            of_code("a", test(10, 130)),
+            prompt(140).into(),
+            vec![ls],
+            of_code("a", test(210, 330)),
+            prompt(340).into(),
+        ]);
+        assert_eq!(spans(&events), [(10, 130)]);
+        // After two hours it's worth another look.
+        assert_eq!(total(&all([round(0, "a"), round(7400, "a")])), 200);
+    }
+
+    #[test]
+    fn a_change_saved_after_a_test_still_opens_its_time() {
+        let round =
+            |at: i64, code: &str| all([of_code(code, test(at, at + 120)), prompt(at + 130).into()]);
+        let events = |saved_at: i64| {
+            all([
+                vec![edit(0, 1)],
+                round(10, "a"),
+                // Edited, and tried before saving.
+                vec![edit(150, 400)],
+                round(160, "a"),
+                round(saved_at, "b"),
+                round(saved_at + 200, "b"),
+            ])
+        };
+        assert_eq!(total(&events(400)), 240, "two minutes, once");
+        assert_eq!(total(&events(400 + CHANGE_LASTS_SECS)), 120);
+    }
+
+    #[test]
+    fn code_that_changes_during_a_test_is_new() {
+        // The page reloads itself with what the agent just wrote.
+        let first = all([
+            vec![edit(0, 1)],
+            of_code("a", test(10, 130)),
+            prompt(140).into(),
+        ]);
+        let mut second = test(200, 260);
+        second.first_mut().unwrap().meta.code_hash = Some("a".into());
+        let mut written = all([first.clone(), second.clone(), vec![edit(230, 1)]]);
+        written.extend(prompt(270));
+        written.sort_by_key(|e| e.ts);
+        // It ended without saying what it was of: the change counts.
+        assert_eq!(total(&written), 180);
+        second.last_mut().unwrap().meta.code_hash = Some("b".into());
+        let mut said = all([first, second, vec![edit(230, 1)], prompt(270).into()]);
+        said.sort_by_key(|e| e.ts);
+        assert_eq!(total(&said), 180);
+    }
+
+    #[test]
+    fn only_what_you_typed_is_a_bigger_change() {
+        let edited = |len, permille| {
+            let mut e = ev(EditorActivity, 0);
+            e.source = Source::Editor;
+            e.meta.text_len = Some(len);
+            e.meta.typed_permille = permille;
+            changed_lines(&e)
+        };
+        assert_eq!(edited(4000, Some(1000)), Some(100));
+        assert_eq!(edited(4000, Some(10)), Some(1), "a paste");
+        assert_eq!(edited(4000, Some(0)), Some(0), "still a change");
+        assert_eq!(edited(4000, None), Some(0), "nobody says it was typed");
+    }
+
+    #[test]
+    fn an_old_program_gets_the_smallest_budget() {
+        let played = |age: Option<u64>| {
+            let mut t = test(100, 700);
+            t[0].meta.test_kind = Some(TestKind::App);
+            t[0].meta.build_age_s = age;
+            total(&all([vec![edit(0, 2000)], t, prompt(710).into()]))
+        };
+        assert_eq!(played(Some(60)), 600);
+        assert_eq!(played(Some(OLD_BUILD_SECS)), 120);
+        assert_eq!(played(None), 120, "it doesn't say");
+        // A look at the real thing doesn't help the game next to it.
+        let mut real = test(20, 40);
+        real[0].meta.test_kind = Some(TestKind::App);
+        real[0].meta.build_age_s = Some(5);
+        let mut game = test(100, 700);
+        game[0].meta.test_kind = Some(TestKind::App);
+        game[0].meta.build_age_s = Some(OLD_BUILD_SECS * 300);
+        let both = all([vec![edit(0, 2000)], real, game, prompt(710).into()]);
+        assert_eq!(total(&both), 140);
+    }
+
+    #[test]
+    fn twenty_minutes_of_an_hour_at_most() {
+        // `ts(2800)` is on the hour. A tiny edit, two minutes of play, and again, for two
+        // hours.
+        let hour = 2800;
+        assert_eq!(ts(hour).timestamp() % 3600, 0);
+        let loops = |n: i64| {
+            all((0..n).map(|i| {
+                let at = hour + i * 150;
+                all([
+                    prompt(at + 1).into(),
+                    vec![edit(at + 2, 1)],
+                    test(at + 10, at + 130),
+                ])
+            }))
+        };
+        // The last one waits for its prompt.
+        assert_eq!(total(&loops(6)), 5 * 120);
+        assert_eq!(total(&loops(24)), 1200);
+        assert_eq!(total(&loops(48)), 2400);
+        let hours = |s: &[(i64, i64)]| {
+            s.iter()
+                .all(|(a, b)| (b - 1 - hour) / 3600 == (a - hour) / 3600)
+        };
+        assert!(hours(&spans(&loops(48))), "none crosses the hour");
+        // Changing and trying for twenty seconds at a time never gets there.
+        let tweaks = all((0..40).map(|i| {
+            let at = hour + i * 60;
+            all([
+                prompt(at + 1).into(),
+                vec![edit(at + 2, 1)],
+                test(at + 20, at + 40),
+            ])
+        }));
+        assert_eq!(total(&tweaks), 39 * 20);
     }
 
     #[test]

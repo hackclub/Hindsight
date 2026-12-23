@@ -20,17 +20,21 @@ Any other program or page isn't a test, and nothing about it is kept.
 
 **You came back to the work.** A test counts once you do something in the same project within 5 minutes after it: a prompt, an edit, a review, a commit or an answer to Byte. Until then it isn't in your total. From a long test, only the last 30 minutes before you came back can count.
 
-**Something changed.** Every test draws on time that a code change opens, whether you or your agent made it.
+**Something changed since your last test.** Every test draws on time that a code change opens, whether you or your agent made it.
 
 | What changed | How much testing it opens |
 |---|---|
 | Any code change, or a command your agent ran | 2 minutes |
-| Every 2 lines added or removed | 1 second more |
+| Every 2 lines your agent added or removed, or you typed | 1 second more |
 | The most one round of changes can open | 10 minutes |
 
 So a 10-line fix is worth 2 minutes and 5 seconds of testing, and a 400-line feature 5 minutes and 20 seconds. It's a limit, not a reward: if you test for 40 seconds, you get 40 seconds.
 
-A change can be tested for 2 hours. Testing the same code again uses what's left of its time. Everything that changed between two times you came back is one round, so an agent that edits files all night opens 10 minutes, not hours.
+A change can be tested for 2 hours. Testing the same code again uses what's left of its time, and so does code you changed and changed back. Pasted code is a change, but its length adds nothing. Everything that changed between two times you came back is one round, so an agent that edits files all night opens 10 minutes, not hours.
+
+**It's what you're building.** A program built more than a day before you test it can't have your change in it, so it gets 2 minutes for each time you come back, however much changed. That includes Electron started from `node_modules`.
+
+**20 minutes an hour at most.** No more than 20 minutes of testing count between one full hour and the next, all projects together.
 
 A [quick reply](/counting/hands-on#how-far-each-thing-reaches) like "works, continue" is enough to come back with, but it confirms 2 minutes of testing at most.
 
@@ -44,6 +48,18 @@ A [quick reply](/counting/hands-on#how-far-each-thing-reaches) like "works, cont
 | 15:05 | The agent changes 4 lines. That opens 2 minutes. | |
 | 15:06 to 15:20 | You play, and get carried away. | |
 | 15:21 | You tell the agent what to do next. | 2 minutes testing |
+
+### Switching back and forth
+
+Change something, try it, change it, try it: every change opens its own time, and the next change counts the test before it. The time doesn't add up. If you used 20 seconds of 2 minutes and change something else, you have 2 minutes again.
+
+| What you do | What counted |
+|---|---|
+| You change the jump height | |
+| You play for 20 seconds | |
+| You change it again | 20 seconds testing |
+| You play for 40 seconds | |
+| You write a prompt | 40 seconds testing |
 
 If your agent is running while you test, the time you were testing is testing and the rest of the run follows the [watching](/counting/watching) rules. No second counts twice.
 

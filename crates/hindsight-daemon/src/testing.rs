@@ -22,10 +22,13 @@
 //!
 //! **Privacy:** the program's path is compared with your repos and thrown away. An event
 //! says the project, whether it was an app or a site, a keyed hash that tells two apart, in
-//! how many seconds there was input, and how long ago the app was built.
+//! how many seconds there was input, how long ago the app was built, and a keyed hash that
+//! says whether two tests were of the same code ([`git::code_state`]).
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::time::Duration as StdDuration;
+use std::sync::mpsc;
+use std::time::{Duration as StdDuration, Instant};
 
 use anyhow::Result;
 use chrono::{DateTime, Duration, Utc};
@@ -101,6 +104,8 @@ pub struct Moment {
     /// `None`: it began. Otherwise input, and in how many of the seconds since the test's
     /// last moment there was some.
     pub input_secs: Option<u32>,
+    /// It ended with this.
+    pub last: bool,
 }
 
 /// A test going on.
@@ -131,6 +136,7 @@ impl Open {
                 at: self.input,
                 subject: self.subject.clone(),
                 input_secs: Some(std::mem::take(&mut self.input_secs)),
+                last: false,
             }
         })
     }
@@ -177,7 +183,7 @@ impl Tracker {
                 open.input_at(t);
             }
             if leaving || (now - open.recorded).num_seconds() >= RECORD_EVERY_SECS {
-                out.extend(open.moment());
+                out.extend(open.moment().map(|m| Moment { last: leaving, ..m }));
             }
             if leaving {
                 self.open = None;
@@ -191,6 +197,7 @@ impl Tracker {
                 at,
                 subject: subject.clone(),
                 input_secs: None,
+                last: false,
             });
             self.open = Some(Open {
                 subject,
@@ -203,8 +210,76 @@ impl Tracker {
     }
 }
 
+/// What a project's code hashes to now, for the start and the end of a test.
+#[derive(Default)]
+pub struct Code {
+    /// The last answer. Leaving one page for the next asks twice within a moment.
+    last: Option<(Vec<PathBuf>, Instant, Option<String>)>,
+    /// Repos that take too long to look through at every test.
+    slow: HashSet<Vec<PathBuf>>,
+}
+
+impl Code {
+    /// An answer is good for this long.
+    const FRESH: StdDuration = StdDuration::from_secs(2);
+    const TOO_SLOW: StdDuration = StdDuration::from_secs(5);
+    /// More working trees than this aren't looked through.
+    const MAX_CHECKOUTS: usize = 6;
+
+    /// The code `subject` was built from: its own checkout. A page doesn't say which one
+    /// serves it, so for a site it's all of the project's.
+    fn checkouts(db: &Db, subject: &Subject) -> Option<Vec<PathBuf>> {
+        let found = match &subject.what {
+            What::App(exe) => vec![git::repo_root(exe.parent()?)?],
+            What::Site(_) => {
+                let root = db.repo_root(&subject.project).ok()??;
+                git::checkouts(&git::repo_root(Path::new(&root))?)
+            }
+        };
+        (found.len() <= Self::MAX_CHECKOUTS).then_some(found)
+    }
+
+    fn hash(&mut self, db: &Db, subject: &Subject) -> Option<String> {
+        let checkouts = Self::checkouts(db, subject)?;
+        if self.slow.contains(&checkouts) {
+            return None;
+        }
+        if let Some((_, _, hash)) = self
+            .last
+            .as_ref()
+            .filter(|(of, at, _)| *of == checkouts && at.elapsed() < Self::FRESH)
+        {
+            return hash.clone();
+        }
+        let started = Instant::now();
+        let states: Option<Vec<String>> = checkouts.iter().map(|c| git::code_state(c)).collect();
+        if started.elapsed() > Self::TOO_SLOW {
+            tracing::info!("testing: this project is too large to compare its code between tests");
+            self.slow.insert(checkouts.clone());
+        }
+        let hash = states.and_then(|s| Some(db.hasher().ok()?.hash(&s.join(" "))));
+        self.last = Some((checkouts, Instant::now(), hash.clone()));
+        hash
+    }
+}
+
+/// Starts the thread that stores tests. Looking through a repo can take a second, and
+/// presence can't wait for that: it would miss a test that short.
+pub fn writer(db: Db) -> mpsc::Sender<Vec<Moment>> {
+    let (tx, rx) = mpsc::channel::<Vec<Moment>>();
+    std::thread::spawn(move || {
+        let mut code = Code::default();
+        for moments in rx {
+            if let Err(e) = write(&db, &mut code, &moments) {
+                tracing::warn!(error = %e, "recording a test failed");
+            }
+        }
+    });
+    tx
+}
+
 /// Stores the moments as events, once the server takes tests (see [`hindsight_core::api::CreditRules`]).
-pub fn write(db: &Db, moments: &[Moment]) -> Result<()> {
+fn write(db: &Db, code: &mut Code, moments: &[Moment]) -> Result<()> {
     if moments.is_empty() || !crate::sync::stored_rules(db).testing {
         return Ok(());
     }
@@ -217,6 +292,9 @@ pub fn write(db: &Db, moments: &[Moment]) -> Result<()> {
         let mut e =
             Event::new(m.at, Source::Daemon, kind).with_project(Some(m.subject.project.clone()));
         e.meta.input_secs = m.input_secs;
+        if m.input_secs.is_none() || m.last {
+            e.meta.code_hash = code.hash(db, &m.subject);
+        }
         match &m.subject.what {
             What::App(exe) => {
                 e.meta.test_kind = Some(TestKind::App);
@@ -440,7 +518,9 @@ mod tests {
                 what,
             },
             input_secs,
+            last: input_secs.is_some(),
         };
+        let mut code = Code::default();
         let moments = [
             moment(What::App(exe.clone()), 60, None),
             moment(What::App(exe), 70, Some(8)),
@@ -448,14 +528,14 @@ mod tests {
         ];
         // Nothing until the server says it takes tests: not before the first sync, and not
         // with a server that says nothing about them.
-        write(&db, &moments).unwrap();
+        write(&db, &mut code, &moments).unwrap();
         let old = serde_json::from_str(r#"{"window_s":35,"confirm_s":20}"#).unwrap();
         crate::sync::save_rules(&db, old).unwrap();
-        write(&db, &moments).unwrap();
+        write(&db, &mut code, &moments).unwrap();
         assert_eq!(db.event_count().unwrap(), 0);
 
         crate::sync::save_rules(&db, Default::default()).unwrap();
-        write(&db, &moments).unwrap();
+        write(&db, &mut code, &moments).unwrap();
         let events = db.events_since(now - Duration::minutes(1)).unwrap();
         let kinds: Vec<_> = events
             .iter()
@@ -476,5 +556,57 @@ mod tests {
         assert!(!serde_json::to_string(&events).unwrap().contains("secret"));
         // A test alone doesn't say what you're working on.
         assert_eq!(db.recent_project(now).unwrap(), None);
+    }
+
+    #[test]
+    fn the_start_and_the_end_of_a_test_say_which_code_it_was_of() {
+        let dir = Folder::new();
+        let db = Db::open_in_memory().unwrap();
+        crate::sync::save_rules(&db, Default::default()).unwrap();
+        let root = dir.0.join("game");
+        std::fs::create_dir_all(&root).unwrap();
+        let init = std::process::Command::new("git")
+            .arg("init")
+            .arg(&root)
+            .output();
+        assert!(init.unwrap().status.success());
+        std::fs::write(root.join("main.rs"), "fn main() {}\n").unwrap();
+        db.upsert_repo("game", &root.to_string_lossy()).unwrap();
+        let exe = root.join("game.exe");
+        let now = Utc::now();
+        let test = |at: i64, what: &What| {
+            let moment = |s, input_secs, last| Moment {
+                at: now + Duration::seconds(at + s),
+                subject: Subject {
+                    project: "game".into(),
+                    what: what.clone(),
+                },
+                input_secs,
+                last,
+            };
+            let moments = [
+                moment(0, None, false),
+                moment(15, Some(3), false),
+                moment(20, Some(1), true),
+            ];
+            write(&db, &mut Code::default(), &moments).unwrap();
+            let events = db.events_since(now + Duration::seconds(at)).unwrap();
+            events
+                .into_iter()
+                .map(|e| e.meta.code_hash)
+                .collect::<Vec<_>>()
+        };
+        let app = What::App(exe);
+        let first = test(0, &app);
+        assert_eq!(first.len(), 3);
+        assert!(first[0].is_some() && first[0] == first[2] && first[1].is_none());
+        // The raw hash never leaves: it could be matched against public code.
+        assert_ne!(first[0], git::code_state(&root));
+        std::fs::write(root.join("main.rs"), "fn main() { jump() }\n").unwrap();
+        let second = test(100, &app);
+        assert_ne!(first[0], second[0]);
+        assert_eq!(test(200, &What::Site("5173/".into()))[0], second[0]);
+        std::fs::write(root.join("main.rs"), "fn main() {}\n").unwrap();
+        assert_eq!(test(300, &app)[0], first[0], "undone");
     }
 }

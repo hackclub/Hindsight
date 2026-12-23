@@ -338,6 +338,11 @@ pub struct EventMeta {
     /// was last written, which is when it was built.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub build_age_s: Option<u64>,
+    /// The start and the end of a test only: a keyed hash of the project's files as they were
+    /// then, so testing the same code again can be told from testing a change. It says
+    /// whether two tests were of the same code, and nothing about the code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code_hash: Option<String>,
     /// Receipts only: the server's receipt for an upload, as it sent it (the time it issued
     /// it and a keyed hash). See [`crate::receipt`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -528,7 +533,10 @@ impl Event {
     fn check_test(&self) -> Result<(), &'static str> {
         let m = &self.meta;
         if !matches!(self.kind, EventKind::TestStarted | EventKind::TestInput) {
-            let none = m.test_kind.is_none() && m.input_secs.is_none() && m.build_age_s.is_none();
+            let none = m.test_kind.is_none()
+                && m.input_secs.is_none()
+                && m.build_age_s.is_none()
+                && m.code_hash.is_none();
             return if none {
                 Ok(())
             } else {
@@ -549,6 +557,7 @@ impl Event {
             test_kind: None,
             input_secs: None,
             build_age_s: None,
+            code_hash: None,
             entity_hash: None,
             ..m.clone()
         };
@@ -659,6 +668,12 @@ mod tests {
         use EventKind::{TestInput, TestStarted, UserActive};
         assert_eq!(with(TestStarted, &|e| e.meta.build_age_s = Some(9)), Ok(()));
         assert_eq!(with(TestInput, &|e| e.meta.input_secs = Some(9)), Ok(()));
+        for kind in [TestStarted, TestInput] {
+            assert_eq!(
+                with(kind, &|e| e.meta.code_hash = Some("c0de".into())),
+                Ok(())
+            );
+        }
         assert!(with(TestStarted, &|e| e.meta.input_secs = Some(9)).is_err());
         assert!(with(TestInput, &|e| e.meta.build_age_s = Some(9)).is_err());
         assert!(with(TestStarted, &|e| {

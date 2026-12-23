@@ -156,6 +156,7 @@ pub fn set_aside_reason(e: &Event, now: DateTime<Utc>) -> Option<&'static str> {
         || too_long(&m.content_hash, MAX_SHORT_LEN)
         || too_long(&m.session_hash, MAX_SHORT_LEN)
         || too_long(&m.entity_hash, MAX_SHORT_LEN)
+        || too_long(&m.code_hash, MAX_SHORT_LEN)
         || matches!(&e.source, Source::Other(s) if s.len() > MAX_SHORT_LEN)
     {
         return Some("oversized");
