@@ -272,7 +272,7 @@
           {/if}
         </div>
       </div>
-      {#if addingBrowser && canAct}
+      {#if addingBrowser && canAct && !browserAdded}
         <div class="browser"><BrowserInstall bind:connected={browserAdded} /></div>
       {/if}
 
