@@ -447,7 +447,7 @@ pub async fn days(
     log(&s.pool, &auth, t.id, "days", params).await?;
     let mut buckets = timedata::buckets(&s.pool, t.id, &w, hourly, &tz, &wanted).await?;
     if !hourly {
-        timedata::add_languages(&s, t.id, &w, &tz, &mut buckets).await?;
+        timedata::add_day_work(&s, t.id, &w, &tz, &mut buckets).await?;
     }
     Ok(Json(About::new(
         t,

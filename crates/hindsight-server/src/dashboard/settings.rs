@@ -358,13 +358,16 @@ fn privacy(v: &Viewer) -> String {
         r#"<section class="ds-st-group" aria-labelledby="st-share"><h2 id="st-share" class="ds-st-group__title">Who sees what</h2>
   <div class="ds-card ds-card--rows">
   <div class="ds-st-row"><div class="ds-st-row__text"><span class="ds-st-label" id="st-public-l">Public stats</span><span class="ds-sub ds-sub--body" id="st-public-h">Anyone can see your hours at <span class="mono">@{}</span>.</span></div>
-    <button type="button" role="switch" class="ds-st-switch" aria-checked="{}" aria-labelledby="st-public-l" aria-describedby="st-public-h" data-public><span class="knob"></span></button></div>
+    <button type="button" role="switch" class="ds-st-switch" aria-checked="{}" aria-labelledby="st-public-l" aria-describedby="st-public-h" data-share="public_profile"><span class="knob"></span></button></div>
+  <div class="ds-st-row"><div class="ds-st-row__text"><span class="ds-st-label" id="st-board-l">Leaderboard</span><span class="ds-sub ds-sub--body" id="st-board-h">Everyone signed in sees your name, picture, time and tokens on the <a href="/leaderboard">leaderboard</a>.</span></div>
+    <button type="button" role="switch" class="ds-st-switch" aria-checked="{}" aria-labelledby="st-board-l" aria-describedby="st-board-h" data-share="on_leaderboard"><span class="knob"></span></button></div>
   <p class="ds-st-status" data-status role="status"></p>
   <div class="ds-st-row"><div class="ds-st-row__text"><span class="ds-st-label">Snapshot pictures</span><span class="ds-sub ds-sub--body">Set on each computer, in the app.</span></div></div>
   </div>
 </section>"#,
         esc(&v.profile.username),
         v.profile.public_profile,
+        v.profile.on_leaderboard,
     )
 }
 

@@ -203,9 +203,9 @@ impl Tracker {
     }
 }
 
-/// Stores the moments as events.
+/// Stores the moments as events, once the server takes tests (see [`hindsight_core::api::CreditRules`]).
 pub fn write(db: &Db, moments: &[Moment]) -> Result<()> {
-    if moments.is_empty() {
+    if moments.is_empty() || !crate::sync::stored_rules(db).testing {
         return Ok(());
     }
     let hasher = db.hasher()?;
@@ -441,15 +441,21 @@ mod tests {
             },
             input_secs,
         };
-        write(
-            &db,
-            &[
-                moment(What::App(exe.clone()), 60, None),
-                moment(What::App(exe), 70, Some(8)),
-                moment(What::Site("5173/secret-name".into()), 80, None),
-            ],
-        )
-        .unwrap();
+        let moments = [
+            moment(What::App(exe.clone()), 60, None),
+            moment(What::App(exe), 70, Some(8)),
+            moment(What::Site("5173/secret-name".into()), 80, None),
+        ];
+        // Nothing until the server says it takes tests: not before the first sync, and not
+        // with a server that says nothing about them.
+        write(&db, &moments).unwrap();
+        let old = serde_json::from_str(r#"{"window_s":35,"confirm_s":20}"#).unwrap();
+        crate::sync::save_rules(&db, old).unwrap();
+        write(&db, &moments).unwrap();
+        assert_eq!(db.event_count().unwrap(), 0);
+
+        crate::sync::save_rules(&db, Default::default()).unwrap();
+        write(&db, &moments).unwrap();
         let events = db.events_since(now - Duration::minutes(1)).unwrap();
         let kinds: Vec<_> = events
             .iter()

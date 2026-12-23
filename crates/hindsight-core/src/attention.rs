@@ -110,6 +110,9 @@ pub const DEFAULT_CONTRIBUTION_SECS: i64 = 5 * 60;
 /// test" doesn't.
 pub const SUBSTANTIAL_TEXT_CHARS: u64 = 20;
 
+/// A prompt at least this long is a [`PromptTier::Long`] one.
+pub const LONG_PROMPT_CHARS: u64 = 200;
+
 /// How far a quick reply (shorter than [`SUBSTANTIAL_TEXT_CHARS`]) reaches, either side.
 pub const QUICK_REPLY_SECS: i64 = 60;
 
@@ -295,6 +298,30 @@ pub(crate) fn is_quick_reply(e: &Event) -> bool {
         None => len,
     };
     typed < SUBSTANTIAL_TEXT_CHARS
+}
+
+/// How much there is to a prompt, by its length alone. Shown to reviewers, never credited: a
+/// pasted log is long too, and a short prompt can be a sharp one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PromptTier {
+    /// What crediting treats as a quick reply: under [`SUBSTANTIAL_TEXT_CHARS`], or the same
+    /// text again within [`REPEAT_PROMPT_SECS`], however long it is.
+    Quick,
+    /// Anything between, and prompts of unknown length.
+    Normal,
+    /// [`LONG_PROMPT_CHARS`] or more.
+    Long,
+}
+
+/// The tier of the prompt `e`, with `repeats` built from the events around it.
+pub fn prompt_tier(e: &Event, repeats: &Repeats) -> PromptTier {
+    if is_quick_reply(e) || repeats.is_repeat(e) {
+        PromptTier::Quick
+    } else if composed_len(e).is_some_and(|len| len >= LONG_PROMPT_CHARS) {
+        PromptTier::Long
+    } else {
+        PromptTier::Normal
+    }
 }
 
 /// Keyboard or mouse input the OS reported while an agent app was focused: presence, which

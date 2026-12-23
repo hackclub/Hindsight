@@ -836,6 +836,88 @@ html, body { background: var(--d-bg, #ffffff); }
 @container (max-width: 600px) { .ds-utable .runs, .ds-utable .share { display: none; } }
 @container (max-width: 380px) { .ds-utable .bar-cell { display: none; } .ds-utable thead th:nth-child(1) { width: auto; } }
 
+/* ---- leaderboard: your place on the dark panel, then everyone who shares (the app's page) ---- */
+
+.ds-lb-place .of { font-size: 20px; font-weight: 400; letter-spacing: -0.01em; color: var(--d-field-muted); }
+.ds-facts dt.ds-lb-near { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* For someone who isn't listed: what to do about it. */
+/* Not listed: a crossed-out eye beside your place, and what it means when you point at it. */
+.ds-lb-spot { position: relative; display: flex; align-items: center; gap: 14px; }
+.ds-lb-hidden { position: relative; display: inline-flex; }
+.dash .ds-lb-off { display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%; background: var(--d-field-line); color: var(--d-field-ink); }
+.ds-lb-off svg { width: 20px; height: 20px; }
+.ds-lb-tip { position: absolute; z-index: 5; top: calc(100% + 10px); left: 50%; width: max-content; max-width: 230px; padding: 10px 14px; border-radius: 10px; background: var(--d-field-ink); color: var(--d-field); font-size: 13px; line-height: 1.45; opacity: 0; visibility: hidden; transform: translate(-50%, -4px); transition: opacity var(--d-out) var(--d-ease), transform var(--d-out) var(--d-ease), visibility 0s var(--d-out); pointer-events: none; }
+.ds-lb-off:hover + .ds-lb-tip, .ds-lb-off:focus-visible + .ds-lb-tip, .ds-lb-off:active + .ds-lb-tip { opacity: 1; visibility: visible; transform: translate(-50%, 0); transition-delay: 0s; }
+@media (max-width: 640px) {
+  .ds-lb-hidden { position: static; }
+  .ds-lb-tip { left: 0; transform: translateY(-4px); }
+  .ds-lb-off:hover + .ds-lb-tip, .ds-lb-off:focus-visible + .ds-lb-tip, .ds-lb-off:active + .ds-lb-tip { transform: none; }
+}
+
+/* Rows reach 12px past the card's text on both sides, so your own row's fill has room and every
+   picture and number still lines up with the title. The top three are a size bigger. */
+.ds-lb-wrap { container-type: inline-size; min-width: 0; }
+.ds-lb__cols, .ds-lb__row { display: grid; grid-template-columns: 36px 44px minmax(120px, 210px) minmax(0, 1fr) 76px 64px; align-items: center; column-gap: 12px; margin: 0 -12px; padding: 0 12px; }
+.ds-lb__cols { height: 28px; font-size: 12px; color: var(--d-muted); text-align: right; }
+.ds-lb__cols .num:first-child { grid-column: 5; }
+.ds-lb__cols .on { color: var(--d-ink); }
+.ds-lb__row { position: relative; min-height: 52px; border-radius: 12px; }
+.ds-lb__row.top { min-height: 68px; }
+.ds-lb__row.top + .ds-lb__row:not(.top) { margin-top: 17px; }
+.ds-lb__row.top + .ds-lb__row:not(.top)::before { content: ""; position: absolute; top: -9px; left: 12px; right: 12px; height: 1px; background: var(--d-line); }
+.ds-lb__row.you { background: color-mix(in oklab, var(--d-accent) 11%, var(--d-raised)); }
+.ds-lb-card { scroll-margin-top: 24px; }
+#you { scroll-margin-top: 40vh; }
+@media (max-width: 860px) { .ds-lb-card { scroll-margin-top: 136px; } }
+/* Your row on a page that isn't yours: all of it leads to the one that is. */
+.ds-lb__jump { position: absolute; inset: 0; border-radius: inherit; }
+.ds-pager { display: flex; justify-content: center; gap: 2px; margin-top: 16px; }
+.dash .ds-pager > * { display: grid; place-items: center; min-width: 36px; height: 36px; padding: 0 6px; border-radius: 9px; font-size: 14px; font-variant-numeric: tabular-nums; color: var(--d-muted); text-decoration: none; }
+.ds-pager svg { width: 18px; height: 18px; }
+.dash .ds-pager [aria-current] { background: var(--d-raised); font-weight: 600; color: var(--d-ink); }
+.ds-pager .off { opacity: 0.35; }
+@media (hover: hover) and (pointer: fine) { .dash .ds-pager a:hover { color: var(--d-ink); } }
+@media (max-width: 480px) {
+  .ds-pager { gap: 0; }
+  .dash .ds-pager > * { min-width: 32px; height: 40px; padding: 0 2px; }
+}
+.ds-lb__gap { height: 1px; margin: 12px 0; background: var(--d-line); }
+.ds-lb__rank { font-size: 15px; color: var(--d-muted); font-variant-numeric: tabular-nums; }
+.ds-lb__row.top .ds-lb__rank { font-family: var(--font-display); font-size: 28px; line-height: 1; font-weight: 500; letter-spacing: -0.04em; color: var(--d-ink); }
+.ds-lb__row .ds-avatar { justify-self: center; width: 32px; height: 32px; font-size: 13px; }
+.ds-lb__row.top .ds-avatar { width: 44px; height: 44px; font-size: 17px; }
+.ds-lb__who { display: flex; flex-direction: column; min-width: 0; line-height: 1.35; }
+.ds-lb__name { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 14px; font-weight: 600; }
+.ds-lb__row.top .ds-lb__name { font-size: 16px; letter-spacing: -0.01em; }
+.ds-lb__name > span:first-child, .ds-lb__user { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ds-lb__user { font-size: 12px; color: var(--d-muted); }
+.ds-lb__tag { flex: none; padding: 0 7px; border-radius: 999px; background: var(--d-accent); font-size: 11px; line-height: 18px; font-weight: 600; letter-spacing: 0; color: #ffffff; }
+.ds-lb__track { display: flex; }
+.ds-lb__bar { display: flex; gap: 2px; height: 10px; min-width: 4px; transform-origin: 0 50%; animation: ds-grow-x 700ms var(--d-ease-enter) both; }
+.ds-lb__row.top .ds-lb__bar { height: 16px; }
+.ds-lb__bar > span { min-width: 2px; border-radius: 2px; }
+.ds-lb__bar > span:first-child { border-radius: 4px 2px 2px 4px; }
+.ds-lb__bar > span:last-child { border-radius: 2px 4px 4px 2px; }
+.ds-lb__bar > span:only-child { border-radius: 4px; }
+.ds-lb__bar .hand { background: var(--d-ink); }
+.ds-lb__bar .ai { background: var(--d-accent); }
+.ds-lb__bar .test { background: var(--d-test); }
+.ds-lb__num { font-size: 13px; text-align: right; white-space: nowrap; color: var(--d-muted); }
+.ds-lb--time .time, .ds-lb--tokens .tokens { font-size: 14px; color: var(--d-ink); }
+.ds-lb__row.you .ds-lb__rank, .ds-lb__row.you .ds-lb__num { color: var(--d-ink); }
+@keyframes ds-grow-x { from { transform: scaleX(0); } }
+
+/* Narrow: only the number that ranks, then the bar under the name. */
+@container (max-width: 640px) {
+  .ds-lb__cols { display: none; }
+  .ds-lb__row { grid-template-columns: 32px 44px minmax(0, 1fr) auto; }
+  .ds-lb--time .tokens, .ds-lb--tokens .time { display: none; }
+  .ds-lb__track { grid-area: 2 / 3 / 3 / 5; }
+  .ds-lb__row, .ds-lb__row.top { row-gap: 8px; padding-block: 10px; }
+  .ds-lb__row .ds-lb__bar, .ds-lb__row.top .ds-lb__bar { height: 8px; }
+}
+
 /* ---- narrower screens ---- */
 
 @media (max-width: 1180px) {
@@ -888,7 +970,7 @@ html, body { background: var(--d-bg, #ffffff); }
   .ds-head { flex-direction: column; align-items: stretch; }
   .ds-actions { flex-direction: column; align-items: stretch; }
   .ds-seg, .ds-stepper { width: 100%; }
-  .ds-seg a { flex: 1; }
+  .ds-seg a { flex: 1; padding: 0 8px; white-space: nowrap; }
   .ds-stepper__name { flex: 1; }
   .ds-hero { padding: 24px 20px; gap: 24px; }
   .ds-facts--row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -1389,8 +1471,8 @@ html:has(.dash--solo), html:has(.dash--solo) body { height: 100%; overflow: hidd
 .ds-st-group__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; }
 .ds-st-group__head .btn--sm { flex: none; }
 .ds-st-aside { margin: 0; padding: 0 2px; font-size: 13px; color: var(--d-muted); }
-.dash .ds-st-aside a { color: var(--d-ink); text-decoration: underline; text-decoration-color: var(--d-line-strong); text-underline-offset: 3px; transition: text-decoration-color var(--d-out) var(--d-ease); }
-@media (hover: hover) and (pointer: fine) { .dash .ds-st-aside a:hover { text-decoration-color: currentColor; transition-duration: var(--d-in); } }
+.dash .ds-st-aside a, .dash .ds-st-row .ds-sub a { color: var(--d-ink); text-decoration: underline; text-decoration-color: var(--d-line-strong); text-underline-offset: 3px; transition: text-decoration-color var(--d-out) var(--d-ease); }
+@media (hover: hover) and (pointer: fine) { .dash .ds-st-aside a:hover, .dash .ds-st-row .ds-sub a:hover { text-decoration-color: currentColor; transition-duration: var(--d-in); } }
 
 /* An app in the list: the whole row is its link. */
 .ds-st-applink { position: relative; }

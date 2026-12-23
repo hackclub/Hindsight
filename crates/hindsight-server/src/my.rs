@@ -90,7 +90,7 @@ pub async fn days(
     let tz = timedata::zone(&s.pool, q.tz.as_deref()).await?;
     let mut buckets = timedata::buckets(&s.pool, auth.user_id, &w, hourly, &tz, &wanted).await?;
     if !hourly {
-        timedata::add_languages(&s, auth.user_id, &w, &tz, &mut buckets).await?;
+        timedata::add_day_work(&s, auth.user_id, &w, &tz, &mut buckets).await?;
     }
     Ok(Json(Days {
         start: w.start,

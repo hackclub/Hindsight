@@ -7,26 +7,27 @@
   const isIn = $derived(signedIn());
   const canAct = $derived(reachable());
 
-  // ---- public profile ----
-  let publicBusy = $state(false);
-  let publicError = $state<string | null>(null);
+  // ---- public stats and the leaderboard: two choices, each its own field ----
+  type Share = 'public_profile' | 'on_leaderboard';
+  let shareBusy = $state(false);
+  let shareError = $state<{ field: Share; text: string } | null>(null);
 
-  async function togglePublic() {
+  async function toggleShare(field: Share) {
     if (!p) return;
-    const next = !p.public_profile;
-    publicBusy = true;
-    publicError = null;
+    const change = { [field]: !p[field] };
+    shareBusy = true;
+    shareError = null;
     try {
       if (preview) {
         await wait(300);
-        keepProfile({ ...p, public_profile: next });
+        keepProfile({ ...p, ...change });
       } else {
-        keepProfile(await setProfile({ public_profile: next }));
+        keepProfile(await setProfile(change));
       }
     } catch (e) {
-      publicError = String(e);
+      shareError = { field, text: String(e) };
     } finally {
-      publicBusy = false;
+      shareBusy = false;
     }
   }
 
@@ -69,10 +70,22 @@
           </div>
           <div class="st-control">
             <button type="button" role="switch" class="st-switch" aria-checked={p?.public_profile ?? false} aria-labelledby="public-label" aria-describedby="public-hint"
-              disabled={!p || publicBusy || !canAct} onclick={togglePublic}><span class="knob"></span></button>
+              disabled={!p || shareBusy || !canAct} onclick={() => toggleShare('public_profile')}><span class="knob"></span></button>
           </div>
         </div>
-        {#if publicError}<p class="st-status st-status--error" role="alert">{publicError}</p>{/if}
+        {#if shareError?.field === 'public_profile'}<p class="st-status st-status--error" role="alert">{shareError.text}</p>{/if}
+
+        <div class="st-row">
+          <div class="st-row-text">
+            <span class="st-label" id="board-label">Leaderboard</span>
+            <span class="st-hint" id="board-hint">Everyone signed in sees your name, picture, time and tokens on the <a href="/leaderboard">leaderboard</a>.</span>
+          </div>
+          <div class="st-control">
+            <button type="button" role="switch" class="st-switch" aria-checked={p?.on_leaderboard ?? false} aria-labelledby="board-label" aria-describedby="board-hint"
+              disabled={!p || shareBusy || !canAct} onclick={() => toggleShare('on_leaderboard')}><span class="knob"></span></button>
+          </div>
+        </div>
+        {#if shareError?.field === 'on_leaderboard'}<p class="st-status st-status--error" role="alert">{shareError.text}</p>{/if}
       {/if}
 
       <div class="st-row">

@@ -71,6 +71,7 @@ impl Viewer {
             country: None,
             timezone: None,
             public_profile: false,
+            on_leaderboard: false,
             username_locked_until: None,
         };
         Viewer::new(profile, chrono::Utc::now().with_timezone(&Tz::UTC), None)
@@ -2263,19 +2264,23 @@ pub fn snapshots_page(m: &Model, by_project: bool, project: Option<&str>) -> Str
 // ---- Settings and the empty state -------------------------------------------------------------
 
 pub fn avatar(v: &Viewer, large: bool) -> String {
-    let initial = v
-        .name
-        .trim()
-        .chars()
-        .next()
-        .map(|c| c.to_uppercase().to_string())
-        .unwrap_or_else(|| "?".into());
     let cls = if large {
         "ds-avatar ds-avatar--lg"
     } else {
         "ds-avatar"
     };
-    match &v.picture {
+    picture(&v.name, v.picture.as_deref(), cls)
+}
+
+/// Anyone's picture in a circle, or their initial.
+pub(super) fn picture(name: &str, src: Option<&str>, cls: &str) -> String {
+    let initial = name
+        .trim()
+        .chars()
+        .next()
+        .map(|c| c.to_uppercase().to_string())
+        .unwrap_or_else(|| "?".into());
+    match src {
         Some(src) => format!(
             r#"<span class="{cls}" data-initial="{}" aria-hidden="true"><img src="{}" alt="" width="52" height="52" referrerpolicy="no-referrer" decoding="async"></span>"#,
             esc(&initial),

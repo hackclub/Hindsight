@@ -336,7 +336,8 @@ curl "https://hindsight.example.com/api/v1/my/days?tz=Europe/Berlin" \
           "effort_s": 14340,
           "unattended_s": 900,
           "checkins": 2,
-          "languages": { "rust": 11800, "markdown": 2540 }
+          "languages": { "rust": 11800, "markdown": 2540 },
+          "prompts": { "total": 23, "quick": 6, "normal": 12, "long": 5 }
         }
       ]
     }
@@ -346,4 +347,14 @@ curl "https://hindsight.example.com/api/v1/my/days?tz=Europe/Berlin" \
 
 </Expandable>
 
-`date` is `YYYY-MM-DD` for days and `YYYY-MM-DDTHH:00` for hours, in the zone you asked for. Only days include `languages`.
+`date` is `YYYY-MM-DD` for days and `YYYY-MM-DDTHH:00` for hours, in the zone you asked for. Only days include `languages` and `prompts`.
+
+`prompts` is how many prompts you sent to agents on that project that day, never what they said. Prompts nobody typed, like headless runs and subagent tasks, aren't in it. It always covers the whole day, even when the window starts or ends partway through. `total` is split into three tiers by length:
+
+| Tier | Which prompts |
+|---|---|
+| `quick` | Under 20 characters, like "ok" or "continue", or the same prompt again within an hour. The [quick replies](/counting/watching#short-prompts) that earn less time. |
+| `normal` | 20 to 199 characters |
+| `long` | 200 characters or more |
+
+The tiers say how long prompts were, not how good. A pasted error log is `long`, and a sharp prompt can be `quick`. They don't change anyone's time.

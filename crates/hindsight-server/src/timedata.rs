@@ -10,8 +10,8 @@ use std::collections::{BTreeMap, HashMap};
 
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use hindsight_core::api::{
-    BucketProject, CommitMarker, ProjectSummary, ProjectTime, Span, TimeBucket, TimeFigures,
-    TimeReport, TimeTotals, WorkFigures,
+    BucketProject, CommitMarker, ProjectSummary, ProjectTime, PromptCounts, Span, TimeBucket,
+    TimeFigures, TimeReport, TimeTotals, WorkFigures,
 };
 use hindsight_core::rollup::DayRollup;
 use hindsight_core::Event;
@@ -460,6 +460,7 @@ pub async fn buckets(
                 name: project_or_none(name),
                 time: t,
                 languages: BTreeMap::new(),
+                prompts: None,
             });
         }
     }
@@ -470,9 +471,9 @@ pub async fn buckets(
     Ok(out)
 }
 
-/// Fills in each day bucket's projects' seconds of effort per language, from the day
-/// rollups in the zone `tz`.
-pub async fn add_languages(
+/// Fills in each day bucket's projects' seconds of effort per language and prompts sent, from
+/// the day rollups in the zone `tz`.
+pub async fn add_day_work(
     s: &AppState,
     user_id: Uuid,
     w: &Window,
@@ -483,29 +484,36 @@ pub async fn add_languages(
         return Ok(());
     }
     let rollups = crate::rollups::load(s, user_id, None, tz, w.start, w.end).await?;
-    let mut languages = languages_by_day_and_project(rollups.days);
+    let mut work = work_by_day_and_project(rollups.days);
     for b in buckets {
         for p in &mut b.projects {
             let project = key(&crate::credit::project_name(p.name.as_deref()));
-            if let Some(found) = languages.remove(&(b.date.clone(), project)) {
-                p.languages = found;
-            }
+            let found = work.remove(&(b.date.clone(), project)).unwrap_or_default();
+            p.languages = found.languages;
+            p.prompts = Some(found.prompts);
         }
     }
     Ok(())
 }
 
-/// Seconds of effort per language, by day and by project (matched as [`key`] spells it).
-fn languages_by_day_and_project(
-    days: Vec<DayRollup>,
-) -> HashMap<(String, String), BTreeMap<String, u64>> {
-    let mut out: HashMap<(String, String), BTreeMap<String, u64>> = HashMap::new();
+/// What a day bucket takes from a project's rollup.
+#[derive(Debug, Default)]
+struct DayWork {
+    /// Seconds of effort per language.
+    languages: BTreeMap<String, u64>,
+    prompts: PromptCounts,
+}
+
+/// [`DayWork`] by day and by project (matched as [`key`] spells it).
+fn work_by_day_and_project(days: Vec<DayRollup>) -> HashMap<(String, String), DayWork> {
+    let mut out: HashMap<(String, String), DayWork> = HashMap::new();
     for day in days {
         for p in day.projects {
             let project = key(&crate::credit::project_name(p.project.as_deref()));
-            let languages = out.entry((day.date.clone(), project)).or_default();
+            let work = out.entry((day.date.clone(), project)).or_default();
+            work.prompts.add_day(&p);
             for (language, seconds) in p.languages {
-                *languages.entry(language).or_default() += seconds;
+                *work.languages.entry(language).or_default() += seconds;
             }
         }
     }
@@ -635,9 +643,11 @@ mod tests {
     }
 
     #[test]
-    fn languages_add_up_per_day_and_project() {
-        let project = |name: Option<&str>, langs: &[(&str, u64)]| ProjectDay {
+    fn languages_and_prompts_add_up_per_day_and_project() {
+        let project = |name: Option<&str>, prompts: u64, langs: &[(&str, u64)]| ProjectDay {
             project: name.map(str::to_string),
+            prompts,
+            quick_prompts: prompts.min(1),
             languages: langs.iter().map(|(l, s)| (l.to_string(), *s)).collect(),
             ..Default::default()
         };
@@ -645,25 +655,32 @@ mod tests {
             DayRollup {
                 date: "2026-11-30".into(),
                 projects: vec![
-                    project(Some("Comet"), &[("Rust", 600), ("TOML", 60)]),
-                    project(Some(" comet "), &[("Rust", 300)]),
-                    project(Some("Other"), &[("Python", 900)]),
+                    project(Some("Comet"), 4, &[("Rust", 600), ("TOML", 60)]),
+                    project(Some(" comet "), 3, &[("Rust", 300)]),
+                    project(Some("Other"), 0, &[("Python", 900)]),
                 ],
                 ..Default::default()
             },
             DayRollup {
                 date: "2026-12-01".into(),
-                projects: vec![project(Some("Other"), &[("Python", 60)])],
+                projects: vec![project(Some("Other"), 2, &[("Python", 60)])],
                 ..Default::default()
             },
         ];
-        let got = languages_by_day_and_project(days);
+        let got = work_by_day_and_project(days);
         let at = |d: &str, p: &str| {
             got.get(&(d.to_string(), p.to_string()))
-                .cloned()
+                .map(|w| w.languages.clone())
                 .unwrap_or_default()
                 .into_iter()
                 .collect::<Vec<_>>()
+        };
+        let prompts = |d: &str, p: &str| got.get(&(d.into(), p.into())).map(|w| w.prompts);
+        let counts = |total, quick, normal| PromptCounts {
+            total,
+            quick,
+            normal,
+            long: 0,
         };
         assert_eq!(
             at("2026-11-30", "comet"),
@@ -672,5 +689,9 @@ mod tests {
         assert_eq!(at("2026-11-30", "other"), vec![("Python".to_string(), 900)]);
         assert_eq!(at("2026-12-01", "other"), vec![("Python".to_string(), 60)]);
         assert!(at("2026-12-01", "comet").is_empty());
+        assert_eq!(prompts("2026-11-30", "comet"), Some(counts(7, 2, 5)));
+        assert_eq!(prompts("2026-11-30", "other"), Some(counts(0, 0, 0)));
+        assert_eq!(prompts("2026-12-01", "other"), Some(counts(2, 1, 1)));
+        assert_eq!(prompts("2026-12-01", "comet"), None);
     }
 }

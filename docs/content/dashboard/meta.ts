@@ -11,6 +11,7 @@ export default defineMeta({
     "recaps",
     "snapshots",
     "usage",
+    "leaderboard",
     "profile",
     "settings",
     "slack",

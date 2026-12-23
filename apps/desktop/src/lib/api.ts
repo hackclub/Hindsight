@@ -228,6 +228,8 @@ export interface Profile {
   /** An IANA zone, like `Europe/Warsaw`; null when each computer uses its own clock. */
   timezone: string | null;
   public_profile: boolean;
+  /** Listed on the leaderboard; apart from Public stats. Missing from an older server. */
+  on_leaderboard?: boolean;
   /** When the username can change next (once every 30 days); null when it can now. */
   username_locked_until: string | null;
 }
@@ -239,6 +241,7 @@ export type ProfileChange = Partial<{
   country: string;
   timezone: string;
   public_profile: boolean;
+  on_leaderboard: boolean;
 }>;
 
 /** A computer signed in to your account (`DeviceRow` in profile.rs). */
@@ -250,6 +253,67 @@ export interface Device {
   created_at: string;
   last_seen_at: string | null;
   this_device: boolean;
+}
+
+export type LeaderboardRange = '24h' | '7d';
+export type LeaderboardBy = 'time' | 'tokens';
+
+/** One person's range on the leaderboard (`Totals` in crates/hindsight-server/src/leaderboard.rs). */
+export interface LeaderboardTotals {
+  hands_on_s: number;
+  watching_s: number;
+  /** Missing from a server without Testing. */
+  testing_s?: number;
+  tokens: Tokens;
+}
+
+export interface LeaderboardEntry extends LeaderboardTotals {
+  /** People level with each other share a place: 1, 1, 3. */
+  rank: number;
+  username: string;
+  /** The display name, else the username. */
+  name: string;
+  avatar_url: string | null;
+  you: boolean;
+}
+
+/** The person one place up or down; `gap` is in seconds or tokens. */
+export interface LeaderboardNeighbour {
+  rank: number;
+  name: string;
+  gap: number;
+}
+
+export interface LeaderboardMe extends LeaderboardTotals {
+  /** Your place, or the one you'd have if you were listed; null with nothing to rank. */
+  rank: number | null;
+  username: string;
+  name: string;
+  avatar_url: string | null;
+  /** Others see you on the board. */
+  listed: boolean;
+  /** Your Leaderboard switch. On without being `listed`, your account is held. */
+  on_leaderboard: boolean;
+  /** The page of the list you're on; null when you aren't in it. */
+  page: number | null;
+  ahead: LeaderboardNeighbour | null;
+  behind: LeaderboardNeighbour | null;
+}
+
+export interface Leaderboard {
+  range: LeaderboardRange;
+  by: LeaderboardBy;
+  /** Where the range starts. */
+  start: string;
+  /** How many people have a place, on any page. */
+  people: number;
+  /** The first place's seconds or tokens: what every page's bars are drawn against. */
+  top: number;
+  /** Which page `rows` is, from 1, and how many there are. */
+  page: number;
+  pages: number;
+  rows: LeaderboardEntry[];
+  me: LeaderboardMe;
 }
 
 /** True when running inside the Tauri webview (false in a plain browser `vite dev` tab). */
@@ -276,6 +340,8 @@ export const browserExtensionFolder = () => invoke<string>('browser_extension_fo
 /** Shows that folder in the file manager. */
 export const showBrowserExtension = () => invoke<void>('show_browser_extension');
 export const getDevices = () => invoke<Device[]>('get_devices');
+export const getLeaderboard = (range: LeaderboardRange, by: LeaderboardBy, page: number) =>
+  invoke<Leaderboard>('get_leaderboard', { range, by, page });
 export const renameDevice = (id: string, name: string) => invoke<void>('rename_device', { id, name });
 /** Sign another computer out; its key stops working. */
 export const revokeDevice = (id: string) => invoke<void>('revoke_device', { id });

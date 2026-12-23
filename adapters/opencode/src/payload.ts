@@ -38,6 +38,7 @@ export interface LooseEvent {
 }
 
 export const EVENT_TYPES = [
+  "session.created",
   "session.inbox.enqueued",
   "session.inbox.delivered",
   "session.inbox.cancelled",
@@ -67,6 +68,9 @@ const MAX_WAITING = 50;
 const MAX_PENDING = 20;
 /** How long a tool call waits for its run's start to be sent before it is sent anyway. */
 export const TOOL_HOLD_MS = 2_000;
+
+/** How OpenCode opens the first task a subagent gets. Later tasks for it carry no note. */
+const SUBAGENT_NOTE = "You are a subagent spawned by another session.";
 
 type Obj = Record<string, unknown>;
 
@@ -121,7 +125,8 @@ interface Session {
  * A prompt counts from when OpenCode delivers it to the agent, not when you send it: a
  * prompt sent mid-run waits for a step boundary (`steer`) or for the work in hand to finish
  * (`queue`), and one execution can take several prompts in turn. A run that starts with no
- * prompt waiting (a finished background task) is a bare run start.
+ * prompt waiting (a finished background task) is a bare run start. So is a subagent's: the
+ * agent wrote its task, but OpenCode sends it as a user's message, in a session of its own.
  *
  * OpenCode starts one plugin instance per location (a desktop window's home folder, each
  * project), and every instance's event stream carries every location's events. Tool hooks
@@ -135,6 +140,8 @@ export class Tracker {
   private readonly toolStarts = new Map<string, number>();
   /** Whether each session is in this instance's location, once an event has said. */
   private readonly mine = new Map<string, boolean>();
+  /** Whether each session is a subagent's, once its creation or its first task has said. */
+  private readonly subagents = new Map<string, boolean>();
   /** Payloads of sessions whose location isn't known yet. */
   private readonly waiting = new Map<string, Payload[]>();
 
@@ -252,6 +259,9 @@ export class Tracker {
     const s = this.state(session);
 
     switch (e.type) {
+      case "session.created":
+        remember(this.subagents, session, typeof data.parentID === "string");
+        return [];
       case "session.inbox.enqueued": {
         const item = obj(data.item);
         const id = data.inboxID;
@@ -259,7 +269,14 @@ export class Tracker {
         // task), are the agent's own business, not you at the keyboard.
         if (item?.type !== "user" || typeof id !== "string") return [];
         const text = obj(item.payload)?.text;
-        s.pending.set(id, typeof text === "string" ? text : "");
+        const prompt = typeof text === "string" ? text : "";
+        // A session created before the plugin loaded is only told by the note.
+        if (!this.subagents.has(session) && prompt.startsWith(SUBAGENT_NOTE)) {
+          remember(this.subagents, session, true);
+        }
+        // The agent wrote it, so its run starts unprompted.
+        if (this.subagents.get(session)) return [];
+        s.pending.set(id, prompt);
         if (s.pending.size > MAX_PENDING) s.pending.delete(s.pending.keys().next().value!);
         return [];
       }

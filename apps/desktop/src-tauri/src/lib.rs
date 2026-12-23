@@ -611,6 +611,28 @@ async fn get_devices(state: State<'_, AppState>) -> Result<serde_json::Value, St
     .await
 }
 
+/// Everyone on the leaderboard, ranked, and your own place (`Leaderboard`). `range` and `by`
+/// are the page's own ids; the daemon passes on nothing but plain words.
+#[tauri::command]
+async fn get_leaderboard(
+    state: State<'_, AppState>,
+    range: String,
+    by: String,
+    page: u32,
+) -> Result<serde_json::Value, String> {
+    let word = |v: &str| v.bytes().all(|b| b.is_ascii_alphanumeric());
+    if !word(&range) || !word(&by) {
+        return Err("unknown leaderboard range".into());
+    }
+    request(
+        &state.slow_client,
+        reqwest::Method::GET,
+        &format!("/v1/leaderboard?range={range}&by={by}&page={page}"),
+        None,
+    )
+    .await
+}
+
 #[tauri::command]
 async fn rename_device(state: State<'_, AppState>, id: String, name: String) -> Result<(), String> {
     let path = format!("/v1/devices/{}", uuid_part(&id)?);
@@ -1242,6 +1264,7 @@ pub fn run() {
             set_profile,
             refresh_slack,
             get_devices,
+            get_leaderboard,
             rename_device,
             revoke_device,
             open_download,

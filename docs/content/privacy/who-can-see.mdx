@@ -1,15 +1,15 @@
 ---
 title: Who can see your data
-description: You, the public if you switch Public stats on, apps you connect, Hack Club's reviewers and admins.
+description: You, the public if you switch Public stats on, other users while you're on the leaderboard, apps you connect, Hack Club's reviewers and admins.
 sidebar:
   order: 4
 ---
 
-By default, only you. Everyone else gets in through one of the doors below.
+You see everything. Everyone else gets in through one of the doors below, and only the [leaderboard](#the-leaderboard) is open on a new account.
 
 ## You
 
-You see all of it: the dashboard on the website and in the app (Today, Projects, Recaps, Snapshots, Settings), your notes to Byte, and your snapshot pictures. Nobody else gets your pictures from the server, and your notes aren't part of anything public.
+You see all of it: the dashboard on the website and in the app (Today, Projects, Usage, Recaps, Snapshots, Settings), your notes to Byte, and your snapshot pictures. Nobody else gets your pictures from the server, and your notes aren't part of anything public.
 
 ## The public
 
@@ -29,6 +29,12 @@ Project names are public with your stats. A project is usually named after its r
 :::
 
 When it's off, asking about your username gets the same "user not found" as asking about a username that doesn't exist. That's true for the stats and for the live feed. Only you, signed in, can open your own.
+
+## The leaderboard
+
+The [leaderboard](/dashboard/leaderboard) is a separate choice from Public stats. New accounts start on it: setup in the app shows the switch, and it's under Settings, then Privacy, in the app and on the website. Accounts from before the leaderboard existed start off.
+
+While it's on, everyone signed in to Hindsight sees your name, username and picture, your Hands-on, Watching and Testing time, and how many tokens your agents used, by kind, over the last 24 hours and 7 days. Your projects, models and costs aren't on it. Switch it off and you're gone from it at once.
 
 ## Apps you connect
 
@@ -67,4 +73,4 @@ A short list of Hack Club accounts see an Admin link in the dashboard's sidebar.
 
 ## Nobody else
 
-Other Hindsight users see nothing of yours. Your computers can read your own check-ins back (`GET /api/v1/checkins`), but only with your sign-in key, and they never appear in public stats, the live feed or the Review API.
+With both of those off, other Hindsight users see nothing of yours. Your computers can read your own check-ins back (`GET /api/v1/checkins`), but only with your sign-in key, and they never appear in public stats, the live feed or the Review API.
