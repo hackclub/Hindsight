@@ -97,6 +97,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/shutdown", post(post_shutdown))
         .merge(wakatime::routes())
         .merge(crate::profile::routes())
+        .merge(crate::browser::routes())
         .layer(middleware::from_fn_with_state(state.clone(), auth))
         // After the token check, which it goes without: see `site`.
         .merge(crate::site::routes())

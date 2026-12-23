@@ -20,6 +20,7 @@
 mod account;
 mod antigravity;
 mod api;
+mod browser;
 mod byte;
 mod codex;
 mod config;
@@ -222,7 +223,7 @@ fn real_main(cli: Cli) -> Result<()> {
         }
         Command::Lsp => lsp::run(cfg),
         Command::Disconnect => {
-            if !connect::disconnect()? {
+            if !connect::disconnect(&cfg.data_dir)? {
                 std::process::exit(1);
             }
             Ok(())
@@ -711,6 +712,7 @@ async fn run(cfg: Config) -> Result<()> {
         cfg.clone(),
         state.history.clone(),
     ));
+    browser::refresh(&cfg.data_dir);
     presence::spawn(db.clone(), site);
     watchdog::start();
     tokio::spawn(zed_agent::run_loop(db.clone()));

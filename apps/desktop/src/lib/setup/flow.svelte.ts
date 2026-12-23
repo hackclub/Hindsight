@@ -44,6 +44,7 @@ export const steps = [
   { id: 'hello', label: 'Welcome' },
   { id: 'signin', label: 'Sign in' },
   { id: 'tools', label: 'Your tools' },
+  { id: 'browser', label: 'Your browser' },
   { id: 'about', label: 'About you' },
   { id: 'prefs', label: 'Preferences' },
   { id: 'privacy', label: 'Privacy' },

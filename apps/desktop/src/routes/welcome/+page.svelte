@@ -10,6 +10,7 @@
   import HelloStep from '#lib/setup/HelloStep.svelte';
   import SignInStep from '#lib/setup/SignInStep.svelte';
   import ToolsStep from '#lib/setup/ToolsStep.svelte';
+  import BrowserStep from '#lib/setup/BrowserStep.svelte';
   import AboutStep from '#lib/setup/AboutStep.svelte';
   import PrefsStep from '#lib/setup/PrefsStep.svelte';
   import PrivacyStep from '#lib/setup/PrivacyStep.svelte';
@@ -109,6 +110,8 @@
             <SignInStep />
           {:else if current === 'tools'}
             <ToolsStep />
+          {:else if current === 'browser'}
+            <BrowserStep />
           {:else if current === 'about'}
             <AboutStep />
           {:else if current === 'prefs'}

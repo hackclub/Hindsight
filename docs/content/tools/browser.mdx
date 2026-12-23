@@ -9,19 +9,28 @@ With the extension, trying out your site on `localhost` counts as [testing time]
 
 ## Install it
 
-It isn't in the Chrome Web Store yet, so you load it from the repo:
+It isn't in the Chrome Web Store, so you add it to the browser yourself. The files come with the app, and setup has a step for it. If you skipped that step, open Settings > Setup and click **Add to browser**.
 
 <Steps>
-  <Step title="Get the folder">
-    Download or clone [the repo](https://github.com/hackclub/Hindsight). The extension is in `adapters/browser`.
+  <Step title="Open the extensions page">
+    Copy `chrome://extensions` from Hindsight and paste it into your browser's address bar. It works in Edge, Brave and the others too. Browsers don't let an app open this page for you.
   </Step>
-  <Step title="Load it">
-    Open `chrome://extensions`, turn on **Developer mode**, press **Load unpacked** and pick that folder.
+  <Step title="Turn on Developer mode">
+    The switch is on that page.
   </Step>
-  <Step title="Check it">
-    Open your site on `localhost` and click the extension. It says "Testing" and the project the time goes to.
+  <Step title="Load the folder">
+    Press **Load unpacked**, then paste the path Hindsight shows into the window that opens. On a Mac, press Cmd+Shift+G there first. **Show folder** opens it in your file manager.
+  </Step>
+  <Step title="Wait for the check mark">
+    Hindsight says "Connected" as soon as the browser has loaded the extension.
   </Step>
 </Steps>
+
+To see it work, open your site on `localhost` and click the extension. It says "Testing" and the project the time goes to.
+
+The browser loads the extension from that folder each time it starts, so leave the folder where it is. It's `browser-extension` in the [data folder](/getting-started/install#where-hindsight-keeps-its-files). An app update brings it up to date, and the browser picks that up the next time it starts.
+
+To use it in a second browser or profile, repeat the steps there. To remove it, press **Remove** on the extensions page.
 
 ## What it can see
 

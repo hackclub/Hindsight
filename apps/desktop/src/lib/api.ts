@@ -271,6 +271,10 @@ export const setProfile = (change: ProfileChange) => invoke<Profile>('set_profil
 export const refreshSlack = () => invoke<Profile>('refresh_slack');
 /** Opens the download page (GitHub releases) in the browser. */
 export const openDownload = () => invoke<void>('open_download');
+/** Writes the browser extension's folder if it isn't there yet, and says where it is. */
+export const browserExtensionFolder = () => invoke<string>('browser_extension_folder');
+/** Shows that folder in the file manager. */
+export const showBrowserExtension = () => invoke<void>('show_browser_extension');
 export const getDevices = () => invoke<Device[]>('get_devices');
 export const renameDevice = (id: string, name: string) => invoke<void>('rename_device', { id, name });
 /** Sign another computer out; its key stops working. */

@@ -141,7 +141,7 @@ pub fn connect(exe: &Path, vsix: Option<&Path>) -> Result<bool> {
 }
 
 /// `hindsight-daemon disconnect`. Returns false when a tool failed.
-pub fn disconnect() -> Result<bool> {
+pub fn disconnect(data_dir: &Path) -> Result<bool> {
     let places = Places::detect()?;
     let mut steps = vec![
         ("Claude Code", disconnect_claude(&places.claude)),
@@ -180,7 +180,18 @@ pub fn disconnect() -> Result<bool> {
         disconnect_antigravity_hooks(&gemini, antigravity_installed),
     ));
     steps.push(("Zed", disconnect_zed(&zed_data_dirs(&places.home))));
+    steps.push(("Browser extension", disconnect_browser(data_dir)));
     Ok(report(&steps))
+}
+
+/// The folder the browser loads the extension from, if you added it (see [`crate::browser`]).
+fn disconnect_browser(data_dir: &Path) -> Result<Outcome> {
+    let dir = crate::browser::folder(data_dir);
+    Ok(if crate::browser::remove(&dir)? {
+        Outcome::Disconnected(format!("removed {}", dir.display()))
+    } else {
+        Outcome::NotConnected
+    })
 }
 
 fn report(steps: &[(&str, Result<Outcome>)]) -> bool {
