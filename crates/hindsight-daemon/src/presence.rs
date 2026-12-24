@@ -46,6 +46,7 @@ use hindsight_core::{app, Event, EventKind, Source};
 
 use crate::api::PROJECT_LOOKBACK_MIN;
 use crate::db::Db;
+use crate::preview;
 use crate::site;
 use crate::testing::{self, OwnApps, Subject, Tracker, What};
 
@@ -239,12 +240,12 @@ fn any_of<S: AsRef<str>>(names: &[S], list: &[&str]) -> bool {
     })
 }
 
-/// What you're testing, if what's in front is your own app or site. An agent app's time
-/// already counts, so it never is one.
+/// What you're testing, if what's in front is your own app or site, or an editor with a
+/// preview of the site open. Nothing else in an agent app is a test: its time counts already.
 fn subject(
     db: &Db,
     own_apps: &mut OwnApps,
-    open: &site::Open,
+    (open, preview): (&site::Open, &preview::Open),
     now: DateTime<Utc>,
     window: &Window,
     focus: Focus,
@@ -252,6 +253,12 @@ fn subject(
     let Window::App { names, exe } = window else {
         return None;
     };
+    if let Focus::Agent(Some(app)) = focus {
+        return preview.subject(db, app, now).unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "testing: can't tell which project the preview is for");
+            None
+        });
+    }
     if focus != Focus::Other {
         return None;
     }
@@ -475,7 +482,7 @@ static SAMPLES: AtomicU64 = AtomicU64::new(0);
 /// presence, which [`watch_for_stalls`] reports in the log.
 ///
 /// Call from inside the daemon's runtime (the watch runs there).
-pub fn spawn(db: Db, open: site::Open) {
+pub fn spawn(db: Db, open: site::Open, preview: preview::Open) {
     let started = std::thread::Builder::new()
         .name("presence".into())
         .spawn(move || {
@@ -483,7 +490,7 @@ pub fn spawn(db: Db, open: site::Open) {
                 .enable_all()
                 .build()
             {
-                Ok(rt) => rt.block_on(run_loop(db, open)),
+                Ok(rt) => rt.block_on(run_loop(db, open, preview)),
                 Err(e) => tracing::warn!(error = %e, "presence: can't start its runtime"),
             }
         });
@@ -525,7 +532,7 @@ async fn watch_for_stalls() {
 /// going on. In between only the idle timer is read, and what's in front is asked only if
 /// there was new input: without any, you didn't go anywhere. Away from the computer, or
 /// watching without touching it, nothing runs more often than every [`SAMPLE_SECS`].
-async fn run_loop(db: Db, open: site::Open) {
+async fn run_loop(db: Db, open: site::Open, preview: preview::Open) {
     let apps = agent_apps();
     tracing::info!(
         apps = apps.join(","),
@@ -550,7 +557,7 @@ async fn run_loop(db: Db, open: site::Open) {
                     tracing::warn!(error = %e, "recording presence failed");
                 }
             }
-            let yours = subject(&db, &mut own_apps, &open, now, &window, focus);
+            let yours = subject(&db, &mut own_apps, (&open, &preview), now, &window, focus);
             let moments = testing.step(now, idle, yours);
             if !moments.is_empty() && tests.send(moments).is_err() {
                 tracing::warn!("recording a test failed: its thread ended");
@@ -629,11 +636,11 @@ pub async fn check(db: Option<Db>) -> Result<()> {
             Window::Unknown => "unknown".into(),
         };
         let focus = focus_of(&window, &apps);
-        // The open page is only known to the running daemon.
-        let open = site::Open::default();
+        // The open page or preview is only known to the running daemon.
+        let open = (&site::Open::default(), &preview::Open::default());
         let yours = db
             .as_ref()
-            .and_then(|db| subject(db, &mut own_apps, &open, Utc::now(), &window, focus));
+            .and_then(|db| subject(db, &mut own_apps, open, Utc::now(), &window, focus));
         let browser = matches!(&window, Window::App { names, .. } if any_of(names, site::BROWSERS));
         let verdict = match focus {
             Focus::Agent(Some(app)) => format!("agent app ({app}): input counts"),
@@ -858,11 +865,17 @@ mod tests {
         };
         let open = site::Open::default();
         let mut own = OwnApps::default();
-        let mut ask = |w: &Window, focus| subject(&db, &mut own, &open, Utc::now(), w, focus);
+        let preview = preview::Open::in_front("VS Code", "shop");
+        let mut ask = |w: &Window, focus| {
+            let open = (&open, &preview);
+            subject(&db, &mut own, open, Utc::now(), w, focus)
+        };
         let game = ask(&window("game", &exe), Other).unwrap();
         assert_eq!(game.what, What::App(exe.clone()));
-        // An agent app's time counts already.
+        // An agent app's time counts already, but for a preview in the editor.
         assert_eq!(ask(&window("kitty", &exe), agent("Terminal")), None);
+        let site = ask(&window("code", &exe), AGENT).unwrap();
+        assert_eq!((site.what, site.project.as_str()), (What::Preview, "shop"));
         assert_eq!(
             ask(&window("slack", std::path::Path::new("/opt/slack")), Other),
             None

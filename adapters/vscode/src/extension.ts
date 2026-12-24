@@ -1,6 +1,9 @@
 // The Hindsight extension: tells the daemon when you type in a file, review a diff or spend
 // a while reading a file, and which lines you typed.
 //
+// It also says when the tab you're in is a preview of your site (Live Preview, or a
+// local page in VS Code's browser), which is Testing, but not of what.
+//
 // It sends nothing else: no cursor moves, no file opens, no scrolling (the daemon already
 // sees that you're at the computer). A file you read counts only if an agent edited it
 // since you last reviewed it; the daemon checks, and records nothing otherwise. The only
@@ -8,12 +11,14 @@
 // key-hashes them to count which committed lines are yours and never stores or uploads the
 // text. See README.md.
 
+import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 import * as vscode from 'vscode';
 
 import { Daemon, DaemonSettings } from './daemon';
+import { LocalPages, PreviewWatch, isPreview } from './preview';
 import { currentProject, projectDay } from './project';
 import { EditBatch, ReviewTracker, Report, fnv1a, formatEffort } from './reports';
 import { ProjectDay, Slices, ThemeKind, effort, ringSvg, summary } from './ring';
@@ -112,6 +117,22 @@ function activeDiff(): { key: string; modified: vscode.Uri } | undefined {
   return { key, modified: input.modified };
 }
 
+/** Whether the tab you're in is a preview of your site. */
+function previewOnScreen(pages: LocalPages): boolean {
+  const tab = vscode.window.tabGroups.activeTabGroup.activeTab;
+  if (!tab) {
+    return false;
+  }
+  return tab.input instanceof vscode.TabInputWebview ? isPreview(tab.input.viewType) : pages.has(tab);
+}
+
+/** The window's folder. With several, there's no telling whose site it is: the daemon takes
+ *  the project you're working on. */
+function onlyWorkspace(): string | undefined {
+  const folders = vscode.workspace.workspaceFolders ?? [];
+  return folders.length === 1 ? (filePath(folders[0].uri) ?? folders[0].name) : undefined;
+}
+
 /** The file on screen when it isn't a diff, keyed by its version, so the agent changing it
  *  makes it a new read. */
 function activeFile(): { key: string; uri: vscode.Uri } | undefined {
@@ -135,6 +156,16 @@ export function activate(context: vscode.ExtensionContext): void {
   let diffOnScreen: vscode.Uri | undefined;
   let fileOnScreen: vscode.Uri | undefined;
   let lastFlush = Date.now();
+  const preview = new PreviewWatch();
+  const localPages = new LocalPages();
+  const sawTabs = (e: vscode.TabChangeEvent) => {
+    const now = Date.now();
+    const unknown = (t: vscode.Tab) => t.input === undefined;
+    e.opened.filter(unknown).forEach((t) => localPages.opened(t, t.label, now));
+    e.changed.filter(unknown).forEach((t) => localPages.changed(t, t.label));
+    e.closed.forEach((t) => localPages.gone(t, now));
+  };
+  const windowId = randomUUID();
 
   const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
   status.command = 'hindsight.refresh';
@@ -229,7 +260,14 @@ export function activate(context: vscode.ExtensionContext): void {
     renderStatus();
   };
 
-  /** Re-read which diff or file is on screen and whether the window is focused. */
+  const updatePreview = () => {
+    const open = cfg.enabled && vscode.window.state.focused && previewOnScreen(localPages);
+    if (preview.due(open, Date.now())) {
+      void daemon.preview(open, windowId, onlyWorkspace());
+    }
+  };
+
+  /** Re-read which diff, file or preview is on screen and whether the window is focused. */
   const updateDiff = () => {
     const shown = cfg.enabled && vscode.window.state.focused;
     const diff = shown ? activeDiff() : undefined;
@@ -239,6 +277,7 @@ export function activate(context: vscode.ExtensionContext): void {
     const now = Date.now();
     reviews.show(diff?.key, now);
     reads.show(file?.key, now);
+    updatePreview();
   };
   /** Whether `doc` is the diff or file on screen, and so which tracker an interaction is
    *  for. */
@@ -309,7 +348,10 @@ export function activate(context: vscode.ExtensionContext): void {
       }
       updateDiff();
     }),
-    vscode.window.tabGroups.onDidChangeTabs(updateDiff),
+    vscode.window.tabGroups.onDidChangeTabs((e) => {
+      sawTabs(e);
+      updateDiff();
+    }),
     vscode.window.tabGroups.onDidChangeTabGroups(updateDiff),
     vscode.window.onDidChangeActiveTextEditor(() => {
       updateDiff();
@@ -355,6 +397,7 @@ export function activate(context: vscode.ExtensionContext): void {
     if (cfg.enabled && reads.check(now) !== undefined && fileOnScreen) {
       report({ kind: 'read', ts: now, file: filePath(fileOnScreen), workspace: workspaceOf(fileOnScreen) });
     }
+    updatePreview();
     if (now - lastFlush >= FLUSH_MS) {
       flush();
     }
@@ -368,6 +411,7 @@ export function activate(context: vscode.ExtensionContext): void {
     },
   });
 
+  sawTabs({ opened: vscode.window.tabGroups.all.flatMap((g) => g.tabs), changed: [], closed: [] });
   updateDiff();
   void refreshStatus();
   log(`watching edits, diff reviews and reads; daemon ${daemon.baseUrl}`);

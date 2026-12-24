@@ -11,6 +11,7 @@ Testing time is you trying out what you're building: playing your game after a c
 
 - **Your app or game.** A program inside a repo you've worked in, like `target/debug/game.exe`, a build in `dist/`, or Electron run from `node_modules`.
 - **Your site.** A page on `localhost` or `127.0.0.1` in Chrome, Edge, Brave or another Chromium browser with the [Hindsight browser extension](/tools/browser). The time goes to the project you last worked on.
+- **A preview in your editor.** Live Preview, or a page on `localhost` in VS Code's built-in browser, in an editor with the [Hindsight extension](/tools/vscode). The tab you clicked last decides.
 
 Any other program or page isn't a test, and nothing about it is kept.
 
@@ -61,12 +62,21 @@ Change something, try it, change it, try it: every change opens its own time, an
 | You play for 40 seconds | |
 | You write a prompt | 40 seconds testing |
 
+### A preview next to your chat
+
+VS Code doesn't tell extensions that you went from the preview to the chat or the terminal beside it. So with the preview as your last tab, keyboard and mouse input alone is testing, not hands-on. These count as they always do:
+
+- Writing a prompt, for as long as it takes to write.
+- Reading what your agent answered, for as long as that takes to read.
+- [Watching](/counting/watching) your agent work.
+
 If your agent is running while you test, the time you were testing is testing and the rest of the run follows the [watching](/counting/watching) rules. No second counts twice.
 
 ## What isn't seen
 
 - Programs an interpreter or an engine runs from somewhere else, like `python game.py` or play mode in Unity.
 - Builds kept outside your repo, like Xcode's.
+- A page in VS Code's built-in browser that was already open when VS Code started, until it loads again. It counts as [hands-on time](/counting/hands-on), like the rest of the editor.
 - Pages opened from a file instead of a local server, and Firefox and Safari.
 - A game controller. Your system doesn't count it as input.
 

@@ -10,6 +10,10 @@
 //!   the contribution window (5 minutes) after it: a prompt, an edit, a review, a commit, an
 //!   answer to Byte. Of a long one, the last [`MAX_SESSION_SECS`] before that. Until then
 //!   it isn't counted, because nothing tells it from playing.
+//! * **Wherever the site is open.** A preview tab in your editor
+//!   ([`TestKind::Preview`]) is a test like any other. Presence sees your input there too,
+//!   since the editor is an agent app, and it earns no Hands-on time on its own (see
+//!   [`crate::attention`]).
 //! * **Something changed.** Tests draw on a budget that a code change opens
 //!   ([`budget_secs`]): [`MIN_BUDGET_SECS`], plus a second for every [`LINES_PER_SEC`]
 //!   changed lines, up to [`MAX_BUDGET_SECS`]. A change is worth testing for
@@ -73,6 +77,27 @@ pub fn budget_secs(lines: u64) -> u64 {
 /// program posting to the daemon) can't earn time with it.
 pub fn is_test(e: &Event) -> bool {
     matches!(e.kind, EventKind::TestStarted | EventKind::TestInput) && e.source == Source::Daemon
+}
+
+/// The time tests in an editor's preview tab took, whether it counts or not: from the first
+/// moment to the last, over gaps of at most `window`, on any device.
+pub(crate) fn previews(events: &[(Device, &Event)], window: i64) -> Vec<Span> {
+    let mut open: HashMap<Device, i64> = HashMap::new();
+    let mut out = Vec::new();
+    for &(device, e) in events.iter().filter(|(_, e)| is_test(e)) {
+        let t = e.ts.timestamp_millis();
+        if e.meta.test_kind != Some(TestKind::Preview) {
+            open.remove(&device);
+            continue;
+        }
+        let before = open.insert(device, t);
+        if let (EventKind::TestInput, Some(last)) = (e.kind, before) {
+            if t > last && t - last <= window {
+                out.push((last, t));
+            }
+        }
+    }
+    out
 }
 
 /// The names agents give the tool that runs commands. A command may have changed code or
@@ -364,6 +389,72 @@ mod tests {
         let mut p = ev(PromptSubmitted, secs);
         p.meta.text_len = Some(len);
         [ev(UserActive, secs), p]
+    }
+
+    /// A test in an editor's preview tab: presence sees the same input.
+    fn preview(from: i64, to: i64) -> Vec<Event> {
+        let mut out = test(from, to);
+        for e in &mut out {
+            e.meta.test_kind = Some(TestKind::Preview);
+        }
+        out.extend((from..=to).step_by(12).map(|s| ev(UserActive, s)));
+        out
+    }
+
+    /// Seconds of Hands-on, Watching and Testing.
+    fn kinds(events: &[Event]) -> (i64, i64, i64) {
+        let all = breakdown(events, &AttentionConfig::default(), ts(1_000_000)).0;
+        let of = |kind| {
+            all.iter()
+                .filter(|i| i.kind == kind)
+                .map(|i| i.seconds())
+                .sum()
+        };
+        (
+            of(CreditKind::HandsOn),
+            of(CreditKind::Watching),
+            of(CreditKind::Testing),
+        )
+    }
+
+    #[test]
+    fn a_preview_in_the_editor_is_testing_and_not_hands_on() {
+        // The agent is done, and there's been time to read what it did.
+        let mut e = vec![edit(0, 4), ev(AgentRunFinished, 1)];
+        e.extend(preview(40, 280));
+        e.extend([ev(UserActive, 285), ev(DiffReviewed, 285)]);
+        // Two minutes for the small change. The rest is no Hands-on time, but for the five
+        // seconds after the preview.
+        assert_eq!(kinds(&e), (5, 0, 122));
+
+        // Without a change there's nothing to test.
+        e.drain(..2);
+        assert_eq!(kinds(&e), (5, 0, 0));
+        // The same input with the preview not in front is what it always was.
+        e.retain(|e| !is_test(e));
+        assert_eq!(kinds(&e), (245, 0, 0));
+    }
+
+    #[test]
+    fn a_preview_left_open_beside_the_chat_costs_no_prompt() {
+        // The editor still says the preview is the open tab while you write in the chat.
+        let mut e = preview(0, 100);
+        e.extend(prompt_of(100, 240));
+        assert_eq!(kinds(&e), (80, 0, 0), "80 seconds to write 240 characters");
+    }
+
+    #[test]
+    fn a_preview_left_open_beside_the_chat_costs_no_reading_or_watching() {
+        let mut started = ev(AgentRunStarted, 0);
+        started.meta.session_hash = Some("s".into());
+        let mut finished = ev(AgentRunFinished, 60);
+        finished.meta.session_hash = Some("s".into());
+        finished.meta.reply_len = Some(900);
+        let mut e = vec![started, finished];
+        e.extend(prompt_of(0, 200));
+        e.extend(preview(0, 180));
+        // A minute of watching, then a minute to read 900 characters.
+        assert_eq!(kinds(&e), (60, 60, 0));
     }
 
     fn spans(events: &[Event]) -> Vec<(i64, i64)> {

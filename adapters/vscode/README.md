@@ -34,6 +34,10 @@ Every report also names the editor (`vscode.env.appName`: Visual Studio Code, Cu
 Antigravity IDE, Windsurf...), so the dashboard shows your time under its name instead of "Editor". The
 daemon keeps it only if it's one of the editors it knows.
 
+It also says when the tab you're in is a preview of your site (Live Preview, or a local page in
+VS Code's built-in browser), to `POST /v1/preview`: that it's open, the window's folder and the editor. Not which
+page. That time is Testing.
+
 Nothing else: no cursor moves, no opening files, no scrolling elsewhere (the daemon's
 presence check already sees you're at the computer). Only the file you're looking at
 counts, and only while VS Code is focused, so the agent editing other open files isn't

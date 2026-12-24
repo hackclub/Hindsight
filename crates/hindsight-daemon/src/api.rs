@@ -42,6 +42,8 @@ pub struct AppState {
     pub shutdown: Arc<tokio::sync::Notify>,
     /// The page of this computer's own that's open in the browser, for presence.
     pub site: crate::site::Open,
+    /// The preview tab you're in in your editor, for presence.
+    pub preview: crate::preview::Open,
 }
 
 /// Errors surfaced to API clients. Internal details are logged, not returned.
@@ -73,6 +75,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/status", get(status))
         .route("/v1/events", post(post_events))
         .route("/v1/editor", post(editor::post))
+        .route("/v1/preview", post(crate::preview::post))
         .route("/v1/checkins", post(post_checkin))
         .route("/v1/notes", post(post_note))
         .route(
@@ -1006,6 +1009,7 @@ mod tests {
             account: Arc::new(account::Account::new().unwrap()),
             shutdown: Default::default(),
             site: Default::default(),
+            preview: Default::default(),
         });
         (router, db)
     }
@@ -1099,6 +1103,7 @@ mod tests {
             account: Arc::new(account::Account::new().unwrap()),
             shutdown: Default::default(),
             site: Default::default(),
+            preview: Default::default(),
         });
         let bearer = format!("Bearer {TOKEN}");
         let call =
@@ -1263,6 +1268,7 @@ pub(crate) mod project_attribution_tests {
             account: Arc::new(account::Account::new().unwrap()),
             shutdown: Default::default(),
             site: Default::default(),
+            preview: Default::default(),
         }
     }
 

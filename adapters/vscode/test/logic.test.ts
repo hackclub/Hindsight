@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { defaultDataDir, resolvePort } from '../src/daemon';
+import { LocalPages, PreviewWatch, REPEAT_MS, isPreview } from '../src/preview';
 import { EditBatch, REVIEW_DWELL_MS, ReviewTracker, formatEffort } from '../src/reports';
 import { KeystrokeCounter, LineTracker, REPEAT_ALLOWED, isDeletion, isKeystroke } from '../src/typing';
 
@@ -234,4 +235,62 @@ test('Enter at the end of a typed line starts a fresh one; Enter in the middle s
   t.apply({ ...insert(0, '\n'), around: [13, 13] }, true);
   doc = ['let a_value = 1;', 'let b_value = 2;'];
   assert.deepEqual(t.takeTyped((i) => doc[i]), doc);
+});
+
+test('previews are Simple Browser and Live Preview, and no other webview', () => {
+  assert.ok(isPreview('mainThreadWebview-simpleBrowser.view'));
+  assert.ok(isPreview('mainThreadWebview-browserPreview'));
+  assert.ok(isPreview('browserPreview'), 'an editor that adds no prefix');
+  for (const other of ['markdown.preview', 'claudeVSCodePanel', 'mainThreadWebview-releaseNotes', '']) {
+    assert.ok(!isPreview(other), other);
+  }
+});
+
+test('the daemon hears of a preview when it opens, now and then, and when it closes', () => {
+  const w = new PreviewWatch();
+  assert.ok(!w.due(false, 0), 'nothing to say yet');
+  assert.ok(w.due(true, 1_000));
+  assert.ok(!w.due(true, 2_000));
+  assert.ok(w.due(true, 1_000 + REPEAT_MS));
+  assert.ok(w.due(false, 40_000));
+  assert.ok(!w.due(false, 200_000));
+});
+
+test('a tab of the built-in browser is known by the address it shows first', () => {
+  const pages = new LocalPages();
+  const [shop, docs, settings] = [{}, {}, {}];
+  pages.opened(shop, 'localhost:5173', 0);
+  pages.changed(shop, 'My shop');
+  assert.ok(pages.has(shop));
+  pages.opened(docs, 'developer.mozilla.org', 0);
+  pages.changed(docs, 'Array - MDN');
+  assert.ok(!pages.has(docs));
+  for (const label of ['Settings', 'Welcome', 'Extension: Git', 'Search: localhost:5173']) {
+    pages.opened(settings, label, 0);
+    assert.ok(!pages.has(settings), label);
+  }
+  pages.changed(shop, 'example.com');
+  assert.ok(!pages.has(shop), 'the same tab, another site');
+  for (const label of ['127.0.0.1:8080', '[::1]:3000', 'shop.localhost:3000', 'localhost']) {
+    const tab = {};
+    pages.opened(tab, label, 0);
+    assert.ok(pages.has(tab), label);
+  }
+});
+
+test('a page moved to another group is the same page', () => {
+  const pages = new LocalPages();
+  const [before, after, later] = [{}, {}, {}];
+  pages.opened(before, 'localhost:5173', 0);
+  pages.changed(before, 'My shop');
+  pages.gone(before, 10_000);
+  pages.opened(after, 'My shop', 10_005);
+  assert.ok(pages.has(after) && !pages.has(before));
+  // Or the new one opens first.
+  pages.opened(later, 'My shop', 20_000);
+  pages.gone(after, 20_005);
+  assert.ok(pages.has(later));
+  pages.gone(later, 30_000);
+  pages.opened(before, 'My shop', 40_000);
+  assert.ok(!pages.has(before), 'much later, anything may be called that');
 });

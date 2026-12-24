@@ -479,8 +479,8 @@ fn attribute(
             CreditKind::Testing => before()
                 .find(|ev| crate::testing::is_test(ev) && ms(ev.ts) <= t)
                 .map_or("Your app", |ev| match ev.meta.test_kind {
-                    Some(crate::event::TestKind::Site) => "Your site",
-                    _ => "Your app",
+                    Some(crate::event::TestKind::App) | None => "Your app",
+                    Some(_) => "Your site",
                 })
                 .to_string(),
             // The app you were in, from the newest sign of you. In a terminal (or where the

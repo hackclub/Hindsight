@@ -368,7 +368,7 @@ async fn migrations_device_flow_uploads_and_stats() {
     assert!(head["hash"].is_null());
     assert_eq!(
         head["rules"],
-        json!({"window_s": 35, "confirm_s": 20, "contribution_s": 300, "testing": true})
+        json!({"window_s": 35, "confirm_s": 20, "contribution_s": 300, "testing": true, "previews": true})
     );
 
     let (st, resp) = call(

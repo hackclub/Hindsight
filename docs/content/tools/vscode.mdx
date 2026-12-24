@@ -27,7 +27,8 @@ command is found. If the command can't be found, the connect line says so and th
 
 ## What Hindsight sees
 
-The extension sends the daemon on your computer four kinds of report, and nothing else. No cursor moves, no file
+The extension sends the daemon on your computer four kinds of report, says when you're in a preview of your site, and
+sends nothing else. No cursor moves, no file
 opens, no scrolling.
 
 **Edits: what you typed.** Every change to the file you're looking at, while the window is focused, is sorted into
@@ -53,6 +54,9 @@ Cursor or Claude Code just changed counts, wherever it showed you the change.
 your computer. It key-hashes each line, keeps only the hash, and drops the text. At commit time that's how Hindsight
 counts which committed lines are yours and which the agent wrote. Lines under 12 characters and over 2,000 are skipped.
 Only the counts are uploaded.
+
+**A preview of your site.** While the tab you're in is Live Preview, or a page on `localhost` in VS Code's built-in
+browser, the extension says so, which makes that time [testing](/counting/testing). It doesn't say what page it is. Markdown previews don't count.
 
 Each report carries the file's path, the editor's name, and the workspace folder. The daemon keeps a hash of the
 path and the part inside the project (`src/lib.rs`), and drops the rest.

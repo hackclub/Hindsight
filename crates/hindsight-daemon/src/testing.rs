@@ -11,6 +11,9 @@
 //!   open ([`crate::site`]). It only counts while the system says that browser is the app
 //!   in front.
 //!
+//! * **A preview.** The Hindsight editor extension says when the tab you're in is a preview
+//!   of a site ([`crate::preview`]). It only counts while that editor is the app in front.
+//!
 //! [`Tracker`] turns that into moments: a [`EventKind::TestStarted`] when you come to it,
 //! and an [`EventKind::TestInput`] for the input you give it, at most every
 //! [`RECORD_EVERY_SECS`] seconds and once more when you leave. Never a total: how long it
@@ -56,6 +59,8 @@ pub enum What {
     App(PathBuf),
     /// A page, by a name of its own (its port and path).
     Site(String),
+    /// A page in a preview tab of your editor, which doesn't say which page.
+    Preview,
 }
 
 /// Tells programs you build from everything else on the computer.
@@ -227,11 +232,12 @@ impl Code {
     const MAX_CHECKOUTS: usize = 6;
 
     /// The code `subject` was built from: its own checkout. A page doesn't say which one
-    /// serves it, so for a site it's all of the project's.
+    /// serves it, so for a site or a preview it's
+    /// all of the project's.
     fn checkouts(db: &Db, subject: &Subject) -> Option<Vec<PathBuf>> {
         let found = match &subject.what {
             What::App(exe) => vec![git::repo_root(exe.parent()?)?],
-            What::Site(_) => {
+            What::Site(_) | What::Preview => {
                 let root = db.repo_root(&subject.project).ok()??;
                 git::checkouts(&git::repo_root(Path::new(&root))?)
             }
@@ -280,11 +286,18 @@ pub fn writer(db: Db) -> mpsc::Sender<Vec<Moment>> {
 
 /// Stores the moments as events, once the server takes tests (see [`hindsight_core::api::CreditRules`]).
 fn write(db: &Db, code: &mut Code, moments: &[Moment]) -> Result<()> {
-    if moments.is_empty() || !crate::sync::stored_rules(db).testing {
+    if moments.is_empty() {
+        return Ok(());
+    }
+    let rules = crate::sync::stored_rules(db);
+    if !rules.testing {
         return Ok(());
     }
     let hasher = db.hasher()?;
     for m in moments {
+        if m.subject.what == What::Preview && !rules.previews {
+            continue;
+        }
         let kind = match m.input_secs {
             None => EventKind::TestStarted,
             Some(_) => EventKind::TestInput,
@@ -306,6 +319,10 @@ fn write(db: &Db, code: &mut Code, moments: &[Moment]) -> Result<()> {
             What::Site(page) => {
                 e.meta.test_kind = Some(TestKind::Site);
                 e.meta.entity_hash = Some(hasher.hash(page));
+            }
+            What::Preview => {
+                e.meta.test_kind = Some(TestKind::Preview);
+                e.meta.entity_hash = Some(hasher.hash("preview"));
             }
         }
         e.check_text().map_err(|e| anyhow::anyhow!(e))?;
@@ -525,6 +542,7 @@ mod tests {
             moment(What::App(exe.clone()), 60, None),
             moment(What::App(exe), 70, Some(8)),
             moment(What::Site("5173/secret-name".into()), 80, None),
+            moment(What::Preview, 90, None),
         ];
         // Nothing until the server says it takes tests: not before the first sync, and not
         // with a server that says nothing about them.
@@ -532,6 +550,11 @@ mod tests {
         let old = serde_json::from_str(r#"{"window_s":35,"confirm_s":20}"#).unwrap();
         crate::sync::save_rules(&db, old).unwrap();
         write(&db, &mut code, &moments).unwrap();
+        assert_eq!(db.event_count().unwrap(), 0);
+        // Nor a preview, until the server says it takes those.
+        let no_previews = r#"{"window_s":35,"confirm_s":20,"testing":true}"#;
+        crate::sync::save_rules(&db, serde_json::from_str(no_previews).unwrap()).unwrap();
+        write(&db, &mut code, &moments[3..]).unwrap();
         assert_eq!(db.event_count().unwrap(), 0);
 
         crate::sync::save_rules(&db, Default::default()).unwrap();
@@ -547,6 +570,7 @@ mod tests {
                 (EventKind::TestStarted, Some(TestKind::App), None),
                 (EventKind::TestInput, Some(TestKind::App), Some(8)),
                 (EventKind::TestStarted, Some(TestKind::Site), None),
+                (EventKind::TestStarted, Some(TestKind::Preview), None),
             ]
         );
         let age = events[0].meta.build_age_s.unwrap();

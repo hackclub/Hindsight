@@ -24,7 +24,9 @@
 //!   There is no trailing credit after the last signal. Each span is attributed to the
 //!   project of the later signal. While an agent is working, a gap with only keyboard or
 //!   mouse input at both ends is not Hands-on: you were watching it (see Watching), unless
-//!   you were writing your next prompt (see Reach).
+//!   you were writing your next prompt (see Reach). Nor is one while a preview of your site
+//!   is open in your editor: that's Testing, by its rules, unless you were writing a prompt
+//!   or reading a finished run's result (see Reading).
 //! * `A` – **agent runs**: from `AgentRunStarted` to `AgentRunFinished`, extended by
 //!   `ToolUsed`. A run that never finishes (Claude Code does not fire `Stop` on interrupt)
 //!   is closed at the earliest of: the next prompt in the same session, last agent
@@ -168,7 +170,7 @@ pub const GLANCE_SECS: i64 = 15;
 /// credit the same events differently.** The server stores the version (with its configured
 /// windows) and recomputes everyone's stored time when it changes, so no minute stays
 /// credited under rules that no longer apply.
-pub const RULES_VERSION: u32 = 13;
+pub const RULES_VERSION: u32 = 14;
 
 /// How far after `e` credit may count, if `e` is a contribution: `full` (the configured
 /// contribution window), or at most [`QUICK_REPLY_SECS`] for a quick reply. See
@@ -741,6 +743,7 @@ fn analyze(events: &[(Device, &Event)], cfg: &AttentionConfig, now: DateTime<Utc
     // and the lines it changed in its session since that session's last run ended.
     let repeats = Repeats::new(sorted.iter().copied());
     let mut session_lines: HashMap<&Option<String>, u64> = HashMap::new();
+    let mut reading: Vec<Span> = Vec::new();
     let near_contribution: Option<Vec<Span>> = cfg.contribution_within.map(|c| {
         let full = c.max(Duration::milliseconds(1));
         let mut spans = Vec::new();
@@ -759,7 +762,9 @@ fn analyze(events: &[(Device, &Event)], cfg: &AttentionConfig, now: DateTime<Utc
                 let after = after.num_milliseconds().max(1);
                 spans.push((t.saturating_sub(before), t.saturating_add(after)));
             } else if let Some(r) = reading_time(e, full, *lines) {
-                spans.push((t, t.saturating_add(r.num_milliseconds())));
+                let span = (t, t.saturating_add(r.num_milliseconds()));
+                spans.push(span);
+                reading.push(span);
             }
             if e.kind == EventKind::AgentRunFinished {
                 *lines = 0;
@@ -805,7 +810,13 @@ fn analyze(events: &[(Device, &Event)], cfg: &AttentionConfig, now: DateTime<Utc
             })
             .collect(),
     );
-    let only_watching = subtract(&merge(runs.iter().map(|r| r.span).collect()), &composing);
+    // Nor is such a gap in your editor's preview of your site: the editor is in front, but
+    // you're trying the site out, which is Testing. The editor can't say that you went from
+    // the preview to the chat or the terminal beside it, so writing there and reading a
+    // finished run's result stay Hands-on.
+    let previews = subtract(&merge(testing::previews(&tagged, n)), &merge(reading));
+    let busy = runs.iter().map(|r| r.span).chain(previews).collect();
+    let only_watching = subtract(&merge(busy), &composing);
     let mut spans: Segs = Vec::new();
     let mut gap = |(a, da, pa, qa): Signal, (b, _, pb, qb): Signal| {
         if b - a > 0 && b - a <= n && next_focus_loss(da, a) >= b {

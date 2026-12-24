@@ -111,6 +111,10 @@ pub struct CreditRules {
     /// records none until the server does.
     #[serde(default)]
     pub testing: bool,
+    /// The server takes tests in an editor's preview tab ([`crate::TestKind::Preview`]). Until
+    /// it does, the daemon records none, for the same reason.
+    #[serde(default)]
+    pub previews: bool,
 }
 
 fn default_contribution_s() -> i64 {
@@ -139,6 +143,7 @@ impl From<AttentionConfig> for CreditRules {
             confirm_s: cfg.confirm_within.map_or(0, |d| d.num_seconds()),
             contribution_s: cfg.contribution_within.map_or(0, |d| d.num_seconds()),
             testing: true,
+            previews: true,
         }
     }
 }
@@ -971,6 +976,7 @@ mod tests {
         // They came from a server that doesn't take tests.
         let expected = CreditRules {
             testing: false,
+            previews: false,
             ..rules
         };
         assert_eq!(old, expected);
