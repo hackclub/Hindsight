@@ -544,8 +544,11 @@ pub fn checkouts(checkout: &Path) -> Vec<PathBuf> {
             .and_then(|g| Path::new(g.trim()).parent().map(Path::to_path_buf));
         out.extend(tree.filter(|t| t.join(".git").exists()));
     }
-    out.sort();
-    out.dedup();
+    // One folder may go by two paths: on macOS, `/var` is a link to `/private/var`, and git
+    // answers with the latter.
+    let real = |p: &PathBuf| p.canonicalize().unwrap_or_else(|_| p.clone());
+    out.sort_by_cached_key(real);
+    out.dedup_by_key(|p| real(p));
     out
 }
 
@@ -1160,7 +1163,9 @@ diff --git a/web/package-lock.json b/web/package-lock.json
         // The real layout resolves like the made-up ones.
         let checkout = repo_root(&wt).unwrap();
         assert_eq!(project_name(&checkout).as_deref(), Some("main-repo"));
-        assert_eq!(recorded_root(&checkout), main);
+        // By its real path: macOS keeps temporary folders behind a link.
+        let real = |p: &Path| p.canonicalize().unwrap();
+        assert_eq!(real(&recorded_root(&checkout)), real(&main));
 
         // A hook script that notes it ran, in place of the daemon.
         let marker = dir.join("ran.txt");
