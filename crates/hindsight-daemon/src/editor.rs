@@ -25,6 +25,7 @@
 //! key-hash the path. The path itself is never stored. It also says which editor it runs
 //! in, so the dashboard can say VS Code or Cursor rather than "Editor".
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use axum::extract::State;
@@ -154,6 +155,23 @@ fn project_root(r: &EditorReport) -> Option<std::path::PathBuf> {
         .or_else(|| dir.map(Path::to_path_buf))
 }
 
+/// Remember where the repo of a file you typed in is, as an agent's hooks do for theirs
+/// (`crate::note_repo`): a program built there is yours to test, whoever wrote the code (see
+/// `crate::testing`). Unlike them, this adds no commit hook.
+fn note_repo(db: &Db, file: &str) -> anyhow::Result<()> {
+    let Some(root) = Path::new(file).parent().and_then(git::repo_root) else {
+        return Ok(());
+    };
+    let Some(project) = git::main_repo(&root).name else {
+        return Ok(());
+    };
+    let root = git::recorded_root(&root).to_string_lossy().into_owned();
+    if db.repo_root(&project)?.as_deref() != Some(root.as_str()) {
+        db.upsert_repo(&project, &root)?;
+    }
+    Ok(())
+}
+
 /// Map an `edit` or `review` report to an event, or explain why it was rejected.
 pub fn to_event(
     r: &EditorReport,
@@ -263,6 +281,15 @@ pub fn record(db: &Db, reports: &[EditorReport], now: DateTime<Utc>) -> Result<u
     for e in &events {
         db.insert_event(e)?;
     }
+    // One look per file, however many reports it's in.
+    let typed_in: BTreeSet<&str> = event_reports
+        .iter()
+        .filter(|r| r.kind == ReportKind::Edit && r.typed_chars > 0)
+        .filter_map(|r| r.file.as_deref())
+        .collect();
+    for file in typed_in {
+        note_repo(db, file)?;
+    }
     for (p, (ts, hashes)) in &typed {
         if let Some(p) = p.as_ref().or(recent.as_ref()) {
             if !hashes.is_empty() {
@@ -307,6 +334,30 @@ mod tests {
         assert_eq!(e.meta.file_path.as_deref(), Some("lib.rs"));
         let json = serde_json::to_string(&e).unwrap();
         assert!(!json.contains("/home/me"));
+    }
+
+    #[test]
+    fn typing_in_a_repo_makes_it_known() {
+        let db = Db::open_in_memory().unwrap();
+        let dir = std::env::temp_dir().join(format!("hindsight-ed-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(dir.join("game/.git")).unwrap();
+        std::fs::create_dir_all(dir.join("notes")).unwrap();
+        let say = |kind: &str, file: &str, typed: u32, other: u32| {
+            let r = report(json!({
+                "kind": kind, "file": dir.join(file).to_str().unwrap(),
+                "typed_chars": typed, "other_chars": other,
+            }));
+            record(&db, &[r], Utc::now()).map_err(|e| e.1).unwrap();
+            db.repos().unwrap().len()
+        };
+        // Reading it, a paste alone, or a file in no repo doesn't.
+        assert_eq!(say("review", "game/main.rs", 0, 0), 0);
+        assert_eq!(say("edit", "game/main.rs", 0, 50), 0);
+        assert_eq!(say("edit", "notes/todo.md", 9, 0), 0);
+        assert_eq!(say("edit", "game/main.rs", 9, 0), 1);
+        let root = db.repo_root("game").unwrap().unwrap();
+        assert_eq!(Path::new(&root), dir.join("game"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
