@@ -199,7 +199,7 @@ fn strip(t: &Tokens) -> Tokens {
 /// Share of prompt tokens served from the cache: reads over everything the model was sent.
 fn hit_rate(t: &Tokens) -> Option<f64> {
     let sent = t.input + t.cache_read + t.cache_write;
-    (sent > 0).then(|| t.cache_read as f64 / sent as f64)
+    (sent > 0).then_some(t.cache_read as f64 / sent as f64)
 }
 
 fn sum_some(a: Option<f64>, b: Option<f64>) -> Option<f64> {
