@@ -2,7 +2,7 @@
   "name": "hindsight",
   "displayName": "Hindsight",
   "description": "Counts your hand coding and diff reviews in Hindsight, the attention-based time tracker for Hack Club.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "publisher": "hackclub",
   "license": "AGPL-3.0-only",
   "repository": {

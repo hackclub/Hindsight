@@ -208,6 +208,9 @@ pub enum TestKind {
     App,
     /// A page served from this computer, open in your browser.
     Site,
+    /// A page open in a preview tab of your editor. The editor is an agent app, so presence
+    /// records the same input as `UserActive`, which vouches for what you write there.
+    Preview,
 }
 
 /// Privacy-safe event metadata. There is deliberately **no** field that can hold prompt

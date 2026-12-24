@@ -82,7 +82,7 @@ An event's `meta` is a closed struct. A field that isn't on this list is rejecte
 | `checkin_kind` | `question`, `note` or `snapshot` | Byte check-ins |
 | `checkin_text` | What you wrote to Byte, 4,000 characters at most | Byte answers and notes only |
 | `evidence_hash` | A salted hash that commits to a snapshot's picture | Snapshots |
-| `test_kind` | `app` or `site`: what you were testing | Tests |
+| `test_kind` | `app`, `site` or `preview`: what you were testing | Tests |
 | `input_secs` | In how many seconds there was input since the test's last event. A count, never what the input was | Input in a test |
 | `build_age_s` | How many seconds before the test the program was built | The start of an app's test |
 | `code_hash` | Keyed hash of all the project's files together. It says whether two tests were of the same code, and nothing about the code | The start and end of a test |
@@ -178,6 +178,8 @@ When the app in front isn't an agent app, the daemon checks whether the program 
 The events carry the project, `app`, a keyed hash of the program's path, in how many seconds there was input, and how long before the test the program was built. The program's name and path are thrown away. Two tests of the same program have the same hash, and nobody can turn it back into a name.
 
 With the [browser extension](/tools/browser), a page on `localhost` is a test too. The extension can only see pages on your own computer. It tells the daemon the page's port and path, which become a keyed hash in the same two events, with `site` as the kind. Anything after a `?` or `#` is dropped before it's hashed.
+
+A preview tab in your editor (Live Preview, or a page on `localhost` in VS Code's built-in browser) is a test as well, with `preview` as the kind. The editor extension only tells the daemon that the tab you're in is a preview, and in which folder. It doesn't say which page, so every preview has the same hash.
 
 When a test starts and when it ends, the daemon also works out one hash for the state of the project's files, so testing a change can be told from testing the same code again. It asks git which files there are and which changed, and has git hash the changed ones. Ignored files are left out. All of that becomes one hash, keyed with [your hash key](#only-on-your-computer), and only that is kept. Nobody can get a file, a name or a number of files back out of it. For a project without git, or one that takes longer than 5 seconds to look through, there's no hash.
 

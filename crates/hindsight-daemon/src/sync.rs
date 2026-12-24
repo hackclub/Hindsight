@@ -52,6 +52,7 @@ pub fn stored_rules(db: &Db) -> CreditRules {
         .and_then(|v| serde_json::from_str(&v).ok())
         .unwrap_or(CreditRules {
             testing: false,
+            previews: false,
             ..CreditRules::default()
         })
 }

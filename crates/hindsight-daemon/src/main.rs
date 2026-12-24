@@ -37,6 +37,7 @@ mod login;
 mod lsp;
 mod pictures;
 mod presence;
+mod preview;
 mod profile;
 mod recap;
 mod review;
@@ -703,8 +704,9 @@ async fn run(cfg: Config) -> Result<()> {
         account: Arc::new(account::Account::new()?),
         shutdown: Default::default(),
         site: Default::default(),
+        preview: Default::default(),
     };
-    let site = state.site.clone();
+    let (site, preview) = (state.site.clone(), state.preview.clone());
     let shutdown = state.shutdown.clone();
     tokio::spawn(sync::run_loop(db.clone(), cfg.clone()));
     tokio::spawn(history::run_loop(
@@ -713,7 +715,7 @@ async fn run(cfg: Config) -> Result<()> {
         state.history.clone(),
     ));
     browser::refresh(&cfg.data_dir);
-    presence::spawn(db.clone(), site);
+    presence::spawn(db.clone(), site, preview);
     watchdog::start();
     tokio::spawn(zed_agent::run_loop(db.clone()));
 

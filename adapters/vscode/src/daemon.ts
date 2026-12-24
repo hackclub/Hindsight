@@ -68,6 +68,7 @@ export class Daemon {
   private readsRefused = false;
   /** The daemon doesn't know `deleted_keys`. */
   private deletionsRefused = false;
+  private readonly appName: string | undefined;
   connection: Connection = 'unreachable';
 
   /** @param app The editor's name, sent with every report. */
@@ -75,7 +76,9 @@ export class Daemon {
     private settings: DaemonSettings,
     private log: (line: string) => void,
     private app?: string,
-  ) {}
+  ) {
+    this.appName = app;
+  }
 
   configure(settings: DaemonSettings): void {
     this.settings = settings;
@@ -194,6 +197,14 @@ export class Daemon {
       }
     } finally {
       this.sending = false;
+    }
+  }
+
+  /** Say whether the tab you're in is a preview of your site. Not queued: only now matters.
+   *  A daemon from before previews were tests answers 404, which changes nothing. */
+  async preview(open: boolean, window: string, workspace: string | undefined): Promise<void> {
+    if (this.appName) {
+      await this.request('POST', '/v1/preview', { open, window, app: this.appName, workspace });
     }
   }
 
