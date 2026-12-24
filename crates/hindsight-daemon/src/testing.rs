@@ -66,39 +66,37 @@ pub enum What {
 /// Tells programs you build from everything else on the computer.
 #[derive(Default)]
 pub struct OwnApps {
-    /// The last program asked about, so the disk is only read when another one comes to
-    /// the front.
+    /// The last program asked about and the project it's in, so the disk is only read when
+    /// another one comes to the front. Not whether you've worked in that project: you may
+    /// start to between two looks at the same program.
     last: Option<(PathBuf, Option<String>)>,
 }
 
 impl OwnApps {
     /// The project `exe` was built in, if it's one you've worked in.
     pub fn project(&mut self, db: &Db, exe: &Path) -> Option<String> {
-        if let Some((_, project)) = self.last.as_ref().filter(|(last, _)| last == exe) {
-            return project.clone();
+        if self.last.as_ref().is_none_or(|(last, _)| last != exe) {
+            self.last = Some((exe.to_path_buf(), project_of(exe)));
         }
-        let project = project_of(db, exe).unwrap_or_else(|e| {
-            tracing::warn!(error = %e, "testing: can't look up your projects");
-            None
-        });
-        self.last = Some((exe.to_path_buf(), project.clone()));
-        project
+        let project = self.last.as_ref()?.1.as_ref()?;
+        // A repo you only cloned to run what's in it isn't your work.
+        match db.repo_root(project) {
+            Ok(root) => root.map(|_| project.clone()),
+            Err(e) => {
+                tracing::warn!(error = %e, "testing: can't look up your projects");
+                None
+            }
+        }
     }
 }
 
-fn project_of(db: &Db, exe: &Path) -> Result<Option<String>> {
-    let found = || {
-        let checkout = git::repo_root(exe.parent()?)?;
-        // `None` when the repo is your home folder or a whole drive (dotfiles kept in git):
-        // every program you installed for yourself would be inside it.
-        git::project_path(&checkout, &checkout, exe.to_str()?)?;
-        git::project_name(&checkout)
-    };
-    let Some(project) = found() else {
-        return Ok(None);
-    };
-    // A repo you only cloned to run what's in it isn't your work.
-    Ok(db.repo_root(&project)?.map(|_| project))
+/// The project of the repo a program is inside.
+fn project_of(exe: &Path) -> Option<String> {
+    let checkout = git::repo_root(exe.parent()?)?;
+    // `None` when the repo is your home folder or a whole drive (dotfiles kept in git):
+    // every program you installed for yourself would be inside it.
+    git::project_path(&checkout, &checkout, exe.to_str()?)?;
+    git::project_name(&checkout)
 }
 
 /// Something to record about a test.
@@ -420,6 +418,19 @@ mod tests {
         assert_eq!(own.project(&db, &cloned), None);
         // Outside any repo.
         assert_eq!(own.project(&db, &dir.0.join("discord.exe")), None);
+        assert_eq!(own.project(&db, &exe), game());
+    }
+
+    #[test]
+    fn a_program_becomes_yours_once_you_work_in_its_repo() {
+        let dir = Folder::new();
+        let db = Db::open_in_memory().unwrap();
+        let root = dir.repo("game");
+        let exe = root.join("game.exe");
+        let mut own = OwnApps::default();
+        assert_eq!(own.project(&db, &exe), None);
+        // Only an editor was in front in between, which isn't asked about here.
+        db.upsert_repo("game", &root.to_string_lossy()).unwrap();
         assert_eq!(own.project(&db, &exe), game());
     }
 
