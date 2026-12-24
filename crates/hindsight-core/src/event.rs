@@ -151,6 +151,13 @@ pub enum EventKind {
     /// The agent app stopped being the focused window: the user switched to another app or
     /// minimized it. Closes any open attention window at that moment.
     FocusLost,
+    /// You came to your own app, or to your site on this computer, to try it out. Recorded by
+    /// presence when a program from one of your repos, or a browser on a local page, becomes
+    /// the focused window. See [`crate::testing`].
+    TestStarted,
+    /// Keyboard or mouse input in that test, at most every 15 seconds and once more when you
+    /// leave. Like [`EventKind::UserActive`], it says nothing about what the input was.
+    TestInput,
     /// The server's receipt for an upload, recorded the moment it arrived
     /// ([`EventMeta::receipt`]). Everything sealed after it was recorded later: see
     /// [`crate::receipt`]. Neither a human nor an agent signal.
@@ -191,6 +198,16 @@ pub enum CheckinKind {
     /// that separately, for its owner alone (`/api/v1/snapshots`), and only when picture
     /// uploads are on. It may carry a commitment to it ([`EventMeta::evidence_hash`]).
     Snapshot,
+}
+
+/// What a test was of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TestKind {
+    /// A program built in one of your repos.
+    App,
+    /// A page served from this computer, open in your browser.
+    Site,
 }
 
 /// Privacy-safe event metadata. There is deliberately **no** field that can hold prompt
@@ -309,6 +326,23 @@ pub struct EventMeta {
     /// nothing about the picture until you choose to show both. See [`crate::evidence`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub evidence_hash: Option<String>,
+    /// Tests only: whether it was a program or a page. `entity_hash` says whether two tests
+    /// were of the same one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub test_kind: Option<TestKind>,
+    /// Input in a test only: in how many of the seconds since the test's last event there
+    /// was input. A count, never what the input was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_secs: Option<u32>,
+    /// The start of a test of a program only: how many seconds before it the program's file
+    /// was last written, which is when it was built.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build_age_s: Option<u64>,
+    /// The start and the end of a test only: a keyed hash of the project's files as they were
+    /// then, so testing the same code again can be told from testing a change. It says
+    /// whether two tests were of the same code, and nothing about the code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code_hash: Option<String>,
     /// Receipts only: the server's receipt for an upload, as it sent it (the time it issued
     /// it and a keyed hash). See [`crate::receipt`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -406,12 +440,14 @@ impl Event {
     /// snapshots; a model name only on a finished run; an app's name only on input and
     /// editor events, and only a name from [`crate::app`]; a tool call's outcome only on a
     /// tool call, and interrupts only on a finished run; a picture's commitment only on a
-    /// snapshot, and only as a hash; a receipt only on a receipt, which carries nothing
-    /// else. Checked by the daemon before storing and by the server before accepting.
+    /// snapshot, and only as a hash; what was tested only on a test; a receipt only on a
+    /// receipt, which carries nothing else. Checked by the daemon before storing and by the
+    /// server before accepting.
     pub fn check_text(&self) -> Result<(), &'static str> {
         self.check_git_fields()?;
         self.check_receipt()?;
         self.check_file_path()?;
+        self.check_test()?;
         let m = &self.meta;
         if (m.tool_failed.is_some() || m.interrupted.is_some()) && self.kind != EventKind::ToolUsed
         {
@@ -491,6 +527,44 @@ impl Event {
     pub fn is_snapshot(&self) -> bool {
         self.kind == EventKind::CheckinAnswered
             && self.meta.checkin_kind == Some(CheckinKind::Snapshot)
+    }
+
+    /// What was tested only on a test, which carries nothing else.
+    fn check_test(&self) -> Result<(), &'static str> {
+        let m = &self.meta;
+        if !matches!(self.kind, EventKind::TestStarted | EventKind::TestInput) {
+            let none = m.test_kind.is_none()
+                && m.input_secs.is_none()
+                && m.build_age_s.is_none()
+                && m.code_hash.is_none();
+            return if none {
+                Ok(())
+            } else {
+                Err("only a test may say what was tested")
+            };
+        }
+        if self.project.is_none() || m.test_kind.is_none() {
+            return Err("a test must say what was tested, and in which project");
+        }
+        if m.input_secs.is_some() && self.kind != EventKind::TestInput {
+            return Err("only input in a test may count its seconds");
+        }
+        let built = self.kind == EventKind::TestStarted && m.test_kind == Some(TestKind::App);
+        if m.build_age_s.is_some() && !built {
+            return Err("only the start of a program's test may say when it was built");
+        }
+        let bare = EventMeta {
+            test_kind: None,
+            input_secs: None,
+            build_age_s: None,
+            code_hash: None,
+            entity_hash: None,
+            ..m.clone()
+        };
+        if bare != EventMeta::default() {
+            return Err("a test carries nothing but what was tested");
+        }
+        Ok(())
     }
 
     fn check_receipt(&self) -> Result<(), &'static str> {
@@ -580,6 +654,39 @@ mod tests {
         elsewhere.meta.receipt = Some(token);
         assert!(elsewhere.check_text().is_err());
         assert!(!EventKind::Receipt.is_human_signal() && !EventKind::Receipt.is_agent_signal());
+    }
+
+    #[test]
+    fn only_a_test_says_what_was_tested_and_nothing_else() {
+        let with = |kind, f: &dyn Fn(&mut Event)| {
+            let mut e = Event::new(Utc::now(), Source::Daemon, kind);
+            e.project = Some("game".into());
+            e.meta.test_kind = Some(TestKind::App);
+            f(&mut e);
+            e.check_text()
+        };
+        use EventKind::{TestInput, TestStarted, UserActive};
+        assert_eq!(with(TestStarted, &|e| e.meta.build_age_s = Some(9)), Ok(()));
+        assert_eq!(with(TestInput, &|e| e.meta.input_secs = Some(9)), Ok(()));
+        for kind in [TestStarted, TestInput] {
+            assert_eq!(
+                with(kind, &|e| e.meta.code_hash = Some("c0de".into())),
+                Ok(())
+            );
+        }
+        assert!(with(TestStarted, &|e| e.meta.input_secs = Some(9)).is_err());
+        assert!(with(TestInput, &|e| e.meta.build_age_s = Some(9)).is_err());
+        assert!(with(TestStarted, &|e| {
+            e.meta.test_kind = Some(TestKind::Site);
+            e.meta.build_age_s = Some(9);
+        })
+        .is_err());
+        assert!(with(TestStarted, &|e| e.project = None).is_err());
+        assert!(with(TestStarted, &|e| e.meta.test_kind = None).is_err());
+        assert!(with(TestStarted, &|e| e.meta.text_len = Some(1)).is_err());
+        assert!(with(UserActive, &|_| ()).is_err());
+        // It isn't a sign of you in your agent's app: it vouches for no prompt.
+        assert!(!TestInput.is_human_signal() && !TestInput.is_agent_signal());
     }
 
     #[test]

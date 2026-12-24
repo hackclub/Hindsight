@@ -50,14 +50,17 @@ pub fn stored_rules(db: &Db) -> CreditRules {
         .ok()
         .flatten()
         .and_then(|v| serde_json::from_str(&v).ok())
-        .unwrap_or_default()
+        .unwrap_or(CreditRules {
+            testing: false,
+            ..CreditRules::default()
+        })
 }
 
 pub fn rules(db: &Db) -> AttentionConfig {
     stored_rules(db).attention()
 }
 
-fn save_rules(db: &Db, rules: CreditRules) -> Result<()> {
+pub(crate) fn save_rules(db: &Db, rules: CreditRules) -> Result<()> {
     db.kv_set(RULES_KEY, &serde_json::to_string(&rules)?)
 }
 

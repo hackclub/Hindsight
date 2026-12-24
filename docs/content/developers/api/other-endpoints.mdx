@@ -32,7 +32,7 @@ curl "https://hindsight.example.com/api/v1/users/orpheus/stats?start_date=2026-1
 Alongside the usual fields, you also get Hindsight's own:
 
 <ResponseField name="total_seconds" type="number">
-  The effort that counts: Hands-on plus Watching.
+  The effort that counts: Hands-on, Watching and Testing.
 </ResponseField>
 
 <ResponseField name="human_seconds" type="number">
@@ -41,6 +41,10 @@ Alongside the usual fields, you also get Hindsight's own:
 
 <ResponseField name="ai_assisted_seconds" type="number">
   Watching time.
+</ResponseField>
+
+<ResponseField name="testing_seconds" type="number">
+  Testing time.
 </ResponseField>
 
 <ResponseField name="unattended_seconds" type="number">

@@ -213,7 +213,13 @@ export class Daemon {
 }
 
 interface RecapJson {
-  projects?: { project?: string | null; human_seconds?: number; ai_assisted_seconds?: number; unattended_seconds?: number }[];
+  projects?: {
+    project?: string | null;
+    human_seconds?: number;
+    ai_assisted_seconds?: number;
+    testing_seconds?: number;
+    unattended_seconds?: number;
+  }[];
 }
 
 /** The projects in `GET /v1/recap/today`. */
@@ -224,6 +230,7 @@ export function parseRecap(json: unknown): ProjectDay[] {
     name: typeof p.project === 'string' ? p.project : null,
     hand: n(p.human_seconds),
     watch: n(p.ai_assisted_seconds),
+    test: n(p.testing_seconds),
     away: n(p.unattended_seconds),
   }));
 }

@@ -498,6 +498,10 @@
     background: var(--accent);
   }
 
+  .test {
+    background: var(--test);
+  }
+
   .tok-input {
     background: var(--tok-input);
   }

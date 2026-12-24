@@ -1,5 +1,5 @@
 //! One local day of one computer's events, rolled up for the dashboard: Hands-on,
-//! Watching and Unattended time (per project too), where it went by language and tool, how
+//! Watching, Testing and Unattended time (per project too), where it went by language and tool, how
 //! the agent was steered, what it cost, a timeline and the day's markers.
 //!
 //! The daemon rolls up its own computer's events; the server rolls up your other devices'
@@ -49,6 +49,9 @@ pub struct ProjectDay {
     pub project: Option<String>,
     pub hand: u64,
     pub ai: u64,
+    /// Testing.
+    #[serde(default)]
+    pub test: u64,
     pub away: u64,
     pub prompts: u64,
     /// Of `prompts`, the quick and the long ones ([`PromptTier`]); the rest are normal.
@@ -171,6 +174,9 @@ pub struct DayRollup {
     pub date: String,
     pub hand: u64,
     pub ai: u64,
+    /// Testing.
+    #[serde(default)]
+    pub test: u64,
     pub away: u64,
     pub checkins: u64,
     pub projects: Vec<ProjectDay>,
@@ -230,7 +236,7 @@ pub struct DayRollup {
 
 impl DayRollup {
     pub fn effort(&self) -> u64 {
-        self.hand + self.ai
+        self.hand + self.ai + self.test
     }
 
     pub fn project_mut(&mut self, project: &Option<String>) -> &mut ProjectDay {
@@ -259,6 +265,7 @@ impl DayRollup {
     pub fn merge(&mut self, o: &DayRollup) {
         self.hand += o.hand;
         self.ai += o.ai;
+        self.test += o.test;
         self.away += o.away;
         self.checkins += o.checkins;
         for op in &o.projects {
@@ -293,14 +300,19 @@ impl DayRollup {
             self.summary.clone_from(&o.summary);
         }
         self.projects
-            .sort_by_key(|p| std::cmp::Reverse((p.hand + p.ai, p.last_ts)));
+            .sort_by_key(|p| std::cmp::Reverse((p.effort(), p.last_ts)));
     }
 }
 
 impl ProjectDay {
+    pub fn effort(&self) -> u64 {
+        self.hand + self.ai + self.test
+    }
+
     fn merge(&mut self, o: &ProjectDay) {
         self.hand += o.hand;
         self.ai += o.ai;
+        self.test += o.test;
         self.away += o.away;
         self.prompts += o.prompts;
         self.quick_prompts += o.quick_prompts;
@@ -463,6 +475,14 @@ fn attribute(
                 .find(|ev| ev.kind.is_agent_signal())
                 .or_else(|| sorted[idx..].iter().find(|ev| ev.kind.is_agent_signal()))
                 .map_or_else(|| "Agents".to_string(), |ev| tool_label(&ev.source)),
+            // What you tried out is no tool: say what kind of thing it was.
+            CreditKind::Testing => before()
+                .find(|ev| crate::testing::is_test(ev) && ms(ev.ts) <= t)
+                .map_or("Your app", |ev| match ev.meta.test_kind {
+                    Some(crate::event::TestKind::Site) => "Your site",
+                    _ => "Your app",
+                })
+                .to_string(),
             // The app you were in, from the newest sign of you. In a terminal (or where the
             // app wasn't recorded) that's the agent you were working with there, if any.
             CreditKind::HandsOn => {
@@ -648,12 +668,14 @@ pub fn compute(
     let r = recap::compute(events, cfg, start, stop, date);
     day.hand = r.human_seconds;
     day.ai = r.ai_assisted_seconds;
+    day.test = r.testing_seconds;
     day.away = r.unattended_seconds;
     day.checkins = r.checkins;
     for p in &r.projects {
         let pd = day.project_mut(&p.project);
         pd.hand = p.human_seconds;
         pd.ai = p.ai_assisted_seconds;
+        pd.test = p.testing_seconds;
         pd.away = p.unattended_seconds;
     }
 
@@ -904,9 +926,9 @@ pub fn compute(
     day.blocks.sort_by_key(|b| b.start);
 
     day.projects
-        .retain(|p| p.hand + p.ai + p.away + p.prompts + p.commits > 0 || p.last_ts.is_some());
+        .retain(|p| p.effort() + p.away + p.prompts + p.commits > 0 || p.last_ts.is_some());
     day.projects
-        .sort_by_key(|p| std::cmp::Reverse((p.hand + p.ai, p.last_ts)));
+        .sort_by_key(|p| std::cmp::Reverse((p.effort(), p.last_ts)));
     day
 }
 
@@ -1015,6 +1037,42 @@ mod tests {
         e.meta.entity_hash = Some(file.into());
         e.meta.lines_added = Some(3);
         e
+    }
+
+    #[test]
+    fn testing_is_effort_and_says_what_was_tested() {
+        let test = |kind, secs, what| {
+            let mut e = Event::new(ts(secs), Source::Daemon, kind).with_project(Some("a".into()));
+            e.meta.test_kind = Some(what);
+            e
+        };
+        use crate::event::TestKind::{App, Site};
+        let events = [
+            edit(1000, "s1", "f1"),
+            test(EventKind::TestStarted, 2000, App),
+            test(EventKind::TestInput, 2030, App),
+            test(EventKind::TestStarted, 2040, Site),
+            test(EventKind::TestInput, 2050, Site),
+            ev(EventKind::PromptSubmitted, 2100, "a", "s1"),
+        ];
+        let d = day(&events);
+        assert_eq!(d.test, 40);
+        assert_eq!(d.effort(), d.hand + d.ai + 40);
+        assert_eq!((d.projects[0].test, d.projects.len()), (40, 1));
+        assert_eq!((d.tools["Your app"], d.tools["Your site"]), (30, 10));
+        // It's work on the timeline too.
+        let counted: u64 = d
+            .blocks
+            .iter()
+            .filter(|b| b.counted)
+            .map(|b| b.seconds)
+            .sum();
+        assert!(counted >= 40, "{:?}", d.blocks);
+        let all = recap::compute(&events, &cfg(), ts(0), ts(86_400), "d");
+        assert_eq!(
+            (all.testing_seconds, all.effort_seconds()),
+            (40, d.effort())
+        );
     }
 
     #[test]

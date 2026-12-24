@@ -2,7 +2,7 @@
 // In the app, any card fed from here shows a "Sample" tag (see `live.ts`).
 
 import type { LogDay, LogEntry, ProjectDayRow, ProjectDetail } from './dashboard';
-import type { Tokens, UsageRow } from './api';
+import { effort, type Tokens, type UsageRow } from './api';
 import type { UsageDay } from './usage';
 
 const H = 3600;
@@ -34,7 +34,8 @@ export const today = {
   countedSeconds: 5 * H + 25 * M,
   awaySeconds: 1 * H + 5 * M,
   handSeconds: 2 * H + 13 * M,
-  aiSeconds: 3 * H + 12 * M,
+  aiSeconds: 2 * H + 49 * M,
+  testSeconds: 23 * M,
   checkins: 3,
   /** The "now" line on the timeline. */
   now: '17:40',
@@ -80,7 +81,7 @@ export interface Project {
   name: string;
   /** Its top two languages and main tool. */
   stack: string[];
-  /** Effort (Hands-on + Watching) since tracking started. */
+  /** Effort (Hands-on, Watching and Testing) since tracking started. */
   totalSeconds: number;
   /** Effort in the last 7 days, today included. */
   weekSeconds: number;
@@ -88,8 +89,8 @@ export interface Project {
   /** Counted minutes per week, oldest first, the last week ending today. Every project shares
    *  the same weeks, so the rows line up into one timeline. */
   weeks: number[];
-  /** Share of effort that was Hands-on (prompting, reviewing, typing), 0..100. The rest is Watching. */
-  handShare: number;
+  /** Hands-on, Watching and Testing as percents of its effort. */
+  shares: { hand: number; ai: number; test: number };
   /** AI-written lines still in the repo a week later, 0..100. */
   keptAi: number | null;
   reprompts: number | null;
@@ -188,6 +189,7 @@ export interface DayRecap {
   date: string;
   handSeconds: number;
   aiSeconds: number;
+  testSeconds: number;
   awaySeconds: number;
   checkins: number;
   /** Projects with counted time that day, most first. */
@@ -204,7 +206,7 @@ export const summaries = [
   'Paired with the agent on tests. Coverage up, reprompts down.',
   'Planning and research. Most time was reading docs on allowlisted sites.'
 ];
-// minutes of hands-on / watching / unattended per day, repeating
+// minutes of hands-on / watching and testing / unattended per day, repeating
 const pattern: [number, number, number][] = [
   [133, 192, 65], [150, 40, 10], [60, 170, 45], [35, 20, 0],
   [70, 210, 80], [90, 140, 30], [0, 0, 0], [120, 95, 20],
@@ -221,11 +223,15 @@ export const trackingSince = '2026-06-01';
 
 export interface DayActivity {
   date: string;
-  /** Seconds of Hands-on, Watching and Unattended time (never counted). */
+  /** Seconds of Hands-on, Watching, Testing and Unattended time (never counted). */
   hand: number;
   ai: number;
+  test: number;
   away: number;
 }
+
+/** Part of the time next to Hands-on goes to trying out what the agent made. */
+const testOf = (rest: number) => Math.round(rest * 0.12);
 
 /** Deterministic 0..1 noise, so the sample calendar looks the same on every load. */
 function noise(n: number): number {
@@ -256,7 +262,8 @@ export function activity(endIso: string): DayActivity[] {
         away = Math.round(ai * noise(i + 1300) * 0.4);
       }
     }
-    out.push({ date: iso(date), hand: hand * M, ai: ai * M, away: away * M });
+    const test = testOf(ai);
+    out.push({ date: iso(date), hand: hand * M, ai: (ai - test) * M, test: test * M, away: away * M });
   }
   return out;
 }
@@ -335,20 +342,24 @@ export function overview(range: Range, endIso: string) {
 
   const hand = days.reduce((t, d) => t + d.hand, 0);
   const ai = days.reduce((t, d) => t + d.ai, 0);
+  const test = days.reduce((t, d) => t + d.test, 0);
   const away = days.reduce((t, d) => t + d.away, 0);
-  const counted = hand + ai;
-  const active = days.filter((d) => d.hand + d.ai > 0);
-  const best = days.reduce((b, d) => (d.hand + d.ai > b.hand + b.ai ? d : b), days[0]);
+  const counted = effort({ hand, ai, test });
+  const active = days.filter((d) => effort(d) > 0);
+  const best = days.reduce((b, d) => (effort(d) > effort(b) ? d : b), days[0]);
 
   const projectRows =
     range === '7d'
       ? sampleProjects.filter((p) => p.countedSeconds > 0).map((p) => {
           const h = Math.round((p.countedSeconds * p.handShare) / 100);
-          return { name: p.name, hand: h, ai: p.countedSeconds - h };
+          const t = testOf(p.countedSeconds - h);
+          return { name: p.name, hand: h, ai: p.countedSeconds - h - t, test: t };
         })
-      : projectMix[range].map(([name, share, effort]) => {
+      : projectMix[range].map(([name, share, handShare]) => {
           const total = (counted * share) / 100;
-          return { name, hand: Math.round((total * effort) / 100), ai: Math.round((total * (100 - effort)) / 100) };
+          const rest = Math.round((total * (100 - handShare)) / 100);
+          const t = testOf(rest);
+          return { name, hand: Math.round((total * handShare) / 100), ai: rest - t, test: t };
         });
 
   const shares = (mix: [string, number][]): Share[] =>
@@ -358,6 +369,7 @@ export function overview(range: Range, endIso: string) {
     days,
     hand,
     ai,
+    test,
     away,
     counted,
     activeDays: active.length,
@@ -378,7 +390,7 @@ export function streaks(days: DayActivity[]): { current: number; best: number } 
   let toYesterday = 0;
   for (const d of days) {
     toYesterday = run;
-    run = d.hand + d.ai > 0 ? run + 1 : 0;
+    run = effort(d) > 0 ? run + 1 : 0;
     best = Math.max(best, run);
   }
   return { current: run || toYesterday, best };
@@ -431,10 +443,11 @@ export const recapToday = {
   date: today.date,
   human_seconds: today.handSeconds,
   ai_assisted_seconds: today.aiSeconds,
+  testing_seconds: today.testSeconds,
   unattended_seconds: today.awaySeconds,
   checkins: today.checkins,
   projects: [
-    { project: 'hindsight', human_seconds: 90 * M, ai_assisted_seconds: 145 * M, unattended_seconds: 65 * M },
+    { project: 'hindsight', human_seconds: 90 * M, ai_assisted_seconds: 122 * M, testing_seconds: 23 * M, unattended_seconds: 65 * M },
     { project: 'byte-sprites', human_seconds: 43 * M, ai_assisted_seconds: 37 * M, unattended_seconds: 0 },
     { project: null, human_seconds: 0, ai_assisted_seconds: 10 * M, unattended_seconds: 0 }
   ]
@@ -524,15 +537,16 @@ export function projectDetail(name: string, endIso: string): ProjectDetail | nul
     let minutes = 0;
     if (meta.from !== undefined && (back > meta.from || back < (meta.until ?? 0))) minutes = 0;
     else if (back < 7) minutes = meta.last7[6 - back];
-    else if (meta.from !== undefined && d.hand + d.ai > 0 && noise(seed) < 0.75)
-      minutes = Math.round(((d.hand + d.ai) / 60) * (0.35 + noise(seed + 1) * 0.5));
-    else if (d.hand + d.ai > 0 && noise(seed) < traits.weight * 1.7)
-      minutes = Math.round(((d.hand + d.ai) / 60) * Math.min(1, traits.weight * (1.2 + noise(seed + 1))));
+    else if (meta.from !== undefined && effort(d) > 0 && noise(seed) < 0.75)
+      minutes = Math.round((effort(d) / 60) * (0.35 + noise(seed + 1) * 0.5));
+    else if (effort(d) > 0 && noise(seed) < traits.weight * 1.7)
+      minutes = Math.round((effort(d) / 60) * Math.min(1, traits.weight * (1.2 + noise(seed + 1))));
     const base: ProjectDayRow = {
       date: d.date,
       project: name,
       hand: 0,
       ai: 0,
+      test: 0,
       away: 0,
       prompts: 0,
       tasks: 0,
@@ -553,7 +567,8 @@ export function projectDetail(name: string, endIso: string): ProjectDetail | nul
     };
     if (minutes === 0) return base;
     const hand = Math.round((minutes * meta.handShare) / 100) * M;
-    const ai = minutes * M - hand;
+    const test = testOf(minutes - hand / M) * M;
+    const ai = minutes * M - hand - test;
     const tasks = ai ? Math.max(1, Math.round(ai / 60 / 35)) : 0;
     const commits = Math.round(noise(seed + 2) * 2.4 + (minutes > 90 ? 1 : 0));
     const lines = commits * Math.round(30 + noise(seed + 3) * 140);
@@ -574,6 +589,7 @@ export function projectDetail(name: string, endIso: string): ProjectDetail | nul
       ...base,
       hand,
       ai,
+      test,
       away: Math.round(ai * noise(seed + 4) * 0.3),
       prompts: tasks + Math.round(tasks * meta.reprompts),
       tasks,
@@ -617,9 +633,9 @@ export function projectDetail(name: string, endIso: string): ProjectDetail | nul
           entries.push({ kind: 'commit', at: m.at, commit: hex(clockToMin(m.at)), byAgent: true, added: 84, removed: 21 });
         else entries.push({ kind: 'checkin', at: m.at, text: byte.notes.find((x) => x.at === m.at)?.text ?? null });
       }
-    } else if (row.hand + row.ai > 0) {
+    } else if (effort(row) > 0) {
       const seed = i * 53 + pi * 389;
-      const total = Math.round((row.hand + row.ai) / 60);
+      const total = Math.round(effort(row) / 60);
       let t = 9 * 60 + Math.round(noise(seed) * 5) * 30;
       let left = total;
       const parts = left > 150 ? 3 : left > 60 ? 2 : 1;
@@ -658,7 +674,7 @@ export function projectDetail(name: string, endIso: string): ProjectDetail | nul
       entries.push({ kind: 'snapshot', at: s.at, branch: s.branch, commit: s.commit, files: s.filesChanged });
     if (entries.length === 0) continue;
     entries.sort((a, b) => a.at.localeCompare(b.at));
-    log.push({ date: row.date, seconds: row.hand + row.ai, entries });
+    log.push({ date: row.date, seconds: effort(row), entries });
   }
 
   const lastTs = Math.max(0, ...days.map((d) => d.last_ts ?? 0)) || null;

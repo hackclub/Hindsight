@@ -1,5 +1,5 @@
-//! Server-side crediting: turns stored events into per-minute Hands-on, Watching and
-//! Unattended time, and answers recap requests (`GET /api/v1/recap`).
+//! Server-side crediting: turns stored events into per-minute Hands-on, Watching,
+//! Testing and Unattended time, and answers recap requests (`GET /api/v1/recap`).
 //!
 //! All of a user's devices are counted together, so two computers can't double count and
 //! "one agent at a time" holds across machines. The rules come from the server's config
@@ -13,7 +13,7 @@ use chrono::{DateTime, Duration, DurationRound, Utc};
 use hindsight_core::api::{MinuteBucket, Recap};
 use hindsight_core::attention::{self, AttentionConfig, Device};
 use hindsight_core::files::{self, FileTime};
-use hindsight_core::{recap, Event};
+use hindsight_core::{recap, testing, Event};
 use serde::Deserialize;
 use sqlx::types::Json as SqlJson;
 use sqlx::PgPool;
@@ -36,8 +36,9 @@ const LOOKAHEAD: Duration = Duration::hours(1);
 /// How far forward a new event can change credit: its attention window, the agent run it
 /// opens (closed after [`attention::RUN_IDLE_TIMEOUT_SECS`] without activity), or how far a
 /// contribution lets time count (at most [`crate::config::CONTRIBUTION_RANGE_SECS`]). A
-/// contribution also reaches as far back, well inside [`LOOKBEHIND`].
-const REACH_FORWARD: Duration = Duration::minutes(30);
+/// contribution also reaches as far back, well inside [`LOOKBEHIND`]. A change to the code
+/// reaches furthest: testing it counts for hours ([`testing::REACH_SECS`]).
+const REACH_FORWARD: Duration = Duration::seconds(testing::REACH_SECS);
 /// Recomputed on every upload, even an empty one, so open runs close and pending Watching
 /// settles as time passes.
 const RECENT: Duration = Duration::minutes(30);
@@ -109,7 +110,14 @@ pub fn project_name(raw: Option<&str>) -> String {
 
 /// Seconds per (project name, minute). Raw names that normalize to the same project are
 /// combined, still respecting the 60-second minute.
-type Row = (u32, u32, u32, u32);
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct Row {
+    hands_on: u32,
+    watching: u32,
+    testing: u32,
+    unattended: u32,
+    checkins: u32,
+}
 
 fn combine(buckets: Vec<MinuteBucket>) -> BTreeMap<(String, i64), Row> {
     let mut out: BTreeMap<(String, i64), Row> = BTreeMap::new();
@@ -117,10 +125,11 @@ fn combine(buckets: Vec<MinuteBucket>) -> BTreeMap<(String, i64), Row> {
         let r = out
             .entry((project_name(b.project.as_deref()), b.minute))
             .or_default();
-        r.0 = (r.0 + b.human_s).min(60);
-        r.1 = (r.1 + b.ai_s).min(60 - r.0);
-        r.2 = (r.2 + b.unattended_s).min(60);
-        r.3 += b.checkins;
+        r.hands_on = (r.hands_on + b.human_s).min(60);
+        r.watching = (r.watching + b.ai_s).min(60 - r.hands_on);
+        r.testing = (r.testing + b.testing_s).min(60 - r.hands_on - r.watching);
+        r.unattended = (r.unattended + b.unattended_s).min(60);
+        r.checkins += b.checkins;
     }
     out
 }
@@ -200,21 +209,23 @@ pub async fn file_time(
     let events = load_events(&mut conn, user_id, from - LOOKBEHIND, to + LOOKAHEAD).await?;
     let (credited, _) = attention::breakdown_devices(&events.tagged(), cfg, now);
     let files = files::file_time(events.0.iter().map(|(_, e)| e), &credited, (from, to));
-    let mut merged: BTreeMap<(String, Option<String>), (u64, u64)> = BTreeMap::new();
+    let mut merged: BTreeMap<(String, Option<String>), [u64; 3]> = BTreeMap::new();
     for f in files {
         let slot = merged
             .entry((project_name(f.project.as_deref()), f.path))
             .or_default();
-        slot.0 += f.hands_on_s;
-        slot.1 += f.watching_s;
+        slot[0] += f.hands_on_s;
+        slot[1] += f.watching_s;
+        slot[2] += f.testing_s;
     }
     let mut out: Vec<FileTime> = merged
         .into_iter()
-        .map(|((project, path), (h, w))| FileTime {
+        .map(|((project, path), [h, w, t])| FileTime {
             project: (project != "unknown").then_some(project),
             path,
             hands_on_s: h,
             watching_s: w,
+            testing_s: t,
         })
         .collect();
     out.sort_by(|a, b| {
@@ -305,28 +316,33 @@ async fn recompute_span(
     let project_ids = project_ids(&mut tx, user_id, names).await?;
 
     let (mut pids, mut minutes) = (Vec::new(), Vec::new());
-    let (mut hs, mut ws, mut us, mut cs) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    for ((project, minute), (h, w, u, c)) in &rows {
+    let (mut hs, mut ws, mut ts) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut us, mut cs) = (Vec::new(), Vec::new());
+    for ((project, minute), r) in &rows {
         pids.push(project_ids[project]);
         minutes.push(*minute);
-        hs.push(*h as i32);
-        ws.push(*w as i32);
-        us.push(*u as i32);
-        cs.push((*c).min(i16::MAX as u32) as i32);
+        hs.push(r.hands_on as i32);
+        ws.push(r.watching as i32);
+        ts.push(r.testing as i32);
+        us.push(r.unattended as i32);
+        cs.push(r.checkins.min(i16::MAX as u32) as i32);
     }
     sqlx::query(
         "INSERT INTO credited_minutes
-             (user_id, project_id, minute, hands_on_s, watching_s, unattended_s, checkins)
-         SELECT $1, t.p, to_timestamp(t.m::double precision), t.h::smallint, t.w::smallint,
-                t.u::smallint, t.c::smallint
-         FROM UNNEST($2::uuid[], $3::bigint[], $4::int[], $5::int[], $6::int[], $7::int[])
-              AS t(p, m, h, w, u, c)",
+             (user_id, project_id, minute, hands_on_s, watching_s, testing_s, unattended_s,
+              checkins)
+         SELECT $1, r.p, to_timestamp(r.m::double precision), r.h::smallint, r.w::smallint,
+                r.t::smallint, r.u::smallint, r.c::smallint
+         FROM UNNEST($2::uuid[], $3::bigint[], $4::int[], $5::int[], $6::int[], $7::int[],
+                     $8::int[])
+              AS r(p, m, h, w, t, u, c)",
     )
     .bind(user_id)
     .bind(&pids)
     .bind(&minutes)
     .bind(&hs)
     .bind(&ws)
+    .bind(&ts)
     .bind(&us)
     .bind(&cs)
     .execute(&mut *tx)
@@ -483,11 +499,12 @@ mod tests {
 
     #[test]
     fn new_events_reach_back_to_runs_that_started_earlier() {
-        let now = t(12, 0);
+        let now = t(15, 0);
         let events = [ev(t(9, 0)), ev(t(9, 10))];
+        // And forward for as long as testing a change made then counts.
         assert_eq!(
             affected_ranges(events.iter(), now),
-            vec![(t(3, 0), t(9, 40)), (t(11, 30), now)]
+            vec![(t(3, 0), t(13, 10)), (t(14, 30), now)]
         );
     }
 
@@ -525,13 +542,25 @@ mod tests {
             project: project.map(String::from),
             human_s: h,
             ai_s: w,
+            testing_s: 1,
             unattended_s: 0,
             checkins: 1,
         };
         let rows = combine(vec![b(None, 31, 0), b(Some("  "), 30, 5)]);
         assert_eq!(rows.len(), 1);
         // Rounding can make two halves add up to 61; a minute still holds 60.
-        assert_eq!(rows[&("unknown".to_string(), 60)], (60, 0, 0, 2));
+        let full = Row {
+            hands_on: 60,
+            checkins: 2,
+            ..Row::default()
+        };
+        assert_eq!(
+            rows[&("unknown".to_string(), 60)],
+            Row { testing: 0, ..full }
+        );
+        let rows = combine(vec![b(None, 30, 20), b(Some("  "), 5, 4)]);
+        let row = rows[&("unknown".to_string(), 60)];
+        assert_eq!((row.hands_on, row.watching, row.testing), (35, 24, 1));
     }
 
     #[test]

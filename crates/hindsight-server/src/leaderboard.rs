@@ -1,5 +1,5 @@
 //! `GET /api/v1/leaderboard`: everyone who is on it, ranked by the time that counted (Effort:
-//! Hands-on plus Watching) or by the tokens their agents used, over the last 24 hours or 7 days.
+//! Hands-on, Watching and Testing) or by the tokens their agents used, over the last 24 hours or 7 days.
 //! The website's Leaderboard tab and the desktop app's draw it.
 //!
 //! Only accounts with `users.on_leaderboard` (apart from Public stats) are listed, and
@@ -106,12 +106,13 @@ impl By {
 pub struct Totals {
     pub hands_on_s: u64,
     pub watching_s: u64,
+    pub testing_s: u64,
     pub tokens: Tokens,
 }
 
 impl Totals {
     pub fn effort(&self) -> u64 {
-        self.hands_on_s + self.watching_s
+        self.hands_on_s + self.watching_s + self.testing_s
     }
 
     /// What ranks them; 0 is no place.
@@ -212,8 +213,9 @@ async fn everyone(
     now: DateTime<Utc>,
 ) -> AppResult<HashMap<Uuid, Totals>> {
     let start = range.start(now);
-    let time = sqlx::query_as::<_, (Uuid, i64, i64)>(
-        "SELECT user_id, sum(hands_on_s)::bigint, sum(watching_s)::bigint
+    let time = sqlx::query_as::<_, (Uuid, i64, i64, i64)>(
+        "SELECT user_id, sum(hands_on_s)::bigint, sum(watching_s)::bigint,
+                sum(testing_s)::bigint
          FROM credited_minutes WHERE minute >= $1 AND minute < $2
          GROUP BY user_id",
     )
@@ -247,10 +249,11 @@ async fn everyone(
 
     let n = |v: i64| u64::try_from(v).unwrap_or(0);
     let mut all: HashMap<Uuid, Totals> = HashMap::new();
-    for (user, hands_on, watching) in time {
+    for (user, hands_on, watching, testing) in time {
         let t = all.entry(user).or_default();
         t.hands_on_s = n(hands_on);
         t.watching_s = n(watching);
+        t.testing_s = n(testing);
     }
     for (user, input, output, cache_read, cache_write) in tokens {
         all.entry(user).or_default().tokens = Tokens {
@@ -436,6 +439,7 @@ mod tests {
         Totals {
             hands_on_s,
             watching_s,
+            testing_s: 0,
             tokens: Tokens::default(),
         }
     }
@@ -477,7 +481,13 @@ mod tests {
             &[
                 (1, time(3600, 0)),
                 (2, time(0, 3600)),
-                (3, time(600, 0)),
+                (
+                    3,
+                    Totals {
+                        testing_s: 200,
+                        ..time(300, 100)
+                    },
+                ),
                 (5, time(59, 0)),
             ],
             3,

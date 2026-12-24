@@ -2,7 +2,7 @@
 // daemon's history (one rollup per local day); in a plain browser preview it comes from
 // `mock.ts`, so the pages can be designed without a daemon.
 
-import { formatDuration, isoDay, localDate, type DayRollup, type History, type ProjectDay } from './api';
+import { effort, formatDuration, isoDay, percents, localDate, type DayRollup, type History, type ProjectDay } from './api';
 import * as mock from './mock';
 import type { DayActivity, DayRecap, Marker, Project, Range, Session, Share, Snapshot } from './mock';
 import { tokenTotal, type UsageDay } from './usage';
@@ -11,11 +11,12 @@ export interface Overview {
   days: DayActivity[];
   hand: number;
   ai: number;
+  test: number;
   away: number;
   counted: number;
   activeDays: number;
   bestDay: DayActivity | null;
-  projects: { name: string; hand: number; ai: number }[];
+  projects: { name: string; hand: number; ai: number; test: number }[];
   languages: Share[];
   tools: Share[];
   steering: {
@@ -63,7 +64,7 @@ export type LogEntry =
 
 export interface LogDay {
   date: string;
-  /** Effort that day (Hands-on + Watching). */
+  /** Effort that day (Hands-on, Watching and Testing). */
   seconds: number;
   /** Oldest first. */
   entries: LogEntry[];
@@ -112,7 +113,7 @@ export function streaks(days: DayActivity[]): { current: number; best: number } 
   let toYesterday = 0;
   for (const d of days) {
     toYesterday = run;
-    run = d.hand + d.ai > 0 ? run + 1 : 0;
+    run = effort(d) > 0 ? run + 1 : 0;
     best = Math.max(best, run);
   }
   return { current: run || toYesterday, best };
@@ -193,6 +194,7 @@ export function emptyProjectDay(date: string, project: string | null): ProjectDa
     project,
     hand: 0,
     ai: 0,
+    test: 0,
     away: 0,
     prompts: 0,
     tasks: 0,
@@ -223,16 +225,14 @@ export const timelineWeeks = (since: string, end: string) =>
 
 type ProjectDaySlice = Pick<
   ProjectDay,
-  'hand' | 'ai' | 'tasks' | 'reprompts' | 'ai_lines_checked' | 'ai_lines_kept' | 'languages' | 'tools' | 'last_ts'
+  'hand' | 'ai' | 'test' | 'tasks' | 'reprompts' | 'ai_lines_checked' | 'ai_lines_kept' | 'languages' | 'tools' | 'last_ts'
 > & { date: string };
 
 /** One project's row on the Projects page, from its days (any order, gaps allowed). */
 export function summarizeProject(name: string, rows: ProjectDaySlice[], end: string, weeks: number): Project {
   const sum = (f: (r: ProjectDaySlice) => number, rs = rows) => rs.reduce((t, r) => t + f(r), 0);
-  const effort = (r: ProjectDaySlice) => r.hand + r.ai;
   const worked = rows.filter((r) => effort(r) > 0);
-  const hand = sum((r) => r.hand);
-  const total = hand + sum((r) => r.ai);
+  const shares = percents({ hand: sum((r) => r.hand), ai: sum((r) => r.ai), test: sum((r) => r.test) });
   const weekFrom = addDays(end, -6);
   const bins = new Array<number>(weeks).fill(0);
   for (const r of worked) {
@@ -245,11 +245,11 @@ export function summarizeProject(name: string, rows: ProjectDaySlice[], end: str
   return {
     name,
     stack: [...langs, ...(tool ? [tool] : [])],
-    totalSeconds: total,
+    totalSeconds: sum(effort),
     weekSeconds: sum(effort, worked.filter((r) => r.date >= weekFrom && r.date <= end)),
     todaySeconds: sum(effort, worked.filter((r) => r.date === end)),
     weeks: bins.map(Math.round),
-    handShare: total ? Math.round((hand / total) * 100) : 0,
+    shares,
     keptAi: pct(sum((r) => r.ai_lines_kept), sum((r) => r.ai_lines_checked)),
     reprompts: ratio(sum((r) => r.reprompts), sum((r) => r.tasks)),
     activeDays: new Set(worked.map((r) => r.date)).size,
@@ -265,11 +265,16 @@ export const byRecency = (a: Project, b: Project) => (b.lastTs ?? 0) - (a.lastTs
 // ---- from the daemon's history -------------------------------------------------------------
 
 export function fromHistory(h: History): Dashboard {
-  const days = h.days;
+  // A daemon from before Testing doesn't send it.
+  const days = h.days.map((d) => ({
+    ...d,
+    test: d.test ?? 0,
+    projects: d.projects.map((p) => ({ ...p, test: p.test ?? 0 }))
+  }));
   const end = h.today;
   const byDate = new Map(days.map((d) => [d.date, d]));
   const todayRoll: DayRollup | undefined = byDate.get(end);
-  const activity: DayActivity[] = days.map((d) => ({ date: d.date, hand: d.hand, ai: d.ai, away: d.away }));
+  const activity: DayActivity[] = days.map((d) => ({ date: d.date, hand: d.hand, ai: d.ai, test: d.test, away: d.away }));
   const plan = h.settings.plan_monthly_usd;
 
   const lastN = (n: number) => days.slice(-n);
@@ -277,19 +282,21 @@ export function fromHistory(h: History): Dashboard {
   function overview(range: Range): Overview {
     const span = mock.ranges.find((r) => r.id === range)?.days ?? null;
     const slice = span ? lastN(span) : days;
-    const act = slice.map((d) => ({ date: d.date, hand: d.hand, ai: d.ai, away: d.away }));
+    const act = slice.map((d) => ({ date: d.date, hand: d.hand, ai: d.ai, test: d.test, away: d.away }));
     const hand = slice.reduce((t, d) => t + d.hand, 0);
     const ai = slice.reduce((t, d) => t + d.ai, 0);
+    const test = slice.reduce((t, d) => t + d.test, 0);
     const away = slice.reduce((t, d) => t + d.away, 0);
-    const best = act.reduce<DayActivity | null>((b, d) => (d.hand + d.ai > (b ? b.hand + b.ai : 0) ? d : b), null);
+    const best = act.reduce<DayActivity | null>((b, d) => (effort(d) > (b ? effort(b) : 0) ? d : b), null);
 
-    const proj = new Map<string, { name: string; hand: number; ai: number }>();
+    const proj = new Map<string, Overview['projects'][number]>();
     for (const d of slice)
       for (const p of d.projects) {
         const name = projectName(p.project);
-        const row = proj.get(name) ?? { name, hand: 0, ai: 0 };
+        const row = proj.get(name) ?? { name, hand: 0, ai: 0, test: 0 };
         row.hand += p.hand;
         row.ai += p.ai;
+        row.test += p.test;
         proj.set(name, row);
       }
 
@@ -318,12 +325,13 @@ export function fromHistory(h: History): Dashboard {
       days: act,
       hand,
       ai,
+      test,
       away,
-      counted: hand + ai,
-      activeDays: act.filter((d) => d.hand + d.ai > 0).length,
+      counted: effort({ hand, ai, test }),
+      activeDays: act.filter((d) => effort(d) > 0).length,
       bestDay: best,
       projects: [...proj.values()],
-      languages: withOther(sumMaps(slice.map((d) => d.languages)), hand + ai),
+      languages: withOther(sumMaps(slice.map((d) => d.languages)), effort({ hand, ai, test })),
       tools: sumMaps(slice.map((d) => d.tools)).slice(0, 6),
       steering: {
         reprompts: reprompts(slice),
@@ -385,18 +393,19 @@ export function fromHistory(h: History): Dashboard {
   // ---- Byte's line: one honest observation about today ----
   const yesterday = byDate.get(addDays(end, -1));
   const streak = streaks(activity).current;
-  const effort = (todayRoll?.hand ?? 0) + (todayRoll?.ai ?? 0);
+  const soFar = todayRoll ? effort(todayRoll) : 0;
+  const before = yesterday ? effort(yesterday) : 0;
   const rate = (d?: DayRollup) => (d && d.tasks ? d.reprompts / d.tasks : null);
   const rNow = rate(todayRoll);
   const rThen = rate(yesterday);
   let byteLine: string;
-  if (effort === 0) byteLine = 'Nothing counted yet today. Your first prompt or keystroke starts the clock.';
+  if (soFar === 0) byteLine = 'Nothing counted yet today. Your first prompt or keystroke starts the clock.';
   else if (rNow !== null && rThen !== null && rThen > 0 && rNow <= rThen * 0.85)
     byteLine = `You reprompted ${Math.round((1 - rNow / rThen) * 100)}% less than yesterday. Good steering.`;
-  else if (yesterday && effort > yesterday.hand + yesterday.ai && yesterday.hand + yesterday.ai > 0)
-    byteLine = `${formatDuration(effort - yesterday.hand - yesterday.ai)} more effort than yesterday already.`;
+  else if (before > 0 && soFar > before)
+    byteLine = `${formatDuration(soFar - before)} more effort than yesterday already.`;
   else if (streak >= 3) byteLine = `${streak} days in a row. Keep it going.`;
-  else byteLine = `${formatDuration(effort)} of effort so far today.`;
+  else byteLine = `${formatDuration(soFar)} of effort so far today.`;
 
   // ---- projects: every one since tracking started ----
   const perProject = new Map<string, ProjectDaySlice[]>();
@@ -463,20 +472,20 @@ export function fromHistory(h: History): Dashboard {
       const row = rows[i];
       log.push({
         date: d.date,
-        seconds: row.hand + row.ai,
+        seconds: effort(row),
         entries: timed.sort((a, b) => a.ts - b.ts).map((t) => t.entry)
       });
     }
-    if (log.length === 0 && !rows.some((r) => r.hand + r.ai + r.away > 0)) return null;
+    if (log.length === 0 && !rows.some((r) => effort(r) + r.away > 0)) return null;
     const lastTs = Math.max(0, ...rows.map((r) => r.last_ts ?? 0)) || null;
     return { name, days: rows, log, lastTs };
   }
 
   // ---- recaps ----
   function factsLine(d: DayRollup): string {
-    const top = d.projects.filter((p) => p.hand + p.ai > 0).slice(0, 2);
+    const top = d.projects.filter((p) => effort(p) > 0).slice(0, 2);
     const parts = [
-      top.map((p) => `${formatDuration(p.hand + p.ai)} on ${projectName(p.project)}`).join(', '),
+      top.map((p) => `${formatDuration(effort(p))} on ${projectName(p.project)}`).join(', '),
       d.prompts ? `${d.prompts} prompt${d.prompts === 1 ? '' : 's'}` : '',
       d.commits ? `${d.commits} commit${d.commits === 1 ? '' : 's'}` : ''
     ].filter(Boolean);
@@ -487,16 +496,17 @@ export function fromHistory(h: History): Dashboard {
     const first = h.since ?? days[0]?.date ?? end;
     for (let date = to < end ? to : end; date >= from && date >= first; date = addDays(date, -1)) {
       const d = byDate.get(date);
-      const effortD = d ? d.hand + d.ai : 0;
+      const effortD = d ? effort(d) : 0;
       out.push({
         date,
         handSeconds: d?.hand ?? 0,
         aiSeconds: d?.ai ?? 0,
+        testSeconds: d?.test ?? 0,
         awaySeconds: d?.away ?? 0,
         checkins: d?.checkins ?? 0,
         projects: (d?.projects ?? [])
-          .filter((p) => p.hand + p.ai > 0)
-          .map((p) => ({ name: projectName(p.project), seconds: p.hand + p.ai }))
+          .filter((p) => effort(p) > 0)
+          .map((p) => ({ name: projectName(p.project), seconds: effort(p) }))
           .sort((a, b) => b.seconds - a.seconds),
         summary: !d || effortD === 0 ? 'Nothing tracked.' : (d.summary ?? factsLine(d))
       });
@@ -570,9 +580,9 @@ export function fromMock(): Dashboard {
   const perDay = new Map<string, { projects: { name: string; seconds: number }[]; checkins: number }>();
   for (const p of details)
     for (const r of p.days) {
-      if (r.hand + r.ai === 0) continue;
+      if (effort(r) === 0) continue;
       const day = perDay.get(r.date) ?? { projects: [], checkins: 0 };
-      day.projects.push({ name: p.name, seconds: r.hand + r.ai });
+      day.projects.push({ name: p.name, seconds: effort(r) });
       day.checkins += r.checkins;
       perDay.set(r.date, day);
     }
@@ -589,13 +599,14 @@ export function fromMock(): Dashboard {
     const out: DayRecap[] = [];
     for (let date = to < end ? to : end; date >= from && date >= mock.trackingSince; date = addDays(date, -1)) {
       const hit = byDate.get(date);
-      const d = hit?.d ?? { date, hand: 0, ai: 0, away: 0 };
-      const on = d.hand + d.ai > 0;
+      const d = hit?.d ?? { date, hand: 0, ai: 0, test: 0, away: 0 };
+      const on = effort(d) > 0;
       const extra = perDay.get(date);
       out.push({
         date,
         handSeconds: d.hand,
         aiSeconds: d.ai,
+        testSeconds: d.test,
         awaySeconds: d.away,
         checkins: on ? Math.max(1, extra?.checkins ?? 0) : 0,
         projects: on ? [...(extra?.projects ?? [])].sort((a, b) => b.seconds - a.seconds) : [],

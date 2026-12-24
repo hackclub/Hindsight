@@ -10,7 +10,7 @@ use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
 
-use super::{call, exe_name, FocusKind, Session, Warned, Window, CALL_TIMEOUT, X11};
+use super::{call, exe_name, exe_path, FocusKind, Session, Warned, Window, CALL_TIMEOUT, X11};
 
 pub(super) struct FocusSource {
     kind: Kind,
@@ -66,16 +66,18 @@ impl FocusSource {
     }
 }
 
-fn app(names: impl IntoIterator<Item = Option<String>>) -> Window {
+/// The app that goes by `names`, and by its program's file name.
+fn app(names: impl IntoIterator<Item = Option<String>>, exe: Option<PathBuf>) -> Window {
     let names: Vec<String> = names
         .into_iter()
+        .chain([exe.as_deref().and_then(exe_name)])
         .flatten()
         .filter(|n| !n.is_empty())
         .collect();
     if names.is_empty() {
         Window::Nothing
     } else {
-        Window::App(names)
+        Window::App { names, exe }
     }
 }
 
@@ -105,11 +107,10 @@ async fn hyprland(socket: &Path) -> Result<Window> {
 
 /// Hyprland's `activewindow` reply; `{}` when nothing is focused.
 fn hyprland_window(v: &Value) -> Window {
-    app([
-        str_of(&v["class"]),
-        str_of(&v["initialClass"]),
-        pid_of(&v["pid"]).and_then(exe_name),
-    ])
+    app(
+        [str_of(&v["class"]), str_of(&v["initialClass"])],
+        pid_of(&v["pid"]).and_then(exe_path),
+    )
 }
 
 // ---- Sway ----------------------------------------------------------------------------------
@@ -147,12 +148,14 @@ fn sway_window(tree: &Value) -> Window {
         return Window::Nothing;
     };
     let props = &node["window_properties"];
-    app([
-        str_of(&node["app_id"]),
-        str_of(&props["class"]),
-        str_of(&props["instance"]),
-        pid_of(&node["pid"]).and_then(exe_name),
-    ])
+    app(
+        [
+            str_of(&node["app_id"]),
+            str_of(&props["class"]),
+            str_of(&props["instance"]),
+        ],
+        pid_of(&node["pid"]).and_then(exe_path),
+    )
 }
 
 fn find_focused(node: &Value) -> Option<&Value> {
@@ -199,11 +202,13 @@ fn is_access_denied(e: &anyhow::Error) -> bool {
     )
 }
 
-/// The active app's id, a desktop file name like `org.gnome.Ptyxis.desktop`.
+/// The active app's id, a desktop file name like `org.gnome.Ptyxis.desktop`. GNOME doesn't
+/// say which process it is.
 fn gnome_window(apps: impl IntoIterator<Item = (String, bool)>) -> Window {
-    app([apps
+    let active = apps
         .into_iter()
-        .find_map(|(id, active)| active.then_some(id))])
+        .find_map(|(id, active)| active.then_some(id));
+    app([active], None)
 }
 
 // ---- KWin ----------------------------------------------------------------------------------
@@ -321,12 +326,12 @@ impl Reporter {
 }
 
 fn kwin_window(class: String, name: String, pid: &str) -> Window {
-    let exe = pid.parse::<u32>().ok().and_then(exe_name);
+    let exe = pid.parse::<u32>().ok().and_then(exe_path);
     // A window with no class and no name is no window at all.
     if class.is_empty() && name.is_empty() {
         return Window::Nothing;
     }
-    app([Some(class), Some(name), exe])
+    app([Some(class), Some(name)], exe)
 }
 
 #[cfg(test)]
@@ -336,7 +341,7 @@ mod tests {
 
     fn names(w: Window) -> Vec<String> {
         match w {
-            Window::App(names) => names,
+            Window::App { names, .. } => names,
             other => panic!("expected an app, got {other:?}"),
         }
     }

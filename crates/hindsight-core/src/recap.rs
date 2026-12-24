@@ -1,4 +1,4 @@
-//! Recap: Hands-on, Watching and Unattended time for a span of time (usually a day),
+//! Recap: Hands-on, Watching, Testing and Unattended time for a span of time (usually a day),
 //! overall and per project. The server computes the official one from uploaded events; the
 //! daemon computes the same thing locally as an offline estimate.
 
@@ -35,8 +35,8 @@ pub fn compute_devices(
     now: DateTime<Utc>,
     date: impl Into<String>,
 ) -> Recap {
-    let mut per_project: BTreeMap<Option<String>, (u64, u64, u64)> = BTreeMap::new();
-    let (mut human, mut ai) = (0u64, 0u64);
+    let mut per_project: BTreeMap<Option<String>, (u64, u64, u64, u64)> = BTreeMap::new();
+    let (mut human, mut ai, mut testing) = (0u64, 0u64, 0u64);
     let (credited, unattended_runs) = attention::breakdown_devices(events, cfg, now);
 
     for iv in credited {
@@ -55,6 +55,10 @@ pub fn compute_devices(
             CreditKind::Watching => {
                 ai += secs;
                 entry.1 += secs;
+            }
+            CreditKind::Testing => {
+                testing += secs;
+                entry.3 += secs;
             }
         }
     }
@@ -83,21 +87,23 @@ pub fn compute_devices(
 
     let mut projects: Vec<RecapProject> = per_project
         .into_iter()
-        .map(|(project, (h, a, u))| RecapProject {
+        .map(|(project, (h, a, u, t))| RecapProject {
             project,
             human_seconds: h,
             ai_assisted_seconds: a,
+            testing_seconds: t,
             unattended_seconds: u,
         })
-        .filter(|p| p.human_seconds + p.ai_assisted_seconds + p.unattended_seconds > 0)
+        .filter(|p| p.effort_seconds() + p.unattended_seconds > 0)
         .collect();
     // Order by effort; unattended time doesn't earn a place at the top.
-    projects.sort_by_key(|p| std::cmp::Reverse(p.human_seconds + p.ai_assisted_seconds));
+    projects.sort_by_key(|p| std::cmp::Reverse(p.effort_seconds()));
 
     Recap {
         date: date.into(),
         human_seconds: human,
         ai_assisted_seconds: ai,
+        testing_seconds: testing,
         unattended_seconds: unattended,
         checkins,
         projects,

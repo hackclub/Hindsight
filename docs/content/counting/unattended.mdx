@@ -2,7 +2,7 @@
 title: Unattended time
 description: Agent runs that don't count, how they show on your timeline, and how Hindsight notices you've left.
 sidebar:
-  order: 4
+  order: 5
 ---
 
 Unattended time is your agent working while nobody's watching. Went for a snack while it built? That run still shows up on your timeline, hatched out, and it's left out of your total.
@@ -11,9 +11,9 @@ It's never subtracted from anything. It just doesn't earn. Hindsight shows it so
 
 ## What makes a run unattended
 
-Any stretch of an agent run that didn't turn into hands-on or watching time. In practice, one of these:
+Any stretch of an agent run that didn't turn into hands-on, watching or testing time. In practice, one of these:
 
-- You switched to another app, locked the screen or minimized everything. The agent kept going.
+- You switched to an app that isn't [your own](/counting/testing), locked the screen or minimized everything. The agent kept going.
 - You stopped touching the keyboard or mouse for more than 35 seconds, and didn't react within 20 seconds after.
 - You were there, but hadn't done anything to the work for 5 minutes. No prompt, edit, review or answer to Byte. See [Byte's check-ins](/counting/check-ins).
 - A prompt, an edit or a commit happened with no keyboard or mouse input near it, like a script typing into your agent while you're away. It counts as nobody's.
@@ -30,11 +30,11 @@ On your Today timeline it's a hatched block, labelled "Unattended, not counted" 
 - Counted stretches no more than 10 minutes apart merge into one block, so a day reads as a few sessions rather than a hundred slivers.
 - Unattended stretches shorter than 2 minutes are left off the timeline. They still count in the Unattended total.
 
-The Unattended number sits next to Hands-on and Watching, but it's not part of your effort. When agents run in parallel, their unattended spans are merged, so two agents running together can't add up to more than the clock.
+The Unattended number sits next to Hands-on, Watching and Testing, but it's not part of your effort. When agents run in parallel, their unattended spans are merged, so two agents running together can't add up to more than the clock.
 
 ## How Hindsight notices you left
 
-The daemon on your computer checks every 5 seconds:
+The daemon on your computer checks every 5 seconds, and every second while you're using the computer:
 
 1. **Which app is in front.** If it's a terminal, editor or an agent's desktop app (see [where presence is recorded](/counting/hands-on#where-presence-is-recorded)), it's your agent's app. Anything else, or nothing at all, means you left.
 2. **How long since your last keyboard or mouse input.** The operating system's idle timer answers this.

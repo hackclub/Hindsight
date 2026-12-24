@@ -1091,6 +1091,7 @@ mod tests {
                     project: Some("hindsight".into()),
                     human_seconds: 3600,
                     ai_assisted_seconds: 1800,
+                    testing_seconds: 0,
                     unattended_seconds: 0,
                     checkins: 0,
                 }],

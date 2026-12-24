@@ -1,0 +1,55 @@
+---
+title: Browser extension
+description: Counts the time you spend testing your own site on localhost. It can't see any other page.
+sidebar:
+  order: 11
+---
+
+With the extension, trying out your site on `localhost` counts as [testing time](/counting/testing). It works in Chrome, Edge, Brave, Arc, Vivaldi, Opera and other Chromium browsers.
+
+## Install it
+
+It isn't in the Chrome Web Store, so you add it to the browser yourself. The files come with the app, and setup has a step for it. If you skipped that step, open Settings > Setup and click **Add to browser**.
+
+<Steps>
+  <Step title="Open the extensions page">
+    Copy `chrome://extensions` from Hindsight and paste it into your browser's address bar. It works in Edge, Brave and the others too. Browsers don't let an app open this page for you.
+  </Step>
+  <Step title="Turn on Developer mode">
+    The switch is on that page.
+  </Step>
+  <Step title="Load the folder">
+    Press **Load unpacked**, then paste the path Hindsight shows into the window that opens. On a Mac, press Cmd+Shift+G there first. **Show folder** opens it in your file manager.
+  </Step>
+  <Step title="Wait for the check mark">
+    Hindsight says "Connected" as soon as the browser has loaded the extension.
+  </Step>
+</Steps>
+
+To see it work, open your site on `localhost` and click the extension. It says "Testing" and the project the time goes to.
+
+The browser loads the extension from that folder each time it starts, so leave the folder where it is. It's `browser-extension` in the [data folder](/getting-started/install#where-hindsight-keeps-its-files). An app update brings it up to date, and the browser picks that up the next time it starts.
+
+To use it in a second browser or profile, repeat the steps there. To remove it, press **Remove** on the extensions page.
+
+## What it can see
+
+The browser gives it the address of a page only if that page is on `localhost`, a name ending in `.localhost`, or `127.0.0.1`. For every other page it knows that one is open, and not which. It never reads what's on a page, and it has no access to your history.
+
+While one of your local pages is in front, it tells the Hindsight daemon on your computer the page's port and path, without anything after a `?` or `#`. The daemon turns that into a [keyed hash](/privacy/what-is-uploaded#how-hashing-works) and keeps nothing else of it. The extension talks to nothing but the daemon.
+
+The extension doesn't measure time. That comes from the input your system saw while the browser was in front.
+
+## Which project it counts for
+
+The page doesn't say which repo serves it, so the time goes to the project you last worked on. If you haven't worked on one in a while, nothing is recorded, and the extension says "Work on a project first, then test it here".
+
+## When it doesn't count
+
+| It says | What to do |
+| --- | --- |
+| Hindsight isn't running | Start the desktop app. |
+| Update Hindsight to use this extension | Your Hindsight is older than the extension. |
+| This page isn't on your computer | Only local pages count. A deployed site doesn't. |
+
+If you changed the daemon's port with `HINDSIGHT_PORT`, the extension can't reach it.

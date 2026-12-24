@@ -228,31 +228,34 @@ pub fn apply_official(days: &mut [DayRollup], resp: &HistoryResponse, today: &st
             if day.date != today {
                 day.hand = 0;
                 day.ai = 0;
+                day.test = 0;
                 day.away = 0;
                 for p in &mut day.projects {
-                    (p.hand, p.ai, p.away) = (0, 0, 0);
+                    (p.hand, p.ai, p.test, p.away) = (0, 0, 0, 0);
                 }
                 day.official = true;
             }
             continue;
         };
         for p in &mut day.projects {
-            (p.hand, p.ai, p.away) = (0, 0, 0);
+            (p.hand, p.ai, p.test, p.away) = (0, 0, 0, 0);
         }
         for sp in &server.projects {
             let p: &mut ProjectDay = day.project_mut(&sp.project);
             p.hand = sp.human_seconds;
             p.ai = sp.ai_assisted_seconds;
+            p.test = sp.testing_seconds;
             p.away = sp.unattended_seconds;
         }
         day.hand = server.projects.iter().map(|p| p.human_seconds).sum();
         day.ai = server.projects.iter().map(|p| p.ai_assisted_seconds).sum();
+        day.test = server.projects.iter().map(|p| p.testing_seconds).sum();
         day.away = server.projects.iter().map(|p| p.unattended_seconds).sum();
         day.checkins = day
             .checkins
             .max(server.projects.iter().map(|p| p.checkins).sum());
         day.projects
-            .sort_by_key(|p| std::cmp::Reverse((p.hand + p.ai, p.last_ts)));
+            .sort_by_key(|p| std::cmp::Reverse((p.effort(), p.last_ts)));
         day.official = true;
     }
     apply_server_extras(days, resp);
@@ -474,22 +477,23 @@ pub fn summary_prompt(day: &DayRollup) -> String {
     );
     s += &format!("Date: {}\n", day.date);
     s += &format!(
-        "Effort: {} ({} hands-on, {} watching the agent); the agent also ran {} with nobody there\n",
+        "Effort: {} ({} hands-on, {} watching the agent, {} testing); the agent also ran {} with nobody there\n",
         hm(day.effort()),
         hm(day.hand),
         hm(day.ai),
+        hm(day.test),
         hm(day.away)
     );
     let projects: Vec<String> = day
         .projects
         .iter()
-        .filter(|p| p.hand + p.ai > 0)
+        .filter(|p| p.effort() > 0)
         .take(5)
         .map(|p| {
             format!(
                 "{} {}",
                 p.project.as_deref().unwrap_or("no project"),
-                hm(p.hand + p.ai)
+                hm(p.effort())
             )
         })
         .collect();
@@ -904,6 +908,7 @@ mod tests {
                     project: Some("hindsight".into()),
                     human_seconds: 600,
                     ai_assisted_seconds: 300,
+                    testing_seconds: 120,
                     unattended_seconds: 60,
                     checkins: 2,
                 }],
@@ -917,6 +922,7 @@ mod tests {
         assert!(days[0].official);
         // The server's day wins, project by project.
         assert_eq!((days[1].hand, days[1].ai, days[1].away), (600, 300, 60));
+        assert_eq!((days[1].test, days[1].effort()), (120, 1020));
         assert_eq!(days[1].projects[0].project.as_deref(), Some("hindsight"));
         assert_eq!(days[1].checkins, 2);
         // Today isn't uploaded yet: the local number stays.

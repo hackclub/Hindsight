@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { formatDuration, formatShortDay, localDate } from '#lib/api.ts';
+  import { effort, formatDuration, formatShortDay, localDate, percents, percentWords } from '#lib/api.ts';
   import { dashboard, displayName, historyMessage, live } from '#lib/live.svelte.ts';
   import { streaks, type Overview } from '#lib/dashboard.ts';
   import * as mock from '#lib/mock.ts';
@@ -17,7 +17,7 @@
   const history = $derived(d?.activity ?? []);
   const streak = $derived(streaks(history));
 
-  const handPct = $derived(o && o.counted ? Math.round((o.hand / o.counted) * 100) : 0);
+  const pcts = $derived(o ? percents(o) : { hand: 0, ai: 0, test: 0 });
   const from = $derived(range === 'all' ? null : (o?.days[0]?.date ?? null));
   const period = $derived(
     !d || !o
@@ -29,7 +29,7 @@
 
   const top = <T extends { seconds: number }>(xs: T[]): T | null =>
     xs.reduce<T | null>((a, b) => (b.seconds > (a?.seconds ?? 0) ? b : a), null);
-  const topProject = $derived(top((o?.projects ?? []).map((p) => ({ name: p.name, seconds: p.hand + p.ai }))));
+  const topProject = $derived(top((o?.projects ?? []).map((p) => ({ name: p.name, seconds: effort(p) }))));
   const topLanguage = $derived(top((o?.languages ?? []).filter((l) => !l.other)));
   const topTool = $derived(top(o?.tools ?? []));
 
@@ -38,7 +38,7 @@
     const counts = Array(7).fill(0);
     for (const day of history) {
       const w = localDate(day.date).getDay();
-      sums[w] += day.hand + day.ai;
+      sums[w] += effort(day);
       counts[w] += 1;
     }
     const best = sums.map((s, i) => s / Math.max(1, counts[i])).reduce((b, v, i, a) => (v > a[b] ? i : b), 0);
@@ -92,13 +92,15 @@
       {#if d.source === 'local'}<span class="sample sample--field" title="The server couldn’t be reached, so this computer counted it">This computer</span>{/if}
     </span>
     <span class="hero-value">{formatDuration(o.counted)}</span>
-    <span class="split hero-split" role="img" aria-label="{handPct}% hands-on, {100 - handPct}% watching">
+    <span class="split hero-split" role="img" aria-label={percentWords(o)}>
       <span class="hand" style:flex-grow={o.hand}></span>
       <span class="ai" style:flex-grow={o.ai}></span>
+      {#if o.test}<span class="test" style:flex-grow={o.test}></span>{/if}
     </span>
     <span class="hero-key">
-      <span><i class="k-hand"></i>{handPct}% hands-on</span>
-      <span><i class="k-ai"></i>{100 - handPct}% watching</span>
+      <span><i class="k-hand"></i>{pcts.hand}% hands-on</span>
+      <span><i class="k-ai"></i>{pcts.ai}% watching</span>
+      <span><i class="k-test"></i>{pcts.test}% testing</span>
     </span>
   </div>
 
@@ -121,7 +123,7 @@
     <div>
       <dt>Best day</dt>
       <dd class="fact">{o.bestDay ? formatShortDay(o.bestDay.date) : '–'}</dd>
-      <dd class="fact-sub mono">{o.bestDay ? formatDuration(o.bestDay.hand + o.bestDay.ai) : '–'}</dd>
+      <dd class="fact-sub mono">{o.bestDay ? formatDuration(effort(o.bestDay)) : '–'}</dd>
     </div>
   </dl>
 </section>
@@ -131,7 +133,7 @@
     <div class="card-head">
       <h2 id="projects-title" class="card-title">Projects</h2>
       <span class="head-end">
-        <span class="key" aria-hidden="true"><i class="k-hand"></i>Hands-on <i class="k-ai"></i>Watching</span>
+        <span class="key" aria-hidden="true"><i class="k-hand"></i>Hands-on <i class="k-ai"></i>Watching <i class="k-test"></i>Testing</span>
       </span>
     </div>
     <ProjectBars rows={o.projects} />
@@ -144,7 +146,7 @@
         <span class="card-sub">{o.activeDays} active day{o.activeDays === 1 ? '' : 's'}, {formatDuration(o.activeDays ? o.counted / o.activeDays : 0)} on each</span>
       </div>
     </div>
-    <TimeDonut hand={o.hand} ai={o.ai} away={o.away} size={168} />
+    <TimeDonut hand={o.hand} ai={o.ai} test={o.test} away={o.away} size={168} />
   </section>
 </div>
 
@@ -405,7 +407,8 @@
     border-radius: 3px;
   }
 
-  .key .k-ai {
+  .key .k-ai,
+  .key .k-test {
     margin-left: 6px;
   }
 
@@ -415,6 +418,10 @@
 
   .k-ai {
     background: var(--accent);
+  }
+
+  .k-test {
+    background: var(--test);
   }
 
   /* ---- habits ---- */

@@ -86,7 +86,7 @@ Quitting from the tray menu is not enough. The tracker keeps running after the a
 
 ## What `disconnect` takes out
 
-It removes what [connecting added](/getting-started/install#what-connecting-your-tools-changes): the hooks in Claude Code, Codex, Copilot, Cursor, Gemini CLI and Antigravity, the OpenCode plugin, the editor extension in VS Code, Cursor and Antigravity, and the `daemon-path` file for Zed. Your other hooks and settings stay as they are. A hooks file that held nothing but Hindsight's is deleted.
+It removes what [connecting added](/getting-started/install#what-connecting-your-tools-changes): the hooks in Claude Code, Codex, Copilot, Cursor, Gemini CLI and Antigravity, the OpenCode plugin, the editor extension in VS Code, Cursor and Antigravity, the `daemon-path` file for Zed, and the folder your browser loads the [browser extension](/tools/browser) from. Your other hooks and settings stay as they are. A hooks file that held nothing but Hindsight's is deleted.
 
 If a tool was never connected, or isn't installed, `disconnect` says so and moves on.
 
@@ -95,6 +95,7 @@ If a tool was never connected, or isn't installed, `disconnect` says so and move
 - Git `post-commit` hooks in your repos. They do nothing once the tracker is gone, and you can delete the file or the line marked `# hindsight-git-hook`.
 - `settings.json.before-hindsight` in your Claude Code folder, the copy Hindsight saved before it first changed your settings. Delete it when you like.
 - The Hindsight extension in Zed, if you added it. Remove it inside Zed.
+- The browser extension's entry in your browser, if you added it. It has nothing left to load; press **Remove** on `chrome://extensions`.
 - Your hours and profile on your account. See [your account](/privacy/your-account) for what you can do about those.
 
 Already deleted the app without running `disconnect`? Your tools still point at a tracker that's gone. Remove the hooks by hand: in Claude Code, the entries in `~/.claude/settings.json` whose command contains `hindsight-daemon emit`, and the equivalent entries in the other files listed on the [install page](/getting-started/install#what-connecting-your-tools-changes).

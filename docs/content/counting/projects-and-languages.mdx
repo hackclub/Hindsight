@@ -33,9 +33,10 @@ A project's name is trimmed and cut to 100 characters. Two raw names that come o
 
 - **Hands-on time** goes to the project of the later of the two signs it sits between. Switch from one repo to another and the seconds between your last edit in the first and your first in the second go to the second.
 - **Watching time** goes to the project of the agent run. Where two runs overlap, it goes to the one you prompted most recently, as explained in [watching time](/counting/watching#several-agents-at-once).
+- **Testing time** goes to the project whose repo the app is in, or for a local site, to the project you last worked on.
 - **Unattended time** goes to the project of its run too.
 
-Time is stored by the minute, per project, and no project gets more than 60 seconds in a minute. If hands-on and watching both land in the same minute, watching only gets what's left.
+Time is stored by the minute, per project, and no project gets more than 60 seconds in a minute. If several kinds land in the same minute, testing comes first, then hands-on, and watching gets what's left.
 
 ## Languages
 
@@ -51,6 +52,7 @@ Each minute also goes to a tool:
 
 - **Hands-on time** goes to the app you were in, such as VS Code, Cursor, Zed or Terminal. In a terminal, or where the app wasn't recorded, it goes to the agent you were working with there if there was one within 15 minutes, such as Claude Code or Codex. Your own commits and edits in an editor go to that editor.
 - **Watching time** goes to the agent that was working: Claude Code, Codex, Copilot, Cursor agent, Antigravity agent, Gemini CLI, OpenCode or Zed agent. When several agents ran, guessing one by name would be wrong, so Hindsight uses the nearest agent signal before that minute, and "Agents" when it can't tell.
+- **Testing time** goes to "Your app" or "Your site".
 
 An answer to Byte goes to the agent you were working with if one ran within 15 minutes of it, and shows as "Byte" otherwise.
 

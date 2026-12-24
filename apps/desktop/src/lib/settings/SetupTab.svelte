@@ -4,6 +4,7 @@
   import { getVersion } from '@tauri-apps/api/app';
   import {
     ago,
+    getConnections,
     getDevices,
     getStartAtLogin,
     openDownload,
@@ -16,6 +17,7 @@
   import { live, refresh } from '#lib/live.svelte.ts';
   import { preview, reachable, sampleDevices, signedIn, wait } from './account.svelte';
   import { restart } from '#lib/setup/flow.svelte.ts';
+  import BrowserInstall from '#lib/setup/BrowserInstall.svelte';
 
   /** Walk through first-run setup with Byte again, from the welcome. */
   function runSetup() {
@@ -83,6 +85,10 @@
       startBusy = false;
     }
   }
+
+  // ---- browser extension ----
+  let browserAdded = $state(false);
+  let addingBrowser = $state(false);
 
   // ---- your computers ----
   let devices = $state<Device[] | null>(null);
@@ -193,6 +199,7 @@
     } else {
       getVersion().then((v) => (appVersion = v)).catch(() => {});
       getStartAtLogin().then((on) => (startAtLogin = on)).catch(() => (startAtLogin = null));
+      getConnections().then((list) => (browserAdded = list.some((c) => c.id === 'browser' && c.connected))).catch(() => {});
     }
   });
 
@@ -252,6 +259,22 @@
         </div>
       {/if}
       {#if startError}<p class="st-status st-status--error" role="alert">{startError}</p>{/if}
+
+      <div class="st-row">
+        <span class="st-label">Browser extension</span>
+        <div class="st-control">
+          {#if browserAdded}
+            <span class="st-value">Connected</span>
+          {:else}
+            <button class="btn btn--sm" type="button" aria-expanded={addingBrowser} disabled={!canAct} onclick={() => (addingBrowser = !addingBrowser)}>
+              {addingBrowser ? 'Cancel' : 'Add to browser'}
+            </button>
+          {/if}
+        </div>
+      </div>
+      {#if addingBrowser && canAct && !browserAdded}
+        <div class="browser"><BrowserInstall bind:connected={browserAdded} /></div>
+      {/if}
 
       <div class="st-row">
         <div class="st-row-text">
@@ -347,6 +370,10 @@
     gap: var(--s-4);
     min-height: 72px;
     padding: 14px 0;
+  }
+
+  .browser {
+    border-top: 1px solid var(--line);
   }
 
   .sep {

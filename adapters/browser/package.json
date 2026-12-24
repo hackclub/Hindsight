@@ -1,0 +1,11 @@
+{
+  "name": "hindsight-browser",
+  "version": "0.1.0",
+  "description": "Tells Hindsight when a page served from this computer is open, so testing your site counts.",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  }
+}

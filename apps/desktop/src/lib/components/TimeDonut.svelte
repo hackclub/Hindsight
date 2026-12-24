@@ -1,28 +1,31 @@
 <script lang="ts">
-  import { formatDuration } from '#lib/api.ts';
+  import { effort, formatDuration, splitWords } from '#lib/api.ts';
 
-  // Where the time went: Hands-on (ink) and Watching (accent) make up Effort; Unattended (hatched) is never counted.
+  // Where the time went: Hands-on (ink), Watching (accent) and Testing (its pale step) make up
+  // Effort; Unattended (hatched) is never counted.
   // Hovering a ring segment or a legend row shows that slice in the centre.
   let {
     hand,
     ai,
+    test,
     away,
     size = 176
-  }: { hand: number; ai: number; away: number; size?: number } = $props();
+  }: { hand: number; ai: number; test: number; away: number; size?: number } = $props();
 
   const uid = $props.id();
 
-  type Key = 'hand' | 'ai' | 'away';
+  type Key = 'hand' | 'ai' | 'test' | 'away';
   let active = $state<Key | null>(null);
 
-  const counted = $derived(hand + ai);
-  const total = $derived(hand + ai + away);
+  const counted = $derived(effort({ hand, ai, test }));
+  const total = $derived(counted + away);
   const pct = (v: number) => (counted ? Math.round((v / counted) * 100) : 0);
 
   const slices = $derived(
     [
       { key: 'hand' as Key, label: 'Hands-on', value: hand, note: `${pct(hand)}% of effort` },
       { key: 'ai' as Key, label: 'Watching', value: ai, note: `${pct(ai)}% of effort` },
+      { key: 'test' as Key, label: 'Testing', value: test, note: `${pct(test)}% of effort` },
       { key: 'away' as Key, label: 'Unattended', value: away, note: 'Not counted' }
     ]
   );
@@ -48,7 +51,7 @@
 
 <div class="donut" style:--size="{size}px">
   <div class="ring">
-    <svg viewBox="0 0 120 120" role="img" aria-label="{formatDuration(hand)} hands-on, {formatDuration(ai)} watching, {formatDuration(away)} unattended">
+    <svg viewBox="0 0 120 120" role="img" aria-label="{splitWords({ hand, ai, test })}, {formatDuration(away)} unattended">
       <defs>
         <pattern id="hatch-{uid}" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
           <rect width="5" height="5" class="hatch-bg" />
@@ -139,6 +142,10 @@
     stroke: var(--accent);
   }
 
+  .seg--test {
+    stroke: var(--test);
+  }
+
   .seg:hover {
     stroke-width: 15;
   }
@@ -223,6 +230,10 @@
 
   .swatch--ai {
     background: var(--accent);
+  }
+
+  .swatch--test {
+    background: var(--test);
   }
 
   .swatch--away {

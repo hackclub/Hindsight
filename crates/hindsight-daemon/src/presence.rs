@@ -1,7 +1,8 @@
 //! Presence: turns "you are looking at the agent" into `UserActive` / `FocusLost` events.
 //!
 //! Hooks only fire when Claude Code does something, so reading the agent's output or
-//! reviewing what it wrote leaves no trace. Every [`SAMPLE_SECS`] seconds we ask the OS two
+//! reviewing what it wrote leaves no trace. Every [`SAMPLE_SECS`] seconds, or every
+//! [`BUSY_SAMPLE_SECS`] while you're at the keyboard (see [`run_loop`]), we ask the OS two
 //! things:
 //!
 //! 1. Which app owns the focused window, and is it an *agent app* (a terminal, an editor or
@@ -13,13 +14,15 @@
 //! [`RECORD_EVERY_SECS`] seconds. When the agent app stops being focused we record
 //! `FocusLost`, which closes the attention window right there, unless you're back within
 //! a few seconds (see `hindsight_core::attention::GLANCE_SECS`). Input in other apps is
-//! ignored. Hindsight's own app (Byte) counts as an agent app: answering Byte isn't
-//! leaving.
+//! ignored, except in a program you built yourself or on your own site, which is a test (see
+//! [`crate::testing`]). Hindsight's own app (Byte) counts as an agent app: answering Byte
+//! isn't leaving.
 //!
 //! Each event says which agent app it was (`VS Code`, `Zed`, `Terminal`...), so the
 //! dashboard can say where the time went.
 //!
-//! **Privacy:** the app's name is compared against the list and thrown away. Only the
+//! **Privacy:** the app's name is compared against the list and its program's path with your
+//! repos (see [`crate::testing`]), and both are thrown away. Only the
 //! yes/no answer, the app's name as the dashboard shows it (one of a fixed list, see
 //! `hindsight_core::app`, and only for agent apps) and the time since the last input are
 //! used. Which keys, which window and what is on screen never leave the OS, and the name of
@@ -33,8 +36,9 @@
 //! `presence/linux/mod.rs`); where the focused app can't be known, any input counts, and
 //! where the idle time can't be known, nothing is recorded. Other systems record nothing.
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use chrono::{DateTime, Utc};
@@ -42,9 +46,15 @@ use hindsight_core::{app, Event, EventKind, Source};
 
 use crate::api::PROJECT_LOOKBACK_MIN;
 use crate::db::Db;
+use crate::site;
+use crate::testing::{self, OwnApps, Subject, Tracker, What};
 
 /// How often focus and the idle timer are read.
 pub const SAMPLE_SECS: u64 = 5;
+
+/// How often they're read while you're giving input or testing, so a test of a few seconds
+/// isn't missed between two samples.
+const BUSY_SAMPLE_SECS: u64 = 1;
 
 /// While you keep working in the agent app, write at most one `UserActive` per this many
 /// seconds (the newest input wins). Well under the attention window, so it never gaps:
@@ -192,9 +202,14 @@ pub enum Focus {
 /// What the OS reports about the focused window, before it is compared with the list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Window {
-    /// A window is focused. These are the names its app goes by: executable, display name,
-    /// window class, app id... Any of them may be empty.
-    App(Vec<String>),
+    /// A window is focused.
+    App {
+        /// The names its app goes by: executable, display name, window class, app id... Any
+        /// of them may be empty.
+        names: Vec<String>,
+        /// The program that owns it, if the OS says where it is.
+        exe: Option<PathBuf>,
+    },
     /// Nothing is focused: the screen is locked or everything is minimized.
     Nothing,
     /// This platform or desktop can't tell.
@@ -205,26 +220,57 @@ pub(crate) enum Window {
 /// Whether the focused window belongs to one of `apps`, given the names its app goes by.
 /// A reverse-DNS name (`org.gnome.Ptyxis`) also matches by its last part.
 fn classify<S: AsRef<str>>(names: &[S], apps: &[String]) -> Focus {
-    let any_of = |list: &[&str]| {
-        names.iter().any(|name| {
-            let name = normalize(name.as_ref());
-            let last = name.rsplit('.').next().unwrap_or_default();
-            !name.is_empty() && list.iter().any(|a| *a == name || *a == last)
-        })
-    };
     let apps: Vec<&str> = apps.iter().map(String::as_str).collect();
-    if any_of(&apps) {
+    if any_of(names, &apps) {
         Focus::Agent(app::from_names(names))
-    } else if any_of(OWN_APP) {
+    } else if any_of(names, OWN_APP) {
         Focus::Agent(None)
     } else {
         Focus::Other
     }
 }
 
-fn focus_of(window: Window, apps: &[String]) -> Focus {
+/// Whether one of `names` is in `list`.
+fn any_of<S: AsRef<str>>(names: &[S], list: &[&str]) -> bool {
+    names.iter().any(|name| {
+        let name = normalize(name.as_ref());
+        let last = name.rsplit('.').next().unwrap_or_default();
+        !name.is_empty() && list.iter().any(|a| *a == name || *a == last)
+    })
+}
+
+/// What you're testing, if what's in front is your own app or site. An agent app's time
+/// already counts, so it never is one.
+fn subject(
+    db: &Db,
+    own_apps: &mut OwnApps,
+    open: &site::Open,
+    now: DateTime<Utc>,
+    window: &Window,
+    focus: Focus,
+) -> Option<Subject> {
+    let Window::App { names, exe } = window else {
+        return None;
+    };
+    if focus != Focus::Other {
+        return None;
+    }
+    if any_of(names, site::BROWSERS) {
+        return site::subject(db, open, now).unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "testing: can't tell which project the site is for");
+            None
+        });
+    }
+    let exe = exe.as_deref()?;
+    Some(Subject {
+        project: own_apps.project(db, exe)?,
+        what: What::App(exe.to_path_buf()),
+    })
+}
+
+fn focus_of(window: &Window, apps: &[String]) -> Focus {
     match window {
-        Window::App(names) => classify(&names, apps),
+        Window::App { names, .. } => classify(names, apps),
         Window::Nothing => Focus::Other,
         Window::Unknown => Focus::Unknown,
     }
@@ -250,7 +296,10 @@ mod os {
                         .file_stem()
                         .map(|s| s.to_string_lossy().into_owned())
                         .unwrap_or_default();
-                    Window::App(vec![exe, w.app_name])
+                    Window::App {
+                        names: vec![exe, w.app_name],
+                        exe: Some(w.process_path),
+                    }
                 }
                 // No foreground window: the screen is locked or everything is minimized.
                 Err(()) => Window::Nothing,
@@ -426,7 +475,7 @@ static SAMPLES: AtomicU64 = AtomicU64::new(0);
 /// presence, which [`watch_for_stalls`] reports in the log.
 ///
 /// Call from inside the daemon's runtime (the watch runs there).
-pub fn spawn(db: Db) {
+pub fn spawn(db: Db, open: site::Open) {
     let started = std::thread::Builder::new()
         .name("presence".into())
         .spawn(move || {
@@ -434,7 +483,7 @@ pub fn spawn(db: Db) {
                 .enable_all()
                 .build()
             {
-                Ok(rt) => rt.block_on(run_loop(db)),
+                Ok(rt) => rt.block_on(run_loop(db, open)),
                 Err(e) => tracing::warn!(error = %e, "presence: can't start its runtime"),
             }
         });
@@ -471,35 +520,99 @@ async fn watch_for_stalls() {
     }
 }
 
-async fn run_loop(db: Db) {
+/// Samples every [`SAMPLE_SECS`] seconds for time in agent apps, and more often for tests:
+/// every [`BUSY_SAMPLE_SECS`] while there was input in the last few seconds or a test is
+/// going on. In between only the idle timer is read, and what's in front is asked only if
+/// there was new input: without any, you didn't go anywhere. Away from the computer, or
+/// watching without touching it, nothing runs more often than every [`SAMPLE_SECS`].
+async fn run_loop(db: Db, open: site::Open) {
     let apps = agent_apps();
     tracing::info!(
         apps = apps.join(","),
         "presence: counting input only while one of these apps is focused"
     );
-    let mut tick = tokio::time::interval(Duration::from_secs(SAMPLE_SECS));
-    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut sampler = Sampler::default();
+    let (mut own_apps, mut testing) = (OwnApps::default(), Tracker::default());
+    let tests = testing::writer(db.clone());
     let mut probe = os::Probe::new().await;
+    let mut pace = Pace::default();
     loop {
-        tick.tick().await;
         // `now` is read right after the idle time, so `now - idle` is when the input was.
         let idle = probe.idle().await;
         let now = Utc::now();
-        let focus = focus_of(probe.window().await, &apps);
-        let events = sampler.step(now, idle, focus);
-        if let Err(e) = write(&db, now, &events) {
-            tracing::warn!(error = %e, "recording presence failed");
+        let due = pace.step(Instant::now(), idle, testing.testing());
+        if due.anything() {
+            let window = probe.window().await;
+            let focus = focus_of(&window, &apps);
+            if due.presence {
+                let events = sampler.step(now, idle, focus);
+                if let Err(e) = write(&db, now, &events) {
+                    tracing::warn!(error = %e, "recording presence failed");
+                }
+            }
+            let yours = subject(&db, &mut own_apps, &open, now, &window, focus);
+            let moments = testing.step(now, idle, yours);
+            if !moments.is_empty() && tests.send(moments).is_err() {
+                tracing::warn!("recording a test failed: its thread ended");
+            }
         }
         SAMPLES.fetch_add(1, Ordering::Relaxed);
+        tokio::time::sleep(due.next).await;
+    }
+}
+
+/// Decides what each sample is for and when the next one is.
+#[derive(Default)]
+struct Pace {
+    /// The last sample, and the last one that presence got.
+    sampled: Option<Instant>,
+    presence: Option<Instant>,
+}
+
+struct Due {
+    /// Presence gets this sample. It gets one every [`SAMPLE_SECS`] whatever the pace, so
+    /// time in agent apps is counted from the same samples as before.
+    presence: bool,
+    /// There was input since the last sample.
+    input: bool,
+    next: Duration,
+}
+
+impl Due {
+    fn anything(&self) -> bool {
+        self.presence || self.input
+    }
+}
+
+impl Pace {
+    fn step(&mut self, now: Instant, idle: Option<Duration>, testing: bool) -> Due {
+        let every = Duration::from_secs(SAMPLE_SECS);
+        let since = self.sampled.replace(now).map(|t| now - t);
+        // A timer may wake a little early.
+        let presence = self
+            .presence
+            .is_none_or(|t| now - t + Duration::from_millis(200) >= every);
+        if presence {
+            self.presence = Some(now);
+        }
+        let busy = testing || idle.is_some_and(|idle| idle < every);
+        Due {
+            presence,
+            input: match (idle, since) {
+                (Some(idle), Some(since)) => idle < since,
+                _ => true,
+            },
+            next: Duration::from_secs(if busy { BUSY_SAMPLE_SECS } else { SAMPLE_SECS }),
+        }
     }
 }
 
 /// `hindsight-daemon presence`: print what the OS reports every second, recording nothing.
 /// Unlike the daemon, this shows the app's names, so you can see why it does or doesn't
-/// count; they only go to your terminal.
-pub async fn check() -> Result<()> {
+/// count; they only go to your terminal. `db` is only read, for which repos are yours.
+pub async fn check(db: Option<Db>) -> Result<()> {
     let apps = agent_apps();
+    let mut own_apps = OwnApps::default();
     let mut probe = os::Probe::new().await;
     println!("Watching focus and input every second; Ctrl+C stops.");
     let mut tick = tokio::time::interval(Duration::from_secs(1));
@@ -511,14 +624,25 @@ pub async fn check() -> Result<()> {
         };
         let window = probe.window().await;
         let seen = match &window {
-            Window::App(names) => names.join(" / "),
+            Window::App { names, .. } => names.join(" / "),
             Window::Nothing => "nothing focused".into(),
             Window::Unknown => "unknown".into(),
         };
-        let verdict = match focus_of(window, &apps) {
+        let focus = focus_of(&window, &apps);
+        // The open page is only known to the running daemon.
+        let open = site::Open::default();
+        let yours = db
+            .as_ref()
+            .and_then(|db| subject(db, &mut own_apps, &open, Utc::now(), &window, focus));
+        let browser = matches!(&window, Window::App { names, .. } if any_of(names, site::BROWSERS));
+        let verdict = match focus {
             Focus::Agent(Some(app)) => format!("agent app ({app}): input counts"),
             Focus::Agent(None) => "agent app: input counts".into(),
-            Focus::Other => "other app: input ignored".into(),
+            Focus::Other => match yours {
+                Some(s) => format!("your own app ({}): testing", s.project),
+                None if browser => "browser: testing on your own site, else ignored".into(),
+                None => "other app: input ignored".into(),
+            },
             Focus::Unknown => "can't tell: any input counts".into(),
         };
         println!("idle {idle:>8}  |  {verdict}  |  {seen}");
@@ -707,13 +831,81 @@ mod tests {
     #[test]
     fn what_the_os_reports_becomes_a_focus() {
         let apps = parse_agent_apps(None);
+        let window = |name: &str| Window::App {
+            names: vec![name.into()],
+            exe: Some(PathBuf::from(name)),
+        };
+        assert_eq!(focus_of(&window("kitty"), &apps), agent("Terminal"));
+        assert_eq!(focus_of(&window("slack"), &apps), Other);
+        assert_eq!(focus_of(&Window::Nothing, &apps), Other);
+        assert_eq!(focus_of(&Window::Unknown, &apps), Unknown);
+    }
+
+    #[test]
+    fn your_own_app_or_site_in_front_is_a_test() {
+        let db = Db::open_in_memory().unwrap();
+        let dir = std::env::temp_dir().join(format!("hindsight-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+        db.upsert_repo(
+            dir.file_name().unwrap().to_str().unwrap(),
+            &dir.to_string_lossy(),
+        )
+        .unwrap();
+        let exe = dir.join("game.exe");
+        let window = |name: &str, exe: &std::path::Path| Window::App {
+            names: vec![name.into()],
+            exe: Some(exe.to_path_buf()),
+        };
+        let open = site::Open::default();
+        let mut own = OwnApps::default();
+        let mut ask = |w: &Window, focus| subject(&db, &mut own, &open, Utc::now(), w, focus);
+        let game = ask(&window("game", &exe), Other).unwrap();
+        assert_eq!(game.what, What::App(exe.clone()));
+        // An agent app's time counts already.
+        assert_eq!(ask(&window("kitty", &exe), agent("Terminal")), None);
         assert_eq!(
-            focus_of(Window::App(vec!["kitty".into()]), &apps),
-            agent("Terminal")
+            ask(&window("slack", std::path::Path::new("/opt/slack")), Other),
+            None
         );
-        assert_eq!(focus_of(Window::App(vec!["slack".into()]), &apps), Other);
-        assert_eq!(focus_of(Window::Nothing, &apps), Other);
-        assert_eq!(focus_of(Window::Unknown, &apps), Unknown);
+        // A browser is asked about its page, even one that's inside a repo (Chrome for
+        // Testing in `node_modules`).
+        assert_eq!(ask(&window("chrome", &exe), Other), None);
+        assert_eq!(ask(&Window::Nothing, Other), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn samples_come_faster_only_while_you_are_at_it() {
+        let mut p = Pace::default();
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let ms = |v: u64| Some(Duration::from_millis(v));
+        let first = p.step(at(0), ms(60_000), false);
+        assert!(first.presence);
+        assert_eq!(first.next, Duration::from_secs(5));
+        // Typing: a sample a second, of which presence gets every fifth.
+        let mut presence = 0;
+        for i in 1..=10 {
+            let due = p.step(at(4_990 + i * 1000), ms(100), false);
+            assert!(due.input);
+            assert_eq!(due.next, Duration::from_secs(1));
+            presence += u32::from(due.presence);
+        }
+        assert_eq!(presence, 2);
+        // Stopped: nothing to ask until presence's turn, then slow again.
+        let due = p.step(at(15_490), ms(600), false);
+        assert!(!due.anything());
+        assert_eq!(
+            p.step(at(20_000), ms(5100), false).next,
+            Duration::from_secs(5)
+        );
+        // Watching your own app without touching it.
+        assert_eq!(
+            p.step(at(25_000), ms(10_100), true).next,
+            Duration::from_secs(1)
+        );
+        // A system that can't say how long it's been: as before, every five seconds.
+        assert_eq!(p.step(at(30_000), None, false).next, Duration::from_secs(5));
     }
 
     #[test]

@@ -34,7 +34,7 @@ Two signs less than 35 seconds apart make the time between them hands-on time. E
 
 There's no trailing credit. A single keypress with nothing after it earns nothing, because the time is counted between signs, not after them.
 
-The daemon records presence at most every 15 seconds (it checks every 5), so a steady stretch of typing or scrolling has no holes in it.
+The daemon records presence at most every 15 seconds (it checks at least every 5), so a steady stretch of typing or scrolling has no holes in it.
 
 Leaving the app ends the stretch right there. Switch to your browser 20 seconds after your last keypress and don't come back, and the clock stops when you left, not 35 seconds after your last keypress. A quick look is fine: if you're back in your agent's app within 15 seconds, Hindsight treats it as a glance and carries on. That's why checking a message doesn't cost you anything.
 
@@ -46,7 +46,7 @@ The 35 seconds is the default. The server sets it, and a self-hosted server can 
 
 Presence counts in terminals, editors and the desktop apps for Claude, Codex and OpenCode. That covers Windows Terminal, iTerm2, GNOME Terminal and the rest, VS Code, Cursor, Zed, Windsurf, Antigravity, Sublime Text and the JetBrains IDEs. Hindsight's own windows count too, so answering Byte isn't leaving.
 
-Input in any other app is ignored, and the name of that app is thrown away. Hindsight never records which keys you pressed or what's on your screen, only that there was input, and which of those known apps it was in.
+Input in any other app doesn't count, and the name of that app is thrown away. Your own app, game or local site is different: input there is [testing time](/counting/testing). Hindsight never records which keys you pressed or what's on your screen, only that there was input, and which of those known apps it was in.
 
 If you work somewhere that isn't on the list, set `HINDSIGHT_AGENT_APPS` to a comma-separated list of executable or app names. It replaces the default list.
 
@@ -107,4 +107,4 @@ A heartbeat only counts with [input near it](#someone-has-to-be-at-the-keyboard)
 
 While no agent is working, the time between two signs under 35 seconds apart is hands-on. While an agent is working, it depends. If both signs are only presence (you're scrolling its output), that stretch is [watching time](/counting/watching), not hands-on. You were following the agent, not working alongside it. If either sign is something you did, it's hands-on. And the time you spent writing your next prompt always is.
 
-Your total adds both kinds together, so the split only changes the labels on your dashboard. It's there to show where your time went.
+Your total adds every kind together, so the split only changes the labels on your dashboard. It's there to show where your time went.

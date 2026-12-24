@@ -1,0 +1,20 @@
+{
+  "manifest_version": 3,
+  "name": "Hindsight",
+  "version": "0.1.0",
+  "description": "Counts the time you spend testing your own site on this computer. Can't see any other page.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuvisgD4AzZMjKYQMiZacCq++h/qq2GegLERzRT//0LLEHnp0LGFuTsmaGmxaWi9hjbHBmyJL+JqnxM0rvtJ9XFDbVVf9POOMhqQ9zCKvkJWYes8w1nQdGy4alLz7W3Lt2sklR9ShNo/hOUhJqtdvPRqzD8P3h7B2qO0nEs3Ni7v05JeWflW6r52YvDD7wz4uIuJaeuIWcrvSnjFEdPvJJGLlRyoIzlVnIyPxoFUOrRCcZj1jpIoz9AE0Ty2x4B3zmTCxbmTARP3bd+5k9Yt+WRrQ0P4HZEvmqGW4diUE1xe/FzyB/AyHd+vjn503AvL9cKGTVI4B1GXLNgKeHHUTNQIDAQAB",
+  "minimum_chrome_version": "120",
+  "icons": { "32": "icons/32.png", "128": "icons/128.png" },
+  "action": { "default_title": "Hindsight", "default_popup": "src/popup.html" },
+  "background": { "service_worker": "src/background.js", "type": "module" },
+  "permissions": ["alarms"],
+  "host_permissions": [
+    "http://localhost/*",
+    "https://localhost/*",
+    "http://*.localhost/*",
+    "https://*.localhost/*",
+    "http://127.0.0.1/*",
+    "https://127.0.0.1/*"
+  ]
+}

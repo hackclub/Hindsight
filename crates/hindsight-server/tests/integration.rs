@@ -368,7 +368,7 @@ async fn migrations_device_flow_uploads_and_stats() {
     assert!(head["hash"].is_null());
     assert_eq!(
         head["rules"],
-        json!({"window_s": 35, "confirm_s": 20, "contribution_s": 300})
+        json!({"window_s": 35, "confirm_s": 20, "contribution_s": 300, "testing": true})
     );
 
     let (st, resp) = call(
@@ -936,6 +936,108 @@ async fn migrations_device_flow_uploads_and_stats() {
     db.drop().await;
 }
 
+/// A test of your own app is credited as Testing, counts as effort everywhere, and only when
+/// the daemon saw it.
+#[tokio::test]
+async fn testing_time_is_credited_next_to_the_rest() {
+    let Some((db, app, _)) = fresh().await else {
+        return;
+    };
+    let user_id = user(&db.pool, "ident!tester", "tester").await;
+    sqlx::query("UPDATE users SET public_profile = true WHERE id = $1")
+        .bind(user_id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let key = "hsd_tester_device_key";
+    device_key(&db.pool, user_id, key).await;
+
+    let t0 = chrono::DateTime::from_timestamp(minute_ago(30), 0).unwrap();
+    let at = |secs: i64, source: Source, kind: EventKind| {
+        Event::new(t0 + Duration::seconds(secs), source, kind).with_project(Some("game".into()))
+    };
+    let test = |secs: i64, source: Source, input: Option<u32>| {
+        let kind = match input {
+            None => EventKind::TestStarted,
+            Some(_) => EventKind::TestInput,
+        };
+        let mut e = at(secs, source, kind);
+        e.meta.test_kind = Some(hindsight_core::TestKind::App);
+        e.meta.input_secs = input;
+        e
+    };
+    let mut edit = at(0, Source::ClaudeCode, EventKind::ToolUsed);
+    edit.meta.tool_name = Some("Edit".into());
+    edit.meta.lines_added = Some(40);
+    let mut prompt = at(200, Source::ClaudeCode, EventKind::PromptSubmitted);
+    prompt.meta.text_len = Some(200);
+    let first = vec![
+        edit,
+        test(100, Source::Daemon, None),
+        test(115, Source::Daemon, Some(12)),
+        // A made-up one, from something other than presence.
+        test(130, Source::Editor, Some(15)),
+        test(145, Source::Daemon, Some(20)),
+    ];
+    let batch1 = Batch::seal(1, GENESIS, first);
+    let batch2 = Batch::seal(
+        2,
+        batch1.hash,
+        vec![at(200, Source::Daemon, EventKind::UserActive), prompt],
+    );
+    let testing = || async {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT COALESCE(SUM(testing_s), 0)::bigint FROM credited_minutes",
+        )
+        .fetch_one(&db.pool)
+        .await
+        .unwrap()
+    };
+    for (batch, expected) in [(&batch1, 0), (&batch2, 45)] {
+        let body = json!({"schema_version": 1, "batches": [WireBatch::from(batch)]});
+        let (st, resp) = call(&app, "POST", "/api/v1/batches", Some(key), Some(body)).await;
+        assert_eq!(st, StatusCode::OK, "{resp}");
+        // Not until you're back at the work.
+        assert_eq!(testing().await, expected);
+    }
+    let reasons: Vec<String> = sqlx::query_scalar("SELECT reason FROM set_aside_events")
+        .fetch_all(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(reasons, ["test_source"]);
+
+    let start = (t0 - Duration::hours(1)).timestamp_millis();
+    let (_, recap) = call(
+        &app,
+        "GET",
+        &format!("/api/v1/recap?start={start}"),
+        Some(key),
+        None,
+    )
+    .await;
+    assert_eq!(recap["testing_seconds"], 45);
+    assert_eq!(recap["projects"][0]["testing_seconds"], 45);
+    let end = Utc::now().timestamp_millis();
+    let (_, history) = call(
+        &app,
+        "GET",
+        &format!("/api/v1/history?start={start}&end={end}&tz=UTC"),
+        Some(key),
+        None,
+    )
+    .await;
+    assert_eq!(history["days"][0]["projects"][0]["testing_seconds"], 45);
+    let (_, stats) = call(&app, "GET", "/api/v1/users/tester/stats", None, None).await;
+    let d = &stats["data"];
+    assert_eq!(d["testing_seconds"], 45.0);
+    let sum = ["human_seconds", "ai_assisted_seconds", "testing_seconds"]
+        .iter()
+        .map(|k| d[k].as_f64().unwrap())
+        .sum::<f64>();
+    assert_eq!(d["total_seconds"].as_f64().unwrap(), sum);
+    db.drop().await;
+}
+
 #[tokio::test]
 async fn forged_events_are_accepted_but_never_credited() {
     let Ok(base_url) = std::env::var("DATABASE_URL") else {
@@ -988,7 +1090,7 @@ async fn forged_events_are_accepted_but_never_credited() {
         let pool = db.pool.clone();
         async move {
             let (s,): (i64,) = sqlx::query_as(
-                "SELECT COALESCE(SUM(hands_on_s + watching_s), 0)::bigint FROM credited_minutes
+                "SELECT COALESCE(SUM(hands_on_s + watching_s + testing_s), 0)::bigint FROM credited_minutes
                  WHERE minute >= $1 AND minute < $2",
             )
             .bind(from)
@@ -3730,6 +3832,12 @@ async fn the_leaderboard_ranks_who_is_on_it_and_shows_you_your_place() {
     let me = user(pool, "ident!me", "me-too").await;
     let held = user(pool, "ident!held", "held").await;
     credit(pool, ada, "app", &minutes(5, 60), 40, 20).await;
+    // Half of what Ada didn't type was testing.
+    sqlx::query("UPDATE credited_minutes SET watching_s = 10, testing_s = 10 WHERE user_id = $1")
+        .bind(ada)
+        .execute(pool)
+        .await
+        .unwrap();
     credit(pool, kim, "secret-project", &minutes(72, 120), 60, 0).await;
     credit(pool, me, "app", &minutes(3, 30), 60, 0).await;
     credit(pool, held, "app", &minutes(10, 300), 60, 0).await;
@@ -3793,7 +3901,8 @@ async fn the_leaderboard_ranks_who_is_on_it_and_shows_you_your_place() {
     assert_eq!((&b["range"], &b["by"]), (&json!("7d"), &json!("time")));
     assert_eq!(names(&b), [(1, "kim".into()), (2, "ada".into())]);
     assert_eq!(b["rows"][1]["hands_on_s"], 2400);
-    assert_eq!(b["rows"][1]["watching_s"], 1200);
+    assert_eq!(b["rows"][1]["watching_s"], 600);
+    assert_eq!(b["rows"][1]["testing_s"], 600);
     assert_eq!((&b["people"], &b["me"]["rank"]), (&json!(2), &json!(3)));
     assert_eq!(b["me"]["listed"], false);
     assert_eq!(b["me"]["on_leaderboard"], false);

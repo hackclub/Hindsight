@@ -1,6 +1,6 @@
 <script lang="ts">
   import { page } from '$app/state';
-  import { formatDuration, localDate } from '#lib/api.ts';
+  import { effort, formatDuration, localDate, percents, percentWords } from '#lib/api.ts';
   import { dashboard, historyMessage } from '#lib/live.svelte.ts';
   import { addDays, compactNumber, dollars, lastActive, pct, ratio, sumMaps, withOther, type ProjectDayRow } from '#lib/dashboard.ts';
   import * as mock from '#lib/mock.ts';
@@ -22,11 +22,13 @@
 
   const v = $derived.by(() => {
     if (!p || !d) return null;
-    const firstWork = p.days.findIndex((r) => r.hand + r.ai > 0);
+    const firstWork = p.days.findIndex((r) => effort(r) > 0);
     // "All time" starts at the project's first counted day, not when tracking began.
     const slice = span ? p.days.slice(-span) : p.days.slice(Math.max(0, firstWork));
     const hand = sum(slice, (r) => r.hand);
     const ai = sum(slice, (r) => r.ai);
+    const test = sum(slice, (r) => r.test);
+    const counted = effort({ hand, ai, test });
     const own = sum(slice, (r) => r.own_lines);
     const cost = sum(slice, (r) => r.cost_usd ?? 0);
     const allCost = sum(slice, (r) => r.dayCost);
@@ -37,12 +39,13 @@
       : p.days;
     return {
       since: firstWork >= 0 ? p.days[firstWork].date : null,
-      activity: slice.map((r) => ({ date: r.date, hand: r.hand, ai: r.ai, away: r.away })),
+      activity: slice.map((r) => ({ date: r.date, hand: r.hand, ai: r.ai, test: r.test, away: r.away })),
       hand,
       ai,
+      test,
       away: sum(slice, (r) => r.away),
-      counted: hand + ai,
-      activeDays: slice.filter((r) => r.hand + r.ai > 0).length,
+      counted,
+      activeDays: slice.filter((r) => effort(r) > 0).length,
       days: slice.length,
       prompts: sum(slice, (r) => r.prompts),
       commits: sum(slice, (r) => r.commits),
@@ -64,14 +67,14 @@
         d.planMonthlyUsd === null || allCost <= 0
           ? null
           : ((d.planMonthlyUsd * slice.length) / 30.4) * (cost / allCost),
-      languages: withOther(sumMaps(slice.map((r) => r.languages)), hand + ai),
+      languages: withOther(sumMaps(slice.map((r) => r.languages)), counted),
       tools: sumMaps(slice.map((r) => r.tools)).slice(0, 6)
     };
   });
 
-  const handPct = $derived(v && v.counted ? Math.round((v.hand / v.counted) * 100) : 0);
+  const pcts = $derived(v ? percents(v) : { hand: 0, ai: 0, test: 0 });
   const fromDate = $derived(v && span ? (v.activity[0]?.date ?? null) : null);
-  const allTime = $derived(p ? p.days.map((r) => ({ date: r.date, hand: r.hand, ai: r.ai, away: r.away })) : []);
+  const allTime = $derived(p ? p.days.map((r) => ({ date: r.date, hand: r.hand, ai: r.ai, test: r.test, away: r.away })) : []);
   const longDate = (iso: string) => localDate(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' });
   const stack = $derived.by(() => {
     if (!p) return '';
@@ -127,17 +130,19 @@
         {#if d.source === 'local'}<span class="sample sample--field" title="The server couldn’t be reached, so this computer counted it">This computer</span>{/if}
       </span>
       <span class="hero-value">{formatDuration(v.counted)}</span>
-      <span class="split hero-split" role="img" aria-label="{handPct}% hands-on, {100 - handPct}% watching">
+      <span class="split hero-split" role="img" aria-label={percentWords(v)}>
         {#if v.counted}
           <span class="hand" style:flex-grow={v.hand}></span>
           <span class="ai" style:flex-grow={v.ai}></span>
+          {#if v.test}<span class="test" style:flex-grow={v.test}></span>{/if}
         {:else}
           <span class="none"></span>
         {/if}
       </span>
       <span class="hero-key">
-        <span><i class="k-hand"></i>{handPct}% hands-on</span>
-        <span><i class="k-ai"></i>{v.counted ? 100 - handPct : 0}% watching</span>
+        <span><i class="k-hand"></i>{pcts.hand}% hands-on</span>
+        <span><i class="k-ai"></i>{pcts.ai}% watching</span>
+        <span><i class="k-test"></i>{pcts.test}% testing</span>
         {#if v.away}<span><i class="k-away hatched"></i>{formatDuration(v.away)} unattended</span>{/if}
       </span>
     </div>
@@ -507,6 +512,10 @@
 
   .k-ai {
     background: var(--accent);
+  }
+
+  .k-test {
+    background: var(--test);
   }
 
   /* ---- steering ---- */

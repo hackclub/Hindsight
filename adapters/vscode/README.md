@@ -83,7 +83,7 @@ your side, next to the daemon.
 
 ## Status bar
 
-The eye in the status bar shows your effort today (Hands-on + Watching) on the project you're
+The eye in the status bar shows your effort today (Hands-on + Watching + Testing) on the project you're
 in: the git repo of the file you have open, else the workspace folder. Point at it for the
 effort ring, drawn like the dashboard's in your theme's colours. Click it to refresh. A
 closed eye means it can't reach the daemon; edits made meanwhile are kept and sent for up to

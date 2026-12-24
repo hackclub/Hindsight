@@ -48,6 +48,7 @@ Every route ends up storing the same thing: an event, as defined in `crates/hind
 | `browser_research` | Research in a browser. No longer recorded or counted; still read so old events parse. |
 | `commit` | A commit landed. |
 | `user_active`, `focus_lost` | Keyboard and mouse presence, and leaving the agent's window. |
+| `test_started`, `test_input` | You came to your own app or local site, and input there. Only the daemon's presence records these; `/v1/events` refuses them. |
 | `receipt` | The server's receipt for an upload. The daemon writes these, not adapters. |
 
 `meta` is a closed set of fields: lengths, counts, a typed-versus-pasted ratio (`typed_permille`), keyed hashes, a tool name, a language, token counts on finished runs, and a few more. An unknown field makes the whole event fail to parse. There is nowhere to put a prompt or a line of code, and that's on purpose. A file's path only goes in `file_path`, relative to its project with `/` between folders, and only on tool calls and editor events. `Event::check_text` also limits where each field may appear (token counts only on a finished run, a branch only on a commit or snapshot, and so on).

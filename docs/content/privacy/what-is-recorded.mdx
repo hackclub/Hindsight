@@ -55,7 +55,7 @@ You changed 120 characters in `src/lib.rs`, and a quarter of them were typed by 
 
 ## The closed list of fields
 
-An event's `meta` is a closed struct. A field that isn't on this list is rejected when an event is read, so a buggy tool can't slip extra text in. Several fields are also fenced to certain kinds of event: tool outcomes only on tool calls, tokens and the model only on a finished run, branches only on commits and snapshots, your words only on Byte answers and notes. Your computer and the server both check that.
+An event's `meta` is a closed struct. A field that isn't on this list is rejected when an event is read, so a buggy tool can't slip extra text in. Several fields are also fenced to certain kinds of event: tool outcomes only on tool calls, what was tested only on tests, tokens and the model only on a finished run, branches only on commits and snapshots, your words only on Byte answers and notes. Your computer and the server both check that.
 
 | Field | What it holds | Found on |
 |---|---|---|
@@ -64,7 +64,7 @@ An event's `meta` is a closed struct. A field that isn't on this list is rejecte
 | `deleted_keys` | How many of the typed keystrokes only deleted. A count, never what was deleted | Editor edits |
 | `content_hash` | Keyed hash of the text | Prompts, Byte answers and notes |
 | `session_hash` | Keyed hash of the agent's session id | Agent events |
-| `entity_hash` | Keyed hash of a file's path | Tool calls, editor events |
+| `entity_hash` | Keyed hash of a file's path. On a test, of the program's path or the page's port and path | Tool calls, editor events, tests |
 | `file_path` | The file's path inside its project, like `src/lib.rs`. Never a file outside the project, and never where the project is | Tool calls, editor events |
 | `tool_name` | The tool's name, like `Edit` or `Bash` | Tool calls |
 | `language` | Programming language, from the file's extension | Tool calls, editor events |
@@ -82,6 +82,10 @@ An event's `meta` is a closed struct. A field that isn't on this list is rejecte
 | `checkin_kind` | `question`, `note` or `snapshot` | Byte check-ins |
 | `checkin_text` | What you wrote to Byte, 4,000 characters at most | Byte answers and notes only |
 | `evidence_hash` | A salted hash that commits to a snapshot's picture | Snapshots |
+| `test_kind` | `app` or `site`: what you were testing | Tests |
+| `input_secs` | In how many seconds there was input since the test's last event. A count, never what the input was | Input in a test |
+| `build_age_s` | How many seconds before the test the program was built | The start of an app's test |
+| `code_hash` | Keyed hash of all the project's files together. It says whether two tests were of the same code, and nothing about the code | The start and end of a test |
 | `receipt` | The server's upload receipt | Receipt events, which carry nothing else |
 
 Outside `meta`, an event has `schema_version`, `id`, `ts`, `source`, `kind` and `project`. The project name is usually the folder name of the git repo you were working in. `source` is one of `claude_code`, `editor`, `desktop`, `daemon`, `browser`, `git`, or the name of another agent (`opencode`, `zed-agent`, `codex`, `cursor-agent`, `antigravity-agent`, `copilot`, `gemini-cli`).
@@ -159,13 +163,25 @@ To work out who wrote the added lines, the daemon reads the commit's diff on you
 
 ## Typing and presence
 
-The daemon asks your operating system two questions every 5 seconds: which app owns the focused window, and how long ago the last keyboard or mouse input was.
+The daemon asks your operating system two questions every 5 seconds, and every second while you're using the computer: which app owns the focused window, and how long ago the last keyboard or mouse input was.
 
-If the focused app is on the list of agent apps (terminals, editors, and the Claude, OpenCode and Codex desktop apps) and you've given input recently, it records a `user_active` event, at most one every 15 seconds. It carries the app's name from the fixed list and nothing more. When you leave the agent app it records `focus_lost`. Input in any other app is ignored, and that app's name is thrown away without being stored. Input older than 20 seconds is never recorded, so time the daemon wasn't running leaves no trace.
+If the focused app is on the list of agent apps (terminals, editors, and the Claude, OpenCode and Codex desktop apps) and you've given input recently, it records a `user_active` event, at most one every 15 seconds. It carries the app's name from the fixed list and nothing more. When you leave the agent app it records `focus_lost`. Input in any other app is ignored, and that app's name is thrown away without being stored (unless it's [an app of your own](#testing)). Input older than 20 seconds is never recorded, so time the daemon wasn't running leaves no trace.
 
 Hindsight doesn't see which keys you pressed, the window's title or what's on your screen. Presence can't be turned off, because without it nobody's prompts would count. `HINDSIGHT_AGENT_APPS` (a comma-separated list of executable or app names) replaces the default list of apps. `hindsight-daemon presence` shows what it sees without recording any of it.
 
 On Linux, what presence can know depends on your desktop. Where it can't tell which app has focus, any input counts. Where it can't tell how long you've been idle, nothing is recorded.
+
+### Testing
+
+When the app in front isn't an agent app, the daemon checks whether the program sits inside a repo you've worked in. If it doesn't, nothing is kept. If it does, you're testing your own app, and that's recorded as a `test_started` event when you come to it and a `test_input` event for input in it, at most one every 15 seconds and one when you leave.
+
+The events carry the project, `app`, a keyed hash of the program's path, in how many seconds there was input, and how long before the test the program was built. The program's name and path are thrown away. Two tests of the same program have the same hash, and nobody can turn it back into a name.
+
+With the [browser extension](/tools/browser), a page on `localhost` is a test too. The extension can only see pages on your own computer. It tells the daemon the page's port and path, which become a keyed hash in the same two events, with `site` as the kind. Anything after a `?` or `#` is dropped before it's hashed.
+
+When a test starts and when it ends, the daemon also works out one hash for the state of the project's files, so testing a change can be told from testing the same code again. It asks git which files there are and which changed, and has git hash the changed ones. Ignored files are left out. All of that becomes one hash, keyed with [your hash key](#only-on-your-computer), and only that is kept. Nobody can get a file, a name or a number of files back out of it. For a project without git, or one that takes longer than 5 seconds to look through, there's no hash.
+
+[Testing time](/counting/testing) explains how these events turn into time.
 
 ## Only on your computer
 

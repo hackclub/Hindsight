@@ -512,13 +512,15 @@ impl Db {
 
     /// Project of the most recent event that has one, if it happened at or after `since`.
     /// Used to attribute check-ins, notes and presence to what the user was just working on.
-    /// Presence events are skipped, otherwise they would keep an old project alive forever.
+    /// Presence events and tests are skipped, otherwise they would keep an old project alive
+    /// forever.
     pub fn recent_project(&self, since: DateTime<Utc>) -> Result<Option<String>> {
         Ok(self
             .conn()
             .query_row(
                 "SELECT project FROM events
-                 WHERE project IS NOT NULL AND kind NOT IN ('user_active', 'focus_lost') AND ts >= ?1
+                 WHERE project IS NOT NULL AND ts >= ?1 AND kind NOT IN
+                     ('user_active', 'focus_lost', 'test_started', 'test_input')
                  ORDER BY ts DESC LIMIT 1",
                 [since.timestamp_millis()],
                 |r| r.get(0),

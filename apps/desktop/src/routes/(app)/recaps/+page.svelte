@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { formatDuration, formatShortDay, isoDay, localDate } from '#lib/api.ts';
+  import { effort as effortOf, formatDuration, formatShortDay, isoDay, localDate, splitWords } from '#lib/api.ts';
   import { addDays, projectHref } from '#lib/dashboard.ts';
   import { dashboard, historyMessage } from '#lib/live.svelte.ts';
   import type { DayRecap } from '#lib/mock.ts';
@@ -41,7 +41,8 @@
 
   const recs = $derived(dash ? dash.recaps(period.from, period.to) : []);
   const byDate = $derived(new Map(recs.map((r) => [r.date, r])));
-  const effort = (r: DayRecap) => r.handSeconds + r.aiSeconds;
+  const split = (r: DayRecap) => ({ hand: r.handSeconds, ai: r.aiSeconds, test: r.testSeconds });
+  const effort = (r: DayRecap) => effortOf(split(r));
 
   const total = $derived(recs.reduce((t, r) => t + effort(r), 0));
   const hand = $derived(recs.reduce((t, r) => t + r.handSeconds, 0));
@@ -211,10 +212,11 @@
               type="button"
               class="col"
               aria-label="{formatShortDay(date)}: {formatDuration(sum)}. Show the day."
-              title="{formatShortDay(date)}: {formatDuration(sum)} ({formatDuration(r.handSeconds)} hands-on, {formatDuration(r.aiSeconds)} watching)"
+              title="{formatShortDay(date)}: {formatDuration(sum)} ({splitWords(split(r))})"
               onclick={() => jump(date)}
             >
               <span class="stack" style:height="{(sum / ceiling) * 100}%">
+                {#if r.testSeconds}<span class="test" style:flex-grow={r.testSeconds}></span>{/if}
                 {#if r.aiSeconds}<span class="ai" style:flex-grow={r.aiSeconds}></span>{/if}
                 {#if r.handSeconds}<span class="hand" style:flex-grow={r.handSeconds}></span>{/if}
               </span>
@@ -233,6 +235,7 @@
     <div class="legend" aria-hidden="true">
       <span><i class="k hand"></i>Hands-on</span>
       <span><i class="k ai"></i>Watching</span>
+      <span><i class="k test"></i>Testing</span>
     </div>
   </section>
 
@@ -299,7 +302,7 @@
                 </ul>
               {/if}
               <span class="meta">
-                {formatDuration(r.handSeconds)} hands-on · {formatDuration(r.aiSeconds)} watching{#if r.checkins}{' · '}{r.checkins} check-in{r.checkins === 1 ? '' : 's'}{/if}{#if r.awaySeconds}{' · '}{formatDuration(r.awaySeconds)} unattended{/if}
+                {splitWords(split(r), ' · ')}{#if r.checkins}{' · '}{r.checkins} check-in{r.checkins === 1 ? '' : 's'}{/if}{#if r.awaySeconds}{' · '}{formatDuration(r.awaySeconds)} unattended{/if}
               </span>
             </div>
             <span class="sum">
@@ -307,6 +310,7 @@
               <span class="split" aria-hidden="true">
                 <span class="hand" style:flex-grow={r.handSeconds}></span>
                 <span class="ai" style:flex-grow={r.aiSeconds}></span>
+                {#if r.testSeconds}<span class="test" style:flex-grow={r.testSeconds}></span>{/if}
               </span>
             </span>
           </li>
@@ -495,6 +499,10 @@
 
   .ai {
     background: var(--accent);
+  }
+
+  .test {
+    background: var(--test);
   }
 
   .day {

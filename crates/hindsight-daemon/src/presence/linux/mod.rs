@@ -214,14 +214,18 @@ where
         .with_context(|| format!("{dest} did not answer {method} in time"))??)
 }
 
-/// The file name (without directory) of a process's executable. The window class or app
-/// id is usually more telling; this catches apps that set neither.
-fn exe_name(pid: u32) -> Option<String> {
+/// A process's executable.
+fn exe_path(pid: u32) -> Option<PathBuf> {
     if pid == 0 {
         return None;
     }
-    let path = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?;
-    Some(path.file_stem()?.to_string_lossy().into_owned())
+    std::fs::read_link(format!("/proc/{pid}/exe")).ok()
+}
+
+/// The file name (without directory) of an executable. The window class or app id is
+/// usually more telling; this catches apps that set neither.
+fn exe_name(exe: &Path) -> Option<String> {
+    Some(exe.file_stem()?.to_string_lossy().into_owned())
 }
 
 /// Logs the first failure of a backend in a row, so a missing service doesn't fill the log
@@ -331,8 +335,9 @@ impl X11 {
                 .reply()?
                 .value32()
                 .and_then(|mut v| v.next());
-            names.extend(pid.and_then(exe_name));
-            Ok(Window::App(names))
+            let exe = pid.and_then(exe_path);
+            names.extend(exe.as_deref().and_then(exe_name));
+            Ok(Window::App { names, exe })
         });
         match result {
             // The window closed between two requests: ask again next time.

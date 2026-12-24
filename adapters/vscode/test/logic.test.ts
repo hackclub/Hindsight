@@ -131,8 +131,8 @@ test('the ring splits the day like the dashboard, with a gap between slices', ()
   const c = 2 * Math.PI * 50;
   assert.ok(Math.abs(a[1].offset - (3_000 / 4_800) * c) < 1e-9);
   assert.ok(Math.abs(a[0].dash - ((3_000 / 4_800) * c - 1.6)) < 1e-9);
-  assert.deepEqual(arcs({ hand: 0, watch: 0, away: 0 }), [], 'an empty day is just the track');
-  assert.equal(arcs({ hand: 10, watch: 0, away: 0 })[0].dash, c, 'one slice, no gap');
+  assert.deepEqual(arcs({ hand: 0, watch: 0, test: 0, away: 0 }), [], 'an empty day is just the track');
+  assert.equal(arcs({ hand: 10, watch: 0, test: 0, away: 0 })[0].dash, c, 'one slice, no gap');
 });
 
 test('the ring picture carries its font and the theme colours', () => {
@@ -145,10 +145,17 @@ test('the ring picture carries its font and the theme colours', () => {
   assert.equal(summary(day), '1h 10m effort: 50m hands-on, 20m watching, 10m unattended');
 });
 
+test('testing is part of the effort, in its own colour', () => {
+  const day = { hand: 3_000, watch: 1_200, test: 600, away: 0 };
+  assert.deepEqual(arcs(day).map((x) => x.key), ['hand', 'watch', 'test']);
+  assert.ok(ringSvg(day, 'dark', 176).includes('#8ca7e9'));
+  assert.equal(summary(day), '1h 20m effort: 50m hands-on, 20m watching, 10m testing, 0m unattended');
+});
+
 test('a project with nothing today is an empty ring', () => {
-  assert.deepEqual(projectDay(projects, 'blog'), { hand: 600, watch: 0, away: 0 });
-  assert.deepEqual(projectDay(projects, 'new-thing'), { hand: 0, watch: 0, away: 0 });
-  assert.deepEqual(projectDay(projects, undefined), { hand: 0, watch: 0, away: 0 });
+  assert.deepEqual(projectDay(projects, 'blog'), { hand: 600, watch: 0, test: 0, away: 0 });
+  assert.deepEqual(projectDay(projects, 'new-thing'), { hand: 0, watch: 0, test: 0, away: 0 });
+  assert.deepEqual(projectDay(projects, undefined), { hand: 0, watch: 0, test: 0, away: 0 });
 });
 
 test('the current project is named like the daemon names it', () => {

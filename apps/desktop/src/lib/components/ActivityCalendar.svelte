@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { formatDuration, formatShortDay, localDate } from '#lib/api.ts';
+  import { effort, formatDuration, formatShortDay, localDate } from '#lib/api.ts';
   import type { DayActivity } from '#lib/mock.ts';
 
   // One square per day since tracking started, darker blue for more counted time.
@@ -13,7 +13,7 @@
 
   const weeks = $derived.by(() => {
     if (days.length === 0) return [] as Cell[][];
-    const byDate = new Map(days.map((d) => [d.date, d.hand + d.ai]));
+    const byDate = new Map(days.map((d) => [d.date, effort(d)]));
     const first = localDate(days[0].date);
     const last = localDate(days[days.length - 1].date);
     const start = new Date(first);
@@ -41,7 +41,7 @@
     })
   );
 
-  const tracked = $derived(days.filter((d) => d.hand + d.ai > 0).length);
+  const tracked = $derived(days.filter((d) => effort(d) > 0).length);
   let hover = $state<Cell | null>(null);
 </script>
 

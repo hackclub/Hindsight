@@ -16,8 +16,8 @@ These four endpoints return your own time. Call them from your scripts with an [
 
 Times are UTC (RFC 3339), and durations are in seconds.
 
-:::info[Hands-on, Watching, Unattended]
-Hindsight splits time three ways. **Hands-on** (`hands_on_s`) is you writing code. **Watching** (`watching_s`) is you keeping an eye on an agent. Together they make **effort** (`effort_s`), the number that counts. **Unattended** (`unattended_s`) is an agent working while you were away, shown for context.
+:::info[Hands-on, Watching, Testing, Unattended]
+Hindsight splits time four ways. **Hands-on** (`hands_on_s`) is you writing code. **Watching** (`watching_s`) is you keeping an eye on an agent. **Testing** (`testing_s`) is you trying out your own app or local site. Together they make **effort** (`effort_s`), the number that counts. **Unattended** (`unattended_s`) is an agent working while you were away, shown for context.
 :::
 
 ## List your projects
@@ -63,7 +63,8 @@ projects = res.json()["projects"]
       "first_minute": "2026-06-02T09:14:00Z",
       "last_minute": "2026-12-16T14:58:00Z",
       "hands_on_s": 412380,
-      "watching_s": 198240,
+      "watching_s": 180240,
+      "testing_s": 18000,
       "effort_s": 610620,
       "unattended_s": 51300,
       "checkins": 87
@@ -138,7 +139,8 @@ print(f"{report['total']['effort_s'] / 3600:.1f} hours")
   "final": true,
   "total": {
     "hands_on_s": 52140,
-    "watching_s": 31980,
+    "watching_s": 29580,
+    "testing_s": 2400,
     "effort_s": 84120,
     "unattended_s": 6600,
     "checkins": 14,
@@ -156,7 +158,8 @@ print(f"{report['total']['effort_s'] / 3600:.1f} hours")
       "name": "hindsight",
       "found": true,
       "hands_on_s": 52140,
-      "watching_s": 31980,
+      "watching_s": 29580,
+      "testing_s": 2400,
       "effort_s": 84120,
       "unattended_s": 6600,
       "checkins": 14,
@@ -203,7 +206,8 @@ print(f"{report['total']['effort_s'] / 3600:.1f} hours")
   <Expandable title="the time">
     <ResponseField name="hands_on_s" type="integer">Writing code yourself.</ResponseField>
     <ResponseField name="watching_s" type="integer">Keeping an eye on an agent.</ResponseField>
-    <ResponseField name="effort_s" type="integer">Hands-on plus Watching. **This is what counts.**</ResponseField>
+    <ResponseField name="testing_s" type="integer">Trying out your own app or local site.</ResponseField>
+    <ResponseField name="effort_s" type="integer">Hands-on, Watching and Testing together. **This is what counts.**</ResponseField>
     <ResponseField name="unattended_s" type="integer">An agent working while you were away. Shown for context, and left out of effort.</ResponseField>
     <ResponseField name="checkins" type="integer">Check-ins answered.</ResponseField>
   </Expandable>
@@ -267,7 +271,8 @@ curl "https://hindsight.example.com/api/v1/my/spans?project=hindsight" \
       "end_time": "2026-12-16T14:47:00Z",
       "duration": 5820,
       "hands_on_s": 3360,
-      "watching_s": 2460,
+      "watching_s": 2220,
+      "testing_s": 240,
       "project": "hindsight"
     }
   ]
@@ -276,7 +281,7 @@ curl "https://hindsight.example.com/api/v1/my/spans?project=hindsight" \
 
 </Expandable>
 
-`duration` counts only the credited seconds (Hands-on plus Watching), so it can be shorter than the gap between `start_time` and `end_time`.
+`duration` counts only the credited seconds (Hands-on, Watching and Testing), so it can be shorter than the gap between `start_time` and `end_time`.
 
 ## Get time per day
 
@@ -321,12 +326,13 @@ curl "https://hindsight.example.com/api/v1/my/days?tz=Europe/Berlin" \
     {
       "date": "2026-12-16",
       "start": "2026-12-15T23:00:00Z",
-      "total": { "hands_on_s": 9240, "watching_s": 5100, "effort_s": 14340, "unattended_s": 900, "checkins": 2 },
+      "total": { "hands_on_s": 9240, "watching_s": 4800, "testing_s": 300, "effort_s": 14340, "unattended_s": 900, "checkins": 2 },
       "projects": [
         {
           "name": "hindsight",
           "hands_on_s": 9240,
-          "watching_s": 5100,
+          "watching_s": 4800,
+          "testing_s": 300,
           "effort_s": 14340,
           "unattended_s": 900,
           "checkins": 2,

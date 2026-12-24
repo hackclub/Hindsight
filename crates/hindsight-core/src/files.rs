@@ -32,11 +32,13 @@ pub struct FileTime {
     pub path: Option<String>,
     pub hands_on_s: u64,
     pub watching_s: u64,
+    #[serde(default)]
+    pub testing_s: u64,
 }
 
 impl FileTime {
     pub fn total_s(&self) -> u64 {
-        self.hands_on_s + self.watching_s
+        self.hands_on_s + self.watching_s + self.testing_s
     }
 }
 
@@ -67,8 +69,8 @@ fn stretches(mut touches: Vec<(i64, &str)>) -> Vec<Stretch<'_>> {
     out
 }
 
-/// (project, path) -> (hands-on ms, watching ms).
-type Totals<'a> = HashMap<(Option<&'a str>, Option<&'a str>), (i64, i64)>;
+/// (project, path) -> (hands-on ms, watching ms, testing ms).
+type Totals<'a> = HashMap<(Option<&'a str>, Option<&'a str>), (i64, i64, i64)>;
 
 /// Credited time per file, within `[from, to)`: `credited` (from
 /// [`crate::attention::credit`] over `events`) split by the files touched in `events`.
@@ -108,6 +110,7 @@ pub fn file_time<'a>(
             match iv.kind {
                 CreditKind::HandsOn => slot.0 += ms,
                 CreditKind::Watching => slot.1 += ms,
+                CreditKind::Testing => slot.2 += ms,
             }
         };
         let mut on_files = 0;
@@ -129,11 +132,12 @@ pub fn file_time<'a>(
     let secs = |ms: i64| ((ms.max(0) + 500) / 1000) as u64;
     let mut out: Vec<FileTime> = acc
         .into_iter()
-        .map(|((project, path), (h, w))| FileTime {
+        .map(|((project, path), (h, w, t))| FileTime {
             project: project.map(str::to_string),
             path: path.map(str::to_string),
             hands_on_s: secs(h),
             watching_s: secs(w),
+            testing_s: secs(t),
         })
         .filter(|f| f.total_s() > 0)
         .collect();

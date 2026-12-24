@@ -3,7 +3,7 @@
 //! (apps/desktop/src/routes/(app)/leaderboard) on the web.
 //!
 //! The range and what ranks people are in the address, like Usage's:
-//! `/leaderboard?range=24h&by=tokens`. Bars are split as everywhere else: Hands-on and Watching
+//! `/leaderboard?range=24h&by=tokens`. Bars are split as everywhere else: Hands-on, Watching and Testing
 //! for time, the four kinds of token for tokens.
 
 use std::fmt::Write;
@@ -79,6 +79,7 @@ fn parts(t: &Totals, by: By) -> Vec<(String, &'static str, u64)> {
         By::Time => vec![
             ("hand".into(), "Hands-on", t.hands_on_s),
             ("ai".into(), "Watching", t.watching_s),
+            ("test".into(), "Testing", t.testing_s),
         ],
         By::Tokens => BY_PRICE
             .iter()
@@ -434,6 +435,7 @@ mod tests {
         Totals {
             hands_on_s,
             watching_s,
+            testing_s: 0,
             tokens: Tokens {
                 input: 1_000,
                 output: 2_000,

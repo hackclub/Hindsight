@@ -16,6 +16,7 @@ export default defineMeta({
     "t3-code",
     "vscode",
     "zed",
+    "browser",
     "other-editors",
   ],
 });

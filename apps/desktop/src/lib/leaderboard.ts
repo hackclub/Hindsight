@@ -26,7 +26,7 @@ export const boardRange = (id: LeaderboardRange) => boardRanges.find((r) => r.id
 export const isBoardRange = (s: unknown): s is LeaderboardRange => boardRanges.some((r) => r.id === s);
 export const isBoardBy = (s: unknown): s is LeaderboardBy => boardBys.some((b) => b.id === s);
 
-export const effort = (t: LeaderboardTotals) => t.hands_on_s + t.watching_s;
+export const effort = (t: LeaderboardTotals) => t.hands_on_s + t.watching_s + (t.testing_s ?? 0);
 
 /** What ranks them; under a minute of time reads as "0m" and is no place, as on the server. */
 export function score(t: LeaderboardTotals, by: LeaderboardBy): number {
@@ -49,7 +49,8 @@ export function parts(t: LeaderboardTotals, by: LeaderboardBy): Part[] {
   if (by === 'time')
     return [
       { key: 'hand', label: 'Hands-on', n: t.hands_on_s },
-      { key: 'ai', label: 'Watching', n: t.watching_s }
+      { key: 'ai', label: 'Watching', n: t.watching_s },
+      { key: 'test', label: 'Testing', n: t.testing_s ?? 0 }
     ];
   return byPrice.map((k) => ({
     key: `tok-${k}`,
@@ -120,7 +121,8 @@ export function sampleBoard(range: LeaderboardRange, by: LeaderboardBy, wanted: 
       avatar_url: null,
       you: username === 'orpheus',
       hands_on_s: Math.round(h * hands),
-      watching_s: Math.round(h * (1 - hands)),
+      watching_s: Math.round(h * (1 - hands) * 0.85),
+      testing_s: Math.round(h * (1 - hands) * 0.15),
       tokens: {
         cache_read: Math.round(t * 0.88),
         input: Math.round(t * 0.03),

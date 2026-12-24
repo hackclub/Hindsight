@@ -40,6 +40,8 @@ pub struct AppState {
     pub account: Arc<account::Account>,
     /// Told by `POST /v1/shutdown`; `run` then stops the daemon as Ctrl+C would.
     pub shutdown: Arc<tokio::sync::Notify>,
+    /// The page of this computer's own that's open in the browser, for presence.
+    pub site: crate::site::Open,
 }
 
 /// Errors surfaced to API clients. Internal details are logged, not returned.
@@ -95,7 +97,10 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/shutdown", post(post_shutdown))
         .merge(wakatime::routes())
         .merge(crate::profile::routes())
+        .merge(crate::browser::routes())
         .layer(middleware::from_fn_with_state(state.clone(), auth))
+        // After the token check, which it goes without: see `site`.
+        .merge(crate::site::routes())
         .with_state(state)
 }
 
@@ -195,6 +200,9 @@ async fn post_events(
     // event the server would refuse must never enter the chain.
     for e in &events {
         e.check_text().map_err(ApiError::bad_request)?;
+        if matches!(e.kind, EventKind::TestStarted | EventKind::TestInput) {
+            return Err(ApiError::bad_request("only Hindsight itself records tests"));
+        }
     }
     for e in &events {
         s.db.insert_event(e)?;
@@ -727,6 +735,7 @@ async fn get_connections(State(s): State<AppState>) -> ApiResult<Vec<Connection>
         Some(&Source::Editor),
     )?;
     let commit_seen = s.db.last_event_ts(&["commit"], None)?;
+    let browser_seen = s.db.kv_get_ms(crate::site::SEEN_KEY)?;
 
     let repos = s.db.repos()?;
     let (states, oc_plugin, zed_threads, editors) = tokio::task::spawn_blocking(move || {
@@ -868,6 +877,17 @@ async fn get_connections(State(s): State<AppState>) -> ApiResult<Vec<Connection>
             last_seen: editor_seen,
         },
         Connection {
+            id: "browser",
+            name: "Browser extension",
+            detail: if recent(browser_seen) {
+                "Sees when you test a site on this computer".into()
+            } else {
+                "Add it to your browser to count testing sites on localhost".into()
+            },
+            connected: recent(browser_seen),
+            last_seen: browser_seen,
+        },
+        Connection {
             id: "git",
             name: "Git commits",
             detail: if states.is_empty() {
@@ -985,6 +1005,7 @@ mod tests {
             history: Arc::new(history::History::new().unwrap()),
             account: Arc::new(account::Account::new().unwrap()),
             shutdown: Default::default(),
+            site: Default::default(),
         });
         (router, db)
     }
@@ -1077,6 +1098,7 @@ mod tests {
             history: Arc::new(history::History::new().unwrap()),
             account: Arc::new(account::Account::new().unwrap()),
             shutdown: Default::default(),
+            site: Default::default(),
         });
         let bearer = format!("Bearer {TOKEN}");
         let call =
@@ -1218,7 +1240,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod project_attribution_tests {
+pub(crate) mod project_attribution_tests {
     use super::*;
     use axum::body::Body;
     use axum::http::Request;
@@ -1226,7 +1248,7 @@ mod project_attribution_tests {
 
     const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
-    fn state() -> AppState {
+    pub(crate) fn state() -> AppState {
         AppState {
             db: Db::open_in_memory().unwrap(),
             token: Arc::from(TOKEN),
@@ -1240,6 +1262,7 @@ mod project_attribution_tests {
             history: Arc::new(history::History::new().unwrap()),
             account: Arc::new(account::Account::new().unwrap()),
             shutdown: Default::default(),
+            site: Default::default(),
         }
     }
 

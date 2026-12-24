@@ -141,11 +141,12 @@ pub async fn projects(pool: &PgPool, user_id: Uuid) -> AppResult<Vec<ProjectSumm
         i64,
         i64,
         i64,
+        i64,
     );
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT p.name, p.repo_url, min(c.minute), max(c.minute),
                 SUM(c.hands_on_s)::bigint, SUM(c.watching_s)::bigint,
-                SUM(c.unattended_s)::bigint, SUM(c.checkins)::bigint
+                SUM(c.testing_s)::bigint, SUM(c.unattended_s)::bigint, SUM(c.checkins)::bigint
          FROM credited_minutes c JOIN projects p ON p.id = c.project_id
          WHERE c.user_id = $1
          GROUP BY p.id
@@ -156,13 +157,15 @@ pub async fn projects(pool: &PgPool, user_id: Uuid) -> AppResult<Vec<ProjectSumm
     .await?;
     Ok(rows
         .into_iter()
-        .map(|(name, repo_url, first, last, h, w, u, c)| ProjectSummary {
-            name: project_or_none(name),
-            repo_url,
-            first_minute: first,
-            last_minute: last,
-            time: TimeFigures::new(secs(h), secs(w), secs(u), secs(c)),
-        })
+        .map(
+            |(name, repo_url, first, last, h, w, t, u, c)| ProjectSummary {
+                name: project_or_none(name),
+                repo_url,
+                first_minute: first,
+                last_minute: last,
+                time: TimeFigures::new(secs(h), secs(w), secs(t), secs(u), secs(c)),
+            },
+        )
         .collect())
 }
 
@@ -228,10 +231,11 @@ pub async fn time_report(
     w: &Window,
     wanted: &[String],
 ) -> AppResult<TimeReport> {
-    type Row = (String, i64, i64, i64, i64, Option<DateTime<Utc>>);
+    type Row = (String, i64, i64, i64, i64, i64, Option<DateTime<Utc>>);
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT p.name, SUM(c.hands_on_s)::bigint, SUM(c.watching_s)::bigint,
-                SUM(c.unattended_s)::bigint, SUM(c.checkins)::bigint, max(c.computed_at)
+                SUM(c.testing_s)::bigint, SUM(c.unattended_s)::bigint, SUM(c.checkins)::bigint,
+                max(c.computed_at)
          FROM credited_minutes c JOIN projects p ON p.id = c.project_id
          WHERE c.user_id = $1 AND c.minute >= $2 AND c.minute < $3
            AND (cardinality($4::text[]) = 0 OR lower(trim(p.name)) = ANY($4))
@@ -247,13 +251,17 @@ pub async fn time_report(
     // By matching key: the time, and a spelling to show when the caller named none.
     let mut time: BTreeMap<String, (String, TimeFigures)> = BTreeMap::new();
     let mut computed_at = None;
-    for (name, h, wa, u, c, at) in rows {
+    for (name, h, wa, t, u, c, at) in rows {
         let entry = time
             .entry(key(&name))
             .or_insert_with(|| (name.clone(), TimeFigures::default()));
-        entry
-            .1
-            .add(&TimeFigures::new(secs(h), secs(wa), secs(u), secs(c)));
+        entry.1.add(&TimeFigures::new(
+            secs(h),
+            secs(wa),
+            secs(t),
+            secs(u),
+            secs(c),
+        ));
         computed_at = computed_at.max(at);
     }
 
@@ -348,11 +356,11 @@ pub async fn spans(
     w: &Window,
     project: Option<&str>,
 ) -> AppResult<Vec<Span>> {
-    let rows: Vec<(String, DateTime<Utc>, i16, i16)> = sqlx::query_as(
-        "SELECT p.name, c.minute, c.hands_on_s, c.watching_s
+    let rows: Vec<SpanRow> = sqlx::query_as(
+        "SELECT p.name, c.minute, c.hands_on_s, c.watching_s, c.testing_s
          FROM credited_minutes c JOIN projects p ON p.id = c.project_id
          WHERE c.user_id = $1 AND c.minute >= $2 AND c.minute < $3
-           AND c.hands_on_s + c.watching_s > 0
+           AND c.hands_on_s + c.watching_s + c.testing_s > 0
            AND ($4::text IS NULL OR lower(trim(p.name)) = $4)
          ORDER BY p.name, c.minute",
     )
@@ -365,27 +373,32 @@ pub async fn spans(
     Ok(merge_spans(rows))
 }
 
+/// A project's minute: its Hands-on, Watching and Testing seconds.
+type SpanRow = (String, DateTime<Utc>, i16, i16, i16);
+
 /// Joins minutes that follow one another in the same project.
-fn merge_spans(rows: Vec<(String, DateTime<Utc>, i16, i16)>) -> Vec<Span> {
+fn merge_spans(rows: Vec<SpanRow>) -> Vec<Span> {
     let minute = Duration::minutes(1);
     let mut out: Vec<Span> = Vec::new();
     let mut last_project: Option<String> = None;
-    for (name, at, h, wa) in rows {
-        let (h, wa) = (h.max(0) as u64, wa.max(0) as u64);
+    for (name, at, h, wa, t) in rows {
+        let [h, wa, t] = [h, wa, t].map(|s| s.max(0) as u64);
         let project = project_or_none(name.clone());
         match out.last_mut() {
             Some(s) if last_project.as_deref() == Some(&name) && s.end_time == at => {
                 s.end_time = at + minute;
                 s.hands_on_s += h;
                 s.watching_s += wa;
-                s.duration += h + wa;
+                s.testing_s += t;
+                s.duration += h + wa + t;
             }
             _ => out.push(Span {
                 start_time: at,
                 end_time: at + minute,
-                duration: h + wa,
+                duration: h + wa + t,
                 hands_on_s: h,
                 watching_s: wa,
+                testing_s: t,
                 project,
             }),
         }
@@ -409,12 +422,12 @@ pub async fn buckets(
     } else {
         ("day", "YYYY-MM-DD")
     };
-    type Row = (String, DateTime<Utc>, String, i64, i64, i64, i64);
+    type Row = (String, DateTime<Utc>, String, i64, i64, i64, i64, i64);
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT to_char(date_trunc($5, c.minute AT TIME ZONE $4), $6),
                 date_trunc($5, c.minute AT TIME ZONE $4) AT TIME ZONE $4,
                 p.name, SUM(c.hands_on_s)::bigint, SUM(c.watching_s)::bigint,
-                SUM(c.unattended_s)::bigint, SUM(c.checkins)::bigint
+                SUM(c.testing_s)::bigint, SUM(c.unattended_s)::bigint, SUM(c.checkins)::bigint
          FROM credited_minutes c JOIN projects p ON p.id = c.project_id
          WHERE c.user_id = $1 AND c.minute >= $2 AND c.minute < $3
            AND (cardinality($7::text[]) = 0 OR lower(trim(p.name)) = ANY($7))
@@ -431,8 +444,8 @@ pub async fn buckets(
     .fetch_all(pool)
     .await?;
     let mut out: Vec<TimeBucket> = Vec::new();
-    for (date, start, name, h, wa, u, c) in rows {
-        let t = TimeFigures::new(secs(h), secs(wa), secs(u), secs(c));
+    for (date, start, name, h, wa, te, u, c) in rows {
+        let t = TimeFigures::new(secs(h), secs(wa), secs(te), secs(u), secs(c));
         if out.last().is_none_or(|b| b.date != date) {
             out.push(TimeBucket {
                 date,
@@ -605,18 +618,19 @@ mod tests {
     fn spans_join_following_minutes_of_one_project() {
         let m = |min: u32| Utc.with_ymd_and_hms(2026, 11, 30, 10, min, 0).unwrap();
         let rows = vec![
-            ("a".to_string(), m(0), 60, 0),
-            ("a".to_string(), m(1), 30, 30),
-            ("a".to_string(), m(3), 10, 0),
-            ("unknown".to_string(), m(1), 0, 20),
+            ("a".to_string(), m(0), 60, 0, 0),
+            ("a".to_string(), m(1), 20, 30, 10),
+            ("a".to_string(), m(3), 10, 0, 0),
+            ("unknown".to_string(), m(1), 0, 20, 0),
         ];
         let spans = merge_spans(rows);
         assert_eq!(spans.len(), 3);
         assert_eq!((spans[0].start_time, spans[0].end_time), (m(0), m(2)));
         assert_eq!(
             (spans[0].duration, spans[0].hands_on_s, spans[0].watching_s),
-            (120, 90, 30)
+            (120, 80, 30)
         );
+        assert_eq!(spans[0].testing_s, 10);
         assert_eq!(spans[1].project, None, "no project");
         assert_eq!(spans[2].start_time, m(3));
     }

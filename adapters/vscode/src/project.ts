@@ -41,5 +41,5 @@ export function currentProject(
 /** That project's slices of today, all zero when it has none yet. */
 export function projectDay(projects: ProjectDay[], name: string | undefined): Slices {
   const p = projects.find((x) => x.name === name);
-  return { hand: p?.hand ?? 0, watch: p?.watch ?? 0, away: p?.away ?? 0 };
+  return { hand: p?.hand ?? 0, watch: p?.watch ?? 0, test: p?.test ?? 0, away: p?.away ?? 0 };
 }

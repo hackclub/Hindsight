@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { formatDay, formatDuration, isoDay, openNote, type Recap } from '#lib/api.ts';
+  import { effort, formatDay, formatDuration, isoDay, openNote, type Recap } from '#lib/api.ts';
   import { dashboard, historyMessage, live, refresh } from '#lib/live.svelte.ts';
   import * as mock from '#lib/mock.ts';
   import DaemonDown from '#lib/components/DaemonDown.svelte';
@@ -17,10 +17,16 @@
   const day = $derived(recap?.date ?? isoDay(new Date()));
   const hand = $derived(recap?.human_seconds ?? 0);
   const ai = $derived(recap?.ai_assisted_seconds ?? 0);
+  const test = $derived(recap?.testing_seconds ?? 0);
   const away = $derived(recap?.unattended_seconds ?? 0);
-  const counted = $derived(hand + ai);
+  const counted = $derived(effort({ hand, ai, test }));
   const projectRows = $derived(
-    (recap?.projects ?? []).map((p) => ({ name: p.project, hand: p.human_seconds, ai: p.ai_assisted_seconds }))
+    (recap?.projects ?? []).map((p) => ({
+      name: p.project,
+      hand: p.human_seconds,
+      ai: p.ai_assisted_seconds,
+      test: p.testing_seconds ?? 0
+    }))
   );
 
   const timelineCounted = $derived(
@@ -61,13 +67,13 @@
         {/if}
       </div>
     </div>
-    <TimeDonut {hand} {ai} {away} />
+    <TimeDonut {hand} {ai} {test} {away} />
   </section>
 
   <section class="card" aria-labelledby="proj-title">
     <div class="card-head">
       <h2 id="proj-title" class="card-title">Projects today</h2>
-      <span class="key" aria-hidden="true"><i class="k-hand"></i>Hands-on<i class="k-ai"></i>Watching</span>
+      <span class="key" aria-hidden="true"><i class="k-hand"></i>Hands-on<i class="k-ai"></i>Watching<i class="k-test"></i>Testing</span>
     </div>
     <ProjectBars rows={projectRows} />
   </section>
@@ -149,7 +155,8 @@
   }
 
   .key i + i,
-  .k-ai {
+  .k-ai,
+  .k-test {
     margin-left: 8px;
   }
 
@@ -159,6 +166,10 @@
 
   .k-ai {
     background: var(--accent);
+  }
+
+  .k-test {
+    background: var(--test);
   }
 
   .row {

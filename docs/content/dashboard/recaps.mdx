@@ -18,13 +18,13 @@ The first card, **Effort**, has four numbers:
 - **Per active day**,
 - **Hands-on**, as a percentage.
 
-Under them is a column chart, one column per day, split into hands-on and watching. The label at the top is the tallest day rounded up to the hour. Click a column to jump to that day below.
+Under them is a column chart, one column per day, split into hands-on, watching and testing. The label at the top is the tallest day rounded up to the hour. Click a column to jump to that day below.
 
 **Where the time went** lists your top six projects for the span, with bars, and a line like "3 more, 1h 05m" for the rest.
 
 ## Day by day
 
-Every day with counted time gets an entry: the day number and weekday ("Today" for today), the summary, chips for up to four projects (with "+2" for more), and a line such as "1h 20m hands-on · 40m watching · 2 check-ins · 12m unattended". The total and a small split bar sit on the right.
+Every day with counted time gets an entry: the day number and weekday ("Today" for today), the summary, chips for up to four projects (with "+2" for more), and a line such as "1h 20m hands-on · 40m watching · 5m testing · 2 check-ins · 12m unattended". The total and a small split bar sit on the right.
 
 Days with nothing counted fold together. A run of them reads "3 days, nothing tracked", and a single one "Nothing tracked".
 
@@ -41,7 +41,7 @@ The tracker checks about every hour, and writes a summary when:
 
 It writes at most three per check, so the first time doesn't fire off a dozen requests at once.
 
-The agent gets a short list of facts: the date, your hands-on, watching and unattended time, up to five project names with their time, your top three languages, and counts of prompts, sessions, commits and check-ins. It also gets any notes you wrote and any text you typed when you answered Byte (up to 20). It never sees your prompts or your code. It's asked for one or two sentences under 220 characters, in the second person, and the answer is cut off at 400.
+The agent gets a short list of facts: the date, your hands-on, watching, testing and unattended time, up to five project names with their time, your top three languages, and counts of prompts, sessions, commits and check-ins. It also gets any notes you wrote and any text you typed when you answered Byte (up to 20). It never sees your prompts or your code. It's asked for one or two sentences under 220 characters, in the second person, and the answer is cut off at 400.
 
 The agent runs without counting as your work. The summary is kept on your computer and uploaded with your next sync so the website can show it. If two of your computers both write one for the same day, the server keeps the first. The Review API that program reviewers use never reads summaries.
 
