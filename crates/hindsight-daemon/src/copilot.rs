@@ -537,7 +537,7 @@ pub struct StoppedRun {
 /// the daemon hasn't read before has none: runs from before it was looking aren't its.
 pub fn stopped_runs(db: &Db, hasher: &Hasher, input: &HookInput) -> Vec<StoppedRun> {
     copilot_dir()
-        .and_then(|dir| stopped_runs_in(db, hasher, input, &dir))
+        .and_then(|dir| stopped_runs_in(db, hasher, input, &dir, Utc::now()))
         .unwrap_or_default()
 }
 
@@ -546,6 +546,7 @@ fn stopped_runs_in(
     hasher: &Hasher,
     input: &HookInput,
     copilot_dir: &Path,
+    now: DateTime<Utc>,
 ) -> Option<Vec<StoppedRun>> {
     let session = input.session_id.as_deref()?;
     let path = log_path(copilot_dir, session)?;
@@ -557,11 +558,8 @@ fn stopped_runs_in(
     let first = match stored {
         Some(_) => None,
         None => Some(
-            db.first_session_event(
-                &hasher.hash(session),
-                chrono::Utc::now() - chrono::Duration::days(7),
-            )
-            .ok()??,
+            db.first_session_event(&hasher.hash(session), now - chrono::Duration::days(7))
+                .ok()??,
         ),
     };
     let from = stored.unwrap_or(0);
@@ -973,6 +971,8 @@ mod tests {
     fn stopping_the_agent_is_found_in_the_log_at_the_next_prompt() {
         let (db, h) = (Db::open_in_memory().unwrap(), hasher());
         let dir = temp_dir("abort");
+        // The day the log is from.
+        let now = "2026-12-17T10:10:00Z".parse().unwrap();
         let path = write_log(&dir, &jsonl(&log_lines()));
         // A run that finished, read at its `Stop`: the log is known up to here.
         assert!(run_usage_in(&db, &h, &stop(), &dir).is_some());
@@ -989,7 +989,7 @@ mod tests {
             json!({"type": "assistant.turn_end", "data": {}}),
         ]);
         std::fs::write(&path, jsonl(&lines)).unwrap();
-        let stopped = stopped_runs_in(&db, &h, &prompt, &dir).unwrap();
+        let stopped = stopped_runs_in(&db, &h, &prompt, &dir, now).unwrap();
         assert_eq!(stopped.len(), 1);
         let at = stopped[0].at.unwrap();
         assert_eq!(at.to_rfc3339(), "2026-12-17T10:06:00.500+00:00");
@@ -997,7 +997,7 @@ mod tests {
         assert_eq!((u.input, u.output, u.reply_chars), (500, 50, Some(8)));
         assert_eq!(u.model.as_deref(), Some("gpt-6-luna"));
         // Found once: the log is read on from after the abort.
-        assert!(stopped_runs_in(&db, &h, &prompt, &dir).is_none());
+        assert!(stopped_runs_in(&db, &h, &prompt, &dir, now).is_none());
 
         // It becomes a finished run that you stopped, at the time it happened.
         let mut fin =
@@ -1027,7 +1027,7 @@ mod tests {
         assert_eq!(parsed.tokens.output, 1);
         // A session the daemon hasn't read before, and hasn't recorded anything of, has none.
         let fresh = Db::open_in_memory().unwrap();
-        assert!(stopped_runs_in(&fresh, &h, &prompt, &dir).is_none());
+        assert!(stopped_runs_in(&fresh, &h, &prompt, &dir, now).is_none());
         // One it has (this prompt's session had a first event before the stop) has the stop.
         let seen = Db::open_in_memory().unwrap();
         let before = hindsight_core::Event::new(
@@ -1038,7 +1038,7 @@ mod tests {
         let mut before = before;
         before.meta.session_hash = Some(h.hash("5e55-1011"));
         seen.insert_event(&before).unwrap();
-        let first_read = stopped_runs_in(&seen, &h, &prompt, &dir).unwrap();
+        let first_read = stopped_runs_in(&seen, &h, &prompt, &dir, now).unwrap();
         assert_eq!(first_read.len(), 1);
         // Read from the log's start, the stopped run is only what followed its prompt: not
         // the earlier run's tokens and replies, which no run recorded here used.
