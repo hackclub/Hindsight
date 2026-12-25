@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Hindsight</title>
-<meta name="description" content="Hindsight counts the time you spend writing code and keeping an eye on your agent, and stops the clock when you walk away. Free and open source.">
+<meta name="description" content="Hindsight counts the time you spend writing code, and the time you spend working with your agent. Free and open source.">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Hindsight">
 <meta property="og:site_name" content="Hindsight">
 <meta name="twitter:title" content="Hindsight">
-<meta property="og:description" content="Counts the time you write code and watch your agent, and stops when you walk away.">
+<meta property="og:description" content="Counts the time you write code, and the time you work with your agent.">
 <meta property="og:url" content="https://hindsight.hackclub.com/">
 <link rel="canonical" href="https://hindsight.hackclub.com/">
 <meta property="og:image" content="https://hindsight.hackclub.com/share.png">
@@ -18,7 +18,7 @@
 <meta property="og:image:height" content="1080">
 <meta property="og:image:alt" content="Hindsight Beta, with Byte the cat waving.">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:description" content="Counts the time you write code and watch your agent, and stops when you walk away.">
+<meta name="twitter:description" content="Counts the time you write code, and the time you work with your agent.">
 <meta name="twitter:image" content="https://hindsight.hackclub.com/share.png">
 <meta name="twitter:image:alt" content="Hindsight Beta, with Byte the cat waving.">
 <link rel="icon" href="img/byte-wave.png" type="image/png">
@@ -116,7 +116,11 @@ main > section:not(.hero, .visit) { padding-top: var(--gap); }
 .hour__stage .say { position: absolute; bottom: 134px; left: 0; width: max-content; max-width: 290px; will-change: transform; }
 .hour__stage .say::after { left: var(--tail, 50%); margin-left: -10px; }
 .strip { width: 100%; height: 112px; }
-.strip--hour { cursor: ew-resize; touch-action: pan-y; }
+.strip--hour { cursor: ew-resize; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+.hour__hint { margin-top: 14px; font-size: 18px; color: #cfcfd3; }
+.hour__more { display: flex; flex-wrap: wrap; gap: 4px 28px; min-height: 44px; margin-top: 8px; }
+.hour__more > * { display: inline-flex; align-items: center; min-height: 44px; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.hour__more[hidden] { display: none; }
 .marks { position: relative; height: 34px; margin-top: 10px; font-size: 15px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .marks span { position: absolute; transform: translateX(-50%); }
 .marks span:first-child { transform: none; } .marks span:nth-child(3) { transform: translateX(-100%); }
@@ -128,6 +132,7 @@ main > section:not(.hero, .visit) { padding-top: var(--gap); }
 .kind.is-on p { color: var(--chalk); }
 .kind button span { text-decoration: underline 3px transparent; text-underline-offset: 6px; transition: text-decoration-color 160ms ease; }
 .kind.is-on button span, .kind button:hover span { text-decoration-color: currentColor; }
+.marks i[hidden] { display: none; }
 
 /* ---- the week: Hindsight's Home page in its dark theme ---- */
 .week h2 { max-width: 15ch; }
@@ -138,8 +143,11 @@ main > section:not(.hero, .visit) { padding-top: var(--gap); }
 .hd-brand { display: flex; align-items: center; gap: 8px; padding: 0 8px; }
 .hd-brand img { width: 38px; height: auto; } .hd-brand span { font-size: 20px; font-weight: 600; letter-spacing: -0.03em; }
 .hd-nav { display: flex; flex-direction: column; gap: 2px; }
-.hd-nav span { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 12px; border-radius: 10px; color: var(--muted); }
-.hd-nav span.is-on { background: var(--surface); color: var(--chalk); font-weight: 600; }
+.hd-nav > * { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 12px; border: 0; border-radius: 10px; background: none; color: var(--muted); font: inherit; text-align: left; }
+.hd-nav > .is-on { background: var(--surface); color: var(--chalk); font-weight: 600; }
+.hd-nav button { cursor: pointer; } .hd-nav button:hover { color: var(--chalk); }
+.hd-page { display: flex; flex-direction: column; gap: 20px; } .hd-page[hidden] { display: none; }
+.hd-main > .hd-seg--pages { display: none; }
 .hd-nav svg, .hd-me > svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .hd-me { margin-top: auto; display: flex; align-items: center; gap: 10px; padding: 10px 14px 10px 12px; border-radius: 14px; background: var(--surface); font-size: 14px; }
 .hd-me img { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; } .hd-me b { flex: 1; font-weight: 600; } .hd-me .flame { height: 10px; margin-left: 6px; } .hd-me > svg { color: var(--muted); }
@@ -188,7 +196,7 @@ main > section:not(.hero, .visit) { padding-top: var(--gap); }
 .ring { position: relative; flex: none; width: 168px; }
 .ring svg { display: block; width: 100%; overflow: visible; }
 .ring circle { fill: none; stroke-width: 13; transition: stroke-dasharray 900ms cubic-bezier(.22, 1, .36, 1), stroke-dashoffset 900ms cubic-bezier(.22, 1, .36, 1), opacity 160ms ease; }
-.ring .s-hand { stroke: var(--chalk); } .ring .s-ai { stroke: var(--blue-lit); } .ring .s-test { stroke: var(--test); } .ring .s-away { stroke: url(#hd-hatch); }
+.ring .s-hand { stroke: var(--chalk); } .ring .s-ai { stroke: var(--blue-lit); } .ring .s-test { stroke: var(--test); } .ring .s-away { stroke: url(#hd-hatch); } .day .ring .s-away { stroke: url(#day-hatch); }
 .donut[data-on] circle:not(.is-on) { opacity: .25; }
 .ring p { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; font-size: 13px; line-height: 1.3; color: var(--muted); }
 .ring p b { font-size: 23px; line-height: 1.1; font-weight: 500; letter-spacing: -0.035em; color: var(--chalk); font-variant-numeric: tabular-nums; }
@@ -198,6 +206,16 @@ main > section:not(.hero, .visit) { padding-top: var(--gap); }
 .legend li:last-child { margin-top: 6px; border-top: 1px solid var(--line); border-radius: 0 0 10px 10px; } .legend li:last-child .mono { color: var(--muted); }
 .legend i { width: 12px; height: 12px; border-radius: 3px; } .legend b { font-weight: 500; } .legend small { display: block; font-size: 12px; color: var(--muted); }
 .k-away { box-shadow: inset 0 0 0 1px var(--line-strong); background: repeating-linear-gradient(135deg, var(--hatch) 0 1.5px, transparent 1.5px 4px); }
+/* the Today page: the hour from the section above, as the app draws it (apps/desktop/src/lib/components/Timeline.svelte) */
+.day .ring { width: 200px; }
+.tl__counted { margin-left: 8px; font: 400 13px/1.4 var(--mono); color: var(--blue-lit); }
+.tl__axis { position: relative; height: 20px; margin-inline: 10px; font: 400 12px/1 var(--mono); color: var(--muted); } .tl__axis span { position: absolute; transform: translateX(-50%); }
+.tl__track { position: relative; height: 56px; padding: 0 10px; border-radius: 10px; background: var(--raised); } .tl__lane { position: relative; height: 100%; }
+.tl__lane i { position: absolute; top: 10px; bottom: 10px; display: grid; place-items: center; min-width: 3px; border-radius: 6px; background: var(--blue-lit); color: #fff; font: 400 12px/1 var(--mono); transition: left 160ms ease, width 160ms ease; }
+.tl__lane i.k-away, .tl__rows i.k-away { background: repeating-linear-gradient(135deg, var(--hatch) 0 1.5px, transparent 1.5px 5px); }
+.tl__rail { position: relative; height: 12px; margin: 10px 10px 0; } .tl__rail i { position: absolute; width: 9px; height: 9px; margin-left: -4px; border-radius: 50%; background: var(--blue-lit); }
+.tl__rows li { display: grid; grid-template-columns: 12px 116px minmax(0, 1fr) auto; align-items: center; gap: 14px; min-height: 46px; border-top: 1px solid var(--line-strong); font-size: 14px; }
+.tl__rows i { width: 10px; height: 10px; border-radius: 3px; background: var(--blue-lit); } .tl__rows .mono { font-size: 13px; color: var(--muted); } .tl__rows .is-away { color: var(--muted); }
 /* every day: a square each, bluer for more counted time; days outside the range step back */
 .hd-duo--days { grid-template-columns: minmax(0, 2.2fr) minmax(240px, 1fr); }
 .hd-habits { justify-content: space-between; }
@@ -292,7 +310,7 @@ main > section:not(.hero, .visit) { padding-top: var(--gap); }
 .visit { margin-top: var(--gap); background: var(--blue); color: #fff; overflow: hidden; overflow: clip; }
 .visit .wrap { display: grid; grid-template: "text paper" auto "byte paper" 1fr / minmax(0, 1fr) clamp(380px, 31vw, 540px); column-gap: clamp(32px, 7vw, 150px); padding-right: max(var(--gut), 6 * var(--vw)); }
 .visit__text { grid-area: text; padding-top: clamp(64px, 8vw, 120px); }
-.visit h2 { font-family: var(--marker); font-weight: 700; letter-spacing: -0.02em; font-size: clamp(42px, 5.9vw, 104px); max-width: 12ch; font-variant-numeric: tabular-nums; }
+.visit h2 { font-family: var(--marker); font-weight: 700; letter-spacing: -0.02em; font-size: clamp(36px, 4.5vw, 84px); line-height: 1.1; max-width: 17ch; font-variant-numeric: tabular-nums; }
 .visit__line { margin-top: 22px; font-size: 20px; max-width: 42ch; }
 .visit .go { margin-top: 32px; align-items: center; gap: 14px 24px; }
 .visit__byte { grid-area: byte; align-self: end; justify-self: end; position: relative; width: clamp(200px, 18vw, 320px); aspect-ratio: 270 / 250; margin-top: 36px; cursor: pointer; }
@@ -327,7 +345,7 @@ footer a { display: inline-flex; align-items: center; min-height: 32px; text-dec
   .hd-duo { grid-template-columns: minmax(0, 1fr); } .hd-duo--days { grid-template-columns: minmax(0, 2.2fr) minmax(220px, 1fr); }
   .donut { gap: 40px; } .ring { width: 200px; margin-inline: 12px; } .ring p b { font-size: 28px; }
 }
-@media (max-width: 1100px) { .hd-shell { grid-template-columns: minmax(0, 1fr); } .hd-side { display: none; } }
+@media (max-width: 1100px) { .hd-shell { grid-template-columns: minmax(0, 1fr); } .hd-side { display: none; } .hd-main > .hd-seg--pages { display: inline-flex; align-self: flex-start; } }
 @media (max-width: 1023px) {
   .kinds { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .pitch { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px 40px; }
@@ -361,6 +379,7 @@ footer a { display: inline-flex; align-items: center; min-height: 32px; text-dec
   .donut { flex-direction: column; align-items: stretch; gap: 16px; } .ring { width: 168px; margin-inline: auto; } .legend { flex: none; }
   .cal > span:nth-child(n + 2):nth-child(-n + 11) { display: none; } .cal, .cal > span { gap: 3px; } .hd-habits { display: none; } .ring p b { font-size: 23px; } .hd-field .hd-key { gap: 4px 8px; font-size: 12px; } .hd-field .hd-key i { margin-right: 4px; }
   .hd-bars li { grid-template-columns: 96px minmax(0, 1fr) 56px; gap: 10px; }
+  .tl__rows li { grid-template-columns: 10px 104px minmax(0, 1fr) auto; gap: 10px; } .tl__rows .mono { font-size: 12px; } .tl__axis span:nth-child(even) { display: none; }
   .pit.is-live { height: 820px; } .chips { --s: 14px; gap: 8px; } .chip { padding-block: .72em; } .pit .say { font-size: 16px; padding: 10px 14px 11px; } .tools h2 + p { font-size: 17px; }
   .pit.is-still .chips { padding-right: 0; padding-bottom: 190px; }
   .faq details p { padding-right: 0; }
@@ -391,7 +410,7 @@ footer a { display: inline-flex; align-items: center; min-height: 32px; text-dec
     <div class="wrap pitch">
       <h1 id="hero-h">Track the time you actually spend coding</h1>
       <div>
-        <p>Hindsight counts you writing code and keeping an eye on your agent. Go grab a snack while it builds and the clock stops, just like the one up here.</p>
+        <p>Hindsight counts the time you write code, and the time you work with your agent. Go grab a snack while it builds and the clock waits for you, just like the one up here.</p>
         <div class="go">
           <a class="btn btn--blue" href="https://github.com/hackclub/Hindsight/releases">Download the beta</a>
           <a class="btn btn--line if-out" href="/auth/login?return_to=/dashboard"><img src="assets/icons/hackclub.svg" alt="" width="22" height="22">Sign in<span class="sr"> with Hack Club</span></a>
@@ -401,40 +420,45 @@ footer a { display: inline-flex; align-items: center; min-height: 32px; text-dec
     </div>
   </section>
 
-  <!-- AN HOUR: Byte walks to wherever you point and says what that minute is -->
+  <!-- AN HOUR: Byte walks to wherever you point and says what that minute is. Drag, and the minutes change -->
   <section id="hour" aria-labelledby="hour-h">
     <div class="wrap">
       <div class="hour__head"><h2 id="hour-h">Walk Byte through an hour</h2><p class="hour__total" aria-hidden="true"><b>0m</b><span>counted by 14:00</span></p></div>
+      <p class="hour__hint" id="hour-hint">Drag across it to change what happened. The app adds it up.</p>
       <div class="hour__stage" aria-hidden="true">
         <p class="say">You're typing. That counts.</p>
         <div class="walker"><img src="img/byte-wave-dark.png" alt="" width="270" height="258"></div>
       </div>
       <canvas class="strip strip--hour" role="img" aria-label="One hour from 14:00 to 15:00: 24 minutes hands-on, 18 minutes watching the agent with two check-ins, then 18 minutes unattended that don't count"></canvas>
+      <p class="sr hour__live" aria-live="polite"></p>
       <div class="marks" aria-hidden="true"><span style="left:0">14:00</span><span style="left:50%">14:30</span><span style="left:100%">15:00</span></div>
       <ul class="kinds">
-        <li class="kind is-on" data-at="6"><button type="button"><svg viewBox="0 0 34 26" aria-hidden="true" fill="#f1f1f2"><circle cx="4.0" cy="4" r="3.4"/><circle cx="4.0" cy="13" r="3.4"/><circle cx="4.0" cy="22" r="3.4"/><circle cx="12.6" cy="4" r="3.4"/><circle cx="12.6" cy="13" r="3.4"/><circle cx="12.6" cy="22" r="3.4"/><circle cx="21.2" cy="4" r="3.4"/><circle cx="21.2" cy="13" r="3.4"/><circle cx="21.2" cy="22" r="3.4"/><circle cx="29.8" cy="4" r="3.4"/><circle cx="29.8" cy="13" r="3.4"/><circle cx="29.8" cy="22" r="3.4"/></svg><span>Hands-on</span></button>
+        <li class="kind is-on" data-kind="h"><button type="button"><svg viewBox="0 0 34 26" aria-hidden="true" fill="#f1f1f2"><circle cx="4.0" cy="4" r="3.4"/><circle cx="4.0" cy="13" r="3.4"/><circle cx="4.0" cy="22" r="3.4"/><circle cx="12.6" cy="4" r="3.4"/><circle cx="12.6" cy="13" r="3.4"/><circle cx="12.6" cy="22" r="3.4"/><circle cx="21.2" cy="4" r="3.4"/><circle cx="21.2" cy="13" r="3.4"/><circle cx="21.2" cy="22" r="3.4"/><circle cx="29.8" cy="4" r="3.4"/><circle cx="29.8" cy="13" r="3.4"/><circle cx="29.8" cy="22" r="3.4"/></svg><span>Hands-on</span></button>
           <p>You're typing, prompting or reviewing. Every sign of you keeps the clock going for 35 seconds.</p></li>
-        <li class="kind" data-at="14"><button type="button"><svg viewBox="0 0 34 26" aria-hidden="true" fill="#5b84ff"><circle cx="4.0" cy="4" r="3.4"/><circle cx="4.0" cy="13" r="3.4"/><circle cx="4.0" cy="22" r="3.4"/><circle cx="12.6" cy="4" r="3.4"/><circle cx="12.6" cy="13" r="3.4"/><circle cx="12.6" cy="22" r="3.4"/><circle cx="21.2" cy="4" r="3.4"/><circle cx="21.2" cy="13" r="3.4"/><circle cx="21.2" cy="22" r="3.4"/><circle cx="29.8" cy="4" r="3.4"/><circle cx="29.8" cy="13" r="3.4"/><circle cx="29.8" cy="22" r="3.4"/></svg><span>Watching</span></button>
-          <p>The agent works and you follow along. Reply, scroll what it wrote or open the diff, and its run counts too.</p></li>
-        <li class="kind" data-at="37"><button type="button"><svg viewBox="0 0 34 26" aria-hidden="true"><circle cx="17" cy="13" r="8" fill="#5b84ff"/></svg><span>Check-in</span></button>
-          <p>Each time you chip in, you get 5 more minutes. Right before they run out, Byte asks what your agent is up to.</p></li>
-        <li class="kind" data-at="52"><button type="button"><svg viewBox="0 0 34 26" aria-hidden="true" fill="#85858c"><circle cx="4.0" cy="4" r="1.8"/><circle cx="4.0" cy="22" r="1.8"/><circle cx="12.6" cy="13" r="1.8"/><circle cx="21.2" cy="4" r="1.8"/><circle cx="21.2" cy="22" r="1.8"/><circle cx="29.8" cy="13" r="1.8"/></svg><span>Unattended</span></button>
+        <li class="kind" data-kind="w"><button type="button"><svg viewBox="0 0 34 26" aria-hidden="true" fill="#5b84ff"><circle cx="4.0" cy="4" r="3.4"/><circle cx="4.0" cy="13" r="3.4"/><circle cx="4.0" cy="22" r="3.4"/><circle cx="12.6" cy="4" r="3.4"/><circle cx="12.6" cy="13" r="3.4"/><circle cx="12.6" cy="22" r="3.4"/><circle cx="21.2" cy="4" r="3.4"/><circle cx="21.2" cy="13" r="3.4"/><circle cx="21.2" cy="22" r="3.4"/><circle cx="29.8" cy="4" r="3.4"/><circle cx="29.8" cy="13" r="3.4"/><circle cx="29.8" cy="22" r="3.4"/></svg><span>Watching</span></button>
+          <p>The agent works and you follow along. Every few minutes Byte asks how it's going. Answer, and your time carries on.</p></li>
+        <li class="kind" data-kind="t"><button type="button"><svg viewBox="0 0 34 26" aria-hidden="true" fill="#a3bdfc"><circle cx="4.0" cy="4" r="3.4"/><circle cx="4.0" cy="13" r="3.4"/><circle cx="4.0" cy="22" r="3.4"/><circle cx="12.6" cy="4" r="3.4"/><circle cx="12.6" cy="13" r="3.4"/><circle cx="12.6" cy="22" r="3.4"/><circle cx="21.2" cy="4" r="3.4"/><circle cx="21.2" cy="13" r="3.4"/><circle cx="21.2" cy="22" r="3.4"/><circle cx="29.8" cy="4" r="3.4"/><circle cx="29.8" cy="13" r="3.4"/><circle cx="29.8" cy="22" r="3.4"/></svg><span>Testing</span></button>
+          <p>You try out what you made, in your own app or on localhost. Up to 20 minutes of an hour count.</p></li>
+        <li class="kind" data-kind="u"><button type="button"><svg viewBox="0 0 34 26" aria-hidden="true" fill="#85858c"><circle cx="4.0" cy="4" r="1.8"/><circle cx="4.0" cy="22" r="1.8"/><circle cx="12.6" cy="13" r="1.8"/><circle cx="21.2" cy="4" r="1.8"/><circle cx="21.2" cy="22" r="1.8"/><circle cx="29.8" cy="13" r="1.8"/></svg><span>Unattended</span></button>
           <p>You went for that snack and the agent kept building. It shows on your timeline and stays out of your total.</p></li>
       </ul>
+      <p class="hour__more" hidden><a class="link" href="#week">See it in the app</a><button class="link" type="button">Start over</button></p>
     </div>
   </section>
 
-  <section class="week" aria-labelledby="week-h">
+  <section class="week" id="week" aria-labelledby="week-h">
     <div class="wrap">
-      <h2 id="week-h">Then look back at your whole week</h2>
+      <h2 id="week-h">Then look back at all of it</h2>
       <div class="app"><div>
 <div class="hd-shell">
             <div class="hd-side">
               <div class="hd-brand"><img src="img/byte-wave-dark.png" alt=""><span>Hindsight</span></div>
-              <div class="hd-nav"><span class="is-on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Home</span><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2v3"/><path d="M16 2v3"/><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M8 13h.01"/><path d="M12 13h.01"/><path d="M16 13h.01"/><path d="M8 17h.01"/><path d="M12 17h.01"/><path d="M16 17h.01"/></svg>Today</span><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 19a5 5 0 0 1-5-5v8"/><path d="M9 20H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H20a2 2 0 0 1 2 2v5"/><circle cx="13" cy="12" r="2"/><circle cx="20" cy="19" r="2"/></svg>Projects</span><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 13H7"/><path d="M19 9h-4"/><path d="M3 3v16a2 2 0 0 0 2 2h16"/><rect x="15" y="5" width="4" height="12" rx="1"/><rect x="7" y="8" width="4" height="9" rx="1"/></svg>Usage</span><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14.66V17a1 1 0 0 1-1 1 2 2 0 0 0-2 2v2"/><path d="M14 14.66V17a1 1 0 0 0 1 1 2 2 0 0 1 2 2v2"/><path d="M17.916 10H19.5A2.5 2.5 0 0 0 22 7.5V5a1 1 0 0 0-1-1h-3"/><path d="M4 22h16"/><path d="M6 9a6 6 0 0 0 12 0V3a1 1 0 0 0-1-1H7a1 1 0 0 0-1 1z"/><path d="M6.084 10H4.5A2.5 2.5 0 0 1 2 7.5V5a1 1 0 0 1 1-1h3"/></svg>Leaderboard</span><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 12h-5"/><path d="M15 8h-5"/><path d="M19 17V5a2 2 0 0 0-2-2H4"/><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"/></svg>Recaps</span><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13.997 4a2 2 0 0 1 1.76 1.05l.486.9A2 2 0 0 0 18.003 7H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h1.997a2 2 0 0 0 1.759-1.048l.489-.904A2 2 0 0 1 10.004 4z"/><circle cx="12" cy="13" r="3"/></svg>Snapshots</span></div>
+              <div class="hd-nav"><button type="button" class="is-on" data-page="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Home</button><button type="button" data-page="today"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2v3"/><path d="M16 2v3"/><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M8 13h.01"/><path d="M12 13h.01"/><path d="M16 13h.01"/><path d="M8 17h.01"/><path d="M12 17h.01"/><path d="M16 17h.01"/></svg>Today</button><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 19a5 5 0 0 1-5-5v8"/><path d="M9 20H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H20a2 2 0 0 1 2 2v5"/><circle cx="13" cy="12" r="2"/><circle cx="20" cy="19" r="2"/></svg>Projects</span><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 13H7"/><path d="M19 9h-4"/><path d="M3 3v16a2 2 0 0 0 2 2h16"/><rect x="15" y="5" width="4" height="12" rx="1"/><rect x="7" y="8" width="4" height="9" rx="1"/></svg>Usage</span><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14.66V17a1 1 0 0 1-1 1 2 2 0 0 0-2 2v2"/><path d="M14 14.66V17a1 1 0 0 0 1 1 2 2 0 0 1 2 2v2"/><path d="M17.916 10H19.5A2.5 2.5 0 0 0 22 7.5V5a1 1 0 0 0-1-1h-3"/><path d="M4 22h16"/><path d="M6 9a6 6 0 0 0 12 0V3a1 1 0 0 0-1-1H7a1 1 0 0 0-1 1z"/><path d="M6.084 10H4.5A2.5 2.5 0 0 1 2 7.5V5a1 1 0 0 1 1-1h3"/></svg>Leaderboard</span><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 12h-5"/><path d="M15 8h-5"/><path d="M19 17V5a2 2 0 0 0-2-2H4"/><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"/></svg>Recaps</span><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13.997 4a2 2 0 0 1 1.76 1.05l.486.9A2 2 0 0 0 18.003 7H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h1.997a2 2 0 0 0 1.759-1.048l.489-.904A2 2 0 0 1 10.004 4z"/><circle cx="12" cy="13" r="3"/></svg>Snapshots</span></div>
               <div class="hd-me"><img src="img/byte-pfp.png" alt="" width="36" height="36"><b>Byte<svg class="flame" viewBox="18.95 21.83 26.09 40.19" fill="currentColor" aria-hidden="true"><path d="M28.35 21.83C38.22 25.23 45.46 41.27 45.02 49.63A13.04 13.04 0 1 1 19.03 47.59C20.05 37.83 31.9 31.08 28.35 21.83Z"/></svg></b><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915" /><circle cx="12" cy="12" r="3" /></svg></div>
             </div>
             <div class="hd-main">
+              <div class="hd-seg hd-seg--pages" role="group" aria-label="Page"><button type="button" class="is-on" data-page="home">Home</button><button type="button" data-page="today">Today</button></div>
+              <div class="hd-page" id="page-home">
               <div class="hd-head">
                 <div><span class="hd-eyebrow">Sun 15 Nov to today</span><p class="hd-title">Good evening, byte</p></div>
                 <div class="hd-seg" role="group" aria-label="Range"><button type="button" class="is-on" aria-pressed="true">7 days</button><button type="button" aria-pressed="false">30 days</button><button type="button" aria-pressed="false">All time</button></div>
@@ -476,6 +500,17 @@ footer a { display: inline-flex; align-items: center; min-height: 32px; text-dec
                   <p class="hd-card__title hd-card__title--sm">Habits</p>
                   <div class="hd-streak"><svg class="flame" viewBox="18.95 21.83 26.09 40.19" fill="currentColor" aria-hidden="true"><path d="M28.35 21.83C38.22 25.23 45.46 41.27 45.02 49.63A13.04 13.04 0 1 1 19.03 47.59C20.05 37.83 31.9 31.08 28.35 21.83Z"/></svg><b>6</b><span>days in a row</span></div>
                   <dl class="hd-kv"><div><dt>Longest run</dt><dd class="mono">12 days</dd></div><div><dt>Busiest day</dt><dd>Tuesdays</dd></div><div><dt>Typical Tuesday</dt><dd class="mono">1h 58m</dd></div></dl>
+                </div>
+              </div>
+              </div>
+              <div class="hd-page day" id="page-today" hidden>
+                <div><span class="hd-eyebrow">The hour from above</span><p class="hd-title">Today</p></div>
+                <div class="hd-card"><p class="hd-card__title">Time today</p><div class="donut"><div class="ring"><svg viewBox="0 0 120 120" aria-hidden="true"><defs><pattern id="day-hatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="5" height="5" fill="#232326"/><path d="M0 0V5" stroke="#6c6c73" stroke-width="2.2"/></pattern></defs><g transform="rotate(-90 60 60)"><circle class="s-hand" cx="60" cy="60" r="50"/><circle class="s-ai" cx="60" cy="60" r="50"/><circle class="s-test" cx="60" cy="60" r="50"/><circle class="s-away" cx="60" cy="60" r="50"/></g></svg><p><b></b><span>effort</span></p></div>
+                    <ul class="legend"><li><i class="k-hand"></i><span><b>Hands-on</b><small></small></span><span class="mono"></span></li><li><i class="k-ai"></i><span><b>Watching</b><small></small></span><span class="mono"></span></li><li><i class="k-test"></i><span><b>Testing</b><small></small></span><span class="mono"></span></li><li><i class="k-away"></i><span><b>Unattended</b><small></small></span><span class="mono"></span></li></ul></div></div>
+                <div class="hd-card">
+                  <div class="hd-card__head"><p class="hd-card__title">Timeline<span class="tl__counted"></span></p><span class="hd-key"><span><i class="k-ai"></i>Effort</span><span><i class="k-away"></i>Unattended, not counted</span><span><i class="k-ai" style="border-radius:50%"></i>Check-in</span></span></div>
+                  <div aria-hidden="true"><div class="tl__axis"></div><div class="tl__track"><div class="tl__lane"></div></div><div class="tl__rail"></div></div>
+                  <ul class="tl__rows"></ul>
                 </div>
               </div>
             </div>
@@ -534,7 +569,7 @@ footer a { display: inline-flex; align-items: center; min-height: 32px; text-dec
     <div class="wrap">
       <div class="secret__top">
         <h2 id="privacy-h">Your code and prompts stay on your computer</h2>
-        <p>Hindsight only sends what it needs to add up your time, like when you sent a prompt and how long it was. Never what it said.</p>
+        <p>Hindsight sends when you sent a prompt and how long it was. Never what it said, and never your code.</p>
       </div>
       <div class="gate">
         <div class="gate__in">
@@ -562,7 +597,7 @@ footer a { display: inline-flex; align-items: center; min-height: 32px; text-dec
       </div>
       <div>
         <details open><summary>Is Hindsight free?<svg viewBox="0 0 22 22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="m11 3 .4 16M3 11l16 .3"/></svg></summary><p>Yep, totally free. It's open source too, so anyone can see how it works.</p></details>
-        <details><summary>Can Hindsight see my prompts or code?<svg viewBox="0 0 22 22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="m11 3 .4 16M3 11l16 .3"/></svg></summary><p>Nope. It only knows things like when you sent a prompt and how long it was. Your notes to Byte are the only words it sends, and only you can read them.</p></details>
+        <details><summary>Can Hindsight see my prompts or code?<svg viewBox="0 0 22 22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="m11 3 .4 16M3 11l16 .3"/></svg></summary><p>Nope. It knows things like when you sent a prompt and how long it was, never what it said. Your notes to Byte are sent as you wrote them, so you can read them back. Hindsight's admins could read them too, so keep secrets out. Your own agent also writes a short summary of most days, which you can turn off.</p></details>
         <details><summary>Can I keep the clock running by typing “continue”?<svg viewBox="0 0 22 22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="m11 3 .4 16M3 11l16 .3"/></svg></summary><p>Nice try! A quick reply like that only counts for about a minute.</p></details>
         <details><summary>Does it work on my computer?<svg viewBox="0 0 22 22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="m11 3 .4 16M3 11l16 .3"/></svg></summary><p>It runs on Windows, Mac and Linux. Your computer might show a warning the first time you open it. That's just because the app isn't signed yet.</p></details>
         <details><summary>What if I forget to turn it on?<svg viewBox="0 0 22 22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="m11 3 .4 16M3 11l16 .3"/></svg></summary><p>You don't have to. Hindsight starts with your computer and counts in the background, so you can just code.</p></details>
@@ -629,7 +664,7 @@ const visit = {
 for (const e of ['pointermove', 'pointerdown', 'keydown', 'wheel', 'touchmove', 'scroll']) addEventListener(e, () => visit.sign(), { passive: true });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) visit.set(false); else visit.sign();
-  document.title = document.hidden ? `Stopped at ${clock(Math.floor(visit.sum(true)))} · Hindsight` : 'Hindsight';
+  document.title = document.hidden ? `Waiting at ${clock(Math.floor(visit.sum(true)))} · Hindsight` : 'Hindsight';
 });
 setInterval(() => { if (performance.now() - visit.last > visit.limit) visit.set(false); }, 200);
 /* where that time went: counted seconds for each part of the page, and what you did there, for the receipt at the end */
@@ -856,7 +891,7 @@ const drawBins = (ctx, bins, cell, inks = INKS) => bins.forEach((b, j) => {
   };
   visit.on.push(here => {
     wave.at = performance.now(); if (!started) return;
-    if (!here) { left = visit.sum(false); mood = 'dumb'; speak(`Nobody's there. I stopped at ${clock(Math.floor(visit.sum(true)))}`); }
+    if (!here) { left = visit.sum(false); mood = 'dumb'; speak(`Take your time. I'll wait at ${clock(Math.floor(visit.sum(true)))}`); }
     else { show('clock', `There you are! I left out ${words(Math.max(1, visit.sum(false) - left))}`); mood = 'happy'; petted = performance.now() + 2600; }
   });
   addEventListener('pointermove', e => {
@@ -904,7 +939,7 @@ const strip = (canvas, kindAt, inks, { press, until = 1, faint = 'rgb(255 255 25
   ctx.setTransform(d, 0, 0, d, 0, 0); ctx.clearRect(0, 0, W, H);
   const rows = 9, cell = H / (rows + 1.2), cols = Math.floor(W / cell), gap = W / cols;
   for (let i = 0; i < cols; i++) {
-    const t = (i + .5) / cols, x = t * W, kind = kindAt(t), off = kind === 'u', near = press == null ? 0 : Math.exp(-((x - press) ** 2) / 1500), on = t <= until;
+    const t = (i + .5) / cols, x = t * W, kind = kindAt(t), off = kind === 'u' || kind === 'o', near = press == null ? 0 : Math.exp(-((x - press) ** 2) / 1500), on = t <= until;
     ctx.fillStyle = on ? inks[kind] : faint; ctx.beginPath();
     for (let q = 0; q < rows; q++) {
       if (on && off && (i + q) % 2) continue;
@@ -916,42 +951,83 @@ const strip = (canvas, kindAt, inks, { press, until = 1, faint = 'rgb(255 255 25
   }
 };
 
-/* ---- the hour: it plays by itself, and it's yours when you point at it ---- */
+/* ---- the hour: Byte walks it by himself and goes where you point. Drag, and those minutes become the kind you
+   picked. The app's Today page further down is drawn from the same minutes ---- */
+const hour = {
+  // [from, to, kind] in minutes after 14:00: hands-on, watching, testing, unattended. Two check-ins while the agent works
+  was: [[0, 12, 'h'], [12, 21, 'w'], [21, 33, 'h'], [33, 42, 'w'], [42, 60, 'u']], checks: [16, 37], on: [], runs: [], shown: [],
+  set(runs) {
+    this.runs = runs;
+    // testing counts for 20 minutes of an hour at most, the first ones (docs/content/counting/testing.mdx): past that it's 'o'
+    let left = 20; this.shown = runs.flatMap(([a, b, k]) => { if (k !== 't') return [[a, b, k]]; const m = a + clamp(left, 0, b - a); left -= b - a; return [[a, m, 't'], [m, b, 'o']].filter(r => r[1] > r[0]); });
+    this.on.forEach(f => f());
+  },
+  paint(from, a, b, kind) {
+    const cut = (lo, hi) => from.flatMap(r => Math.min(r[1], hi) > Math.max(r[0], lo) ? [[Math.max(r[0], lo), Math.min(r[1], hi), r[2]]] : []);
+    this.set([...cut(0, a), [a, b, kind], ...cut(b, 60)].reduce((o, r) => { const l = o.at(-1); if (l && l[2] === r[2]) l[1] = r[1]; else o.push([...r]); return o; }, []));
+  },
+  at(m, runs = this.shown) { return runs.find(r => m < r[1])?.[2] ?? 'u'; },
+  sum(kinds, until = 60) { return this.shown.reduce((n, [a, b, k]) => n + (kinds.includes(k) ? Math.max(0, Math.min(b, until) - a) : 0), 0); },
+  get changed() { let n = 0; for (let m = 0; m < 60; m++) if (this.at(m, this.runs) !== this.at(m, this.was)) n++; return n; },
+};
+hour.set(hour.was);
 (() => {
-  // hands-on to 14:12, a run watched with a check-in at :16, hands-on to :33, another with one at :37
-  // whose 5 minutes end at :42, then nobody
-  const at = m => m < 12 ? 'h' : m < 21 ? 'w' : m < 33 ? 'h' : m < 42 ? 'w' : 'u', checks = [16, 37];
-  const LINES = { h: ["You're typing. That counts", 'wave'], w: ['The agent works, you read along. Counts too', 'agent'], c: ['What would tell you this run worked?', 'nerd'], u: ["Nobody's here. I'll show it, but it won't count", 'dumb'] };
-  const canvas = $('.strip--hour'), stage = $('.hour__stage'), walker = $('.walker'), face = $('img', walker), say = $('.say', stage), kinds = [...document.querySelectorAll('.kind')], total = $('.hour__total b'), time = $('.hour__total span');
-  const inks = { h: '#f1f1f2', w: '#5b84ff', u: '#85858c' };
-  checks.forEach(m => { const i = document.createElement('i'); i.style.left = `${m / .6}%`; $('.marks').append(i); });
+  const LINES = { h: ["You're typing. That counts", 'wave'], w: ['The agent works, you read along. Counts too', 'agent'], c: ['What would tell you this run worked?', 'nerd'], t: ['Trying out what you made. Counts too', 'happy'], o: ['Testing adds up to 20 minutes an hour at most', 'nerd'], u: ["Off for a snack? I'll keep this out of your total", 'dumb'] };
+  const NAMES = { h: 'hands-on', w: 'watching', t: 'testing', u: 'unattended' };
+  const canvas = $('.strip--hour'), stage = $('.hour__stage'), walker = $('.walker'), face = $('img', walker), say = $('.say', stage), kinds = [...document.querySelectorAll('.kind')], total = $('.hour__total b'), time = $('.hour__total span'), more = $('.hour__more'), live = $('.hour__live');
+  const inks = { h: '#f1f1f2', w: '#5b84ff', t: '#a3bdfc', o: '#a3bdfc', u: '#85858c' };
+  const dots = hour.checks.map(m => { const i = document.createElement('i'); i.style.left = `${m / .6}%`; $('.marks').append(i); return i; });
   let x = reduced ? 60 : 0, goal = null, W = 0, now = '', seen = false, hold = 0, last = 0, step = 0;
+  let brush = 't', picked = false, drag = null;   // picked: you have chosen a kind or changed the hour, so it no longer plays by itself
+  const mark = kind => kinds.forEach(el => el.classList.toggle('is-on', el.dataset.kind === kind));
   const put = () => {
-    const half = walker.offsetWidth / 2, px = clamp(x / 60 * W, half * .8, W - half * .8), hop = step ? Math.abs(Math.sin(x * 2.2)) * 9 : 0;
+    const half = walker.offsetWidth / 2, px = clamp(x / 60 * W, half * .8, W - half * .8), hop = step ? Math.abs(Math.sin(x * 2.2)) * 9 : 0, until = picked ? 60 : x;
     walker.style.transform = `translate(${px}px, ${-hop}px) rotate(${hop ? Math.sin(x * 2.2) * 4 : 0}deg)`;
-    const kind = checks.some(c => Math.abs(c - x) < 1.1) ? 'c' : at(x);
-    if (kind !== now) { now = kind; [say.textContent] = LINES[kind]; face.src = `img/byte-${LINES[kind][1]}-dark.png`; kinds.forEach((el, i) => el.classList.toggle('is-on', 'hwcu'[i] === kind)); }
+    const here = hour.at(Math.min(x, 59.9)), kind = here === 'w' && hour.checks.some(c => Math.abs(c - x) < 1.1) ? 'c' : here;
+    if (kind !== now) { now = kind; [say.textContent] = LINES[kind]; face.src = `img/byte-${LINES[kind][1]}-dark.png`; if (!picked) mark(kind === 'c' ? 'w' : kind); }
     const sw = say.offsetWidth, sx = clamp(px - sw / 2, 0, W - sw);
     say.style.transform = `translateX(${sx}px)`; say.style.setProperty('--tail', `${px - sx}px`);
-    total.textContent = `${Math.floor(Math.min(x, 42))}m`; total.classList.toggle('is-stopped', x > 42); time.textContent = x >= 60 ? 'counted by 15:00' : `counted by 14:${String(Math.floor(x)).padStart(2, '0')}`;
-    strip(canvas, t => at(t * 59.99), inks, { press: px, until: x / 60 });
+    total.textContent = `${Math.floor(hour.sum('hwt', until))}m`; total.classList.toggle('is-stopped', !picked && 'uo'.includes(here)); time.textContent = until >= 60 ? 'counted by 15:00' : `counted by 14:${String(Math.floor(until)).padStart(2, '0')}`;
+    strip(canvas, t => hour.at(t * 59.99), inks, { press: px, until: until / 60 });
   };
   const run = t => {
     requestAnimationFrame(run); const dt = Math.min(50, t - (last || t)); last = t;
     if (!seen || document.hidden) return;
     const was = x;
-    if (goal != null) { const d = goal - x; x += reduced ? d : clamp(d * .16, -1.1, 1.1); if (Math.abs(goal - x) < .05) x = goal; if (t > hold) goal = null; }
-    else if (!reduced && t > hold) {
+    if (goal != null) { const d = goal - x; x += reduced ? d : clamp(d * .16, -1.1, 1.1); if (Math.abs(goal - x) < .05) x = goal; if (t > hold && !picked) goal = null; }
+    else if (!reduced && t > hold && !picked) {
       if (x >= 60) x = 0; const from = x; x = Math.min(60, x + dt * .0044);
-      if (checks.some(c => from < c && x >= c)) hold = t + 1700; if (x >= 60) hold = t + 3200;
+      if (hour.checks.some(c => from < c && x >= c)) hold = t + 1700; if (x >= 60) hold = t + 3200;
     }
     step = x !== was; if (step || W !== canvas.clientWidth) { W = canvas.clientWidth; put(); } else if (walker.dataset.s !== '0') put();
     walker.dataset.s = step ? '1' : '0';
   };
   const to = (m, ms = 3500) => { goal = clamp(m, 0, 60); hold = performance.now() + ms; };
-  const point = e => { const r = canvas.getBoundingClientRect(); to((e.clientX - r.left) / r.width * 60); };
-  for (const el of [canvas, stage]) { el.addEventListener('pointermove', point); el.addEventListener('pointerdown', point); }
-  kinds.forEach(el => $('button', el).addEventListener('click', () => to(+el.dataset.at, 9000)));
+  const exact = e => { const r = canvas.getBoundingClientRect(); return clamp((e.clientX - r.left) / r.width * 60, 0, 59.99); };
+  const pick = kind => { brush = kind; picked = true; mark(kind); kinds.forEach(el => $('button', el).setAttribute('aria-pressed', el.dataset.kind === kind)); put(); };
+  const told = (a, b) => { const p = m => m >= 60 ? '15:00' : `14:${String(m).padStart(2, '0')}`; live.textContent = `${p(a)} to ${p(b)} is ${NAMES[brush]} now. This hour adds up to ${hour.sum('hwt')} minutes.`; };
+  // a press that stays put only sends Byte there. One that moves changes the minutes from where it began, and going back gives them back
+  canvas.addEventListener('pointerdown', e => { if (e.button || !e.isPrimary) return; drag = { from: Math.floor(exact(e)), x: e.clientX, runs: hour.runs, on: false }; canvas.setPointerCapture(e.pointerId); to(exact(e)); });
+  canvas.addEventListener('pointermove', e => {
+    to(exact(e)); if (!drag || !drag.on && Math.abs(e.clientX - drag.x) < 6) return;
+    if (!drag.on) { drag.on = true; if (!picked) pick(brush); }
+    const m = Math.floor(exact(e)); drag.a = Math.min(drag.from, m); drag.b = Math.max(drag.from, m) + 1; hour.paint(drag.runs, drag.a, drag.b, brush);
+  });
+  canvas.addEventListener('pointerup', () => { if (drag?.on) told(drag.a, drag.b); drag = null; });
+  canvas.addEventListener('pointercancel', () => { if (drag?.on) hour.set(drag.runs); drag = null; });   // the page scrolled instead
+  stage.addEventListener('pointermove', e => to(exact(e))); stage.addEventListener('pointerdown', e => to(exact(e)));
+  // the same by keyboard: arrows walk, and with Shift, or Space, they change the minute
+  Object.entries({ role: 'slider', tabindex: 0, 'aria-label': 'An hour with your agent, 14:00 to 15:00', 'aria-valuemin': 0, 'aria-valuemax': 59, 'aria-describedby': 'hour-hint' }).forEach(a => canvas.setAttribute(...a));
+  const speak = () => { const m = Math.floor(Math.min(goal ?? x, 59)); canvas.setAttribute('aria-valuenow', m); canvas.setAttribute('aria-valuetext', `14:${String(m).padStart(2, '0')}, ${NAMES[hour.at(m, hour.runs)]}`); };
+  canvas.addEventListener('keydown', e => {
+    const m = Math.floor(Math.min(goal ?? x, 59)), next = { ArrowLeft: m - 1, ArrowDown: m - 1, ArrowRight: m + 1, ArrowUp: m + 1, Home: 0, End: 59, ' ': m }[e.key]; if (next === undefined) return; e.preventDefault();
+    const n = clamp(next, 0, 59); if (e.shiftKey || e.key === ' ') { if (!picked) pick(brush); const a = Math.min(m, n), b = Math.max(m, n) + 1; hour.paint(hour.runs, a, b, brush); told(a, b); }
+    to(n, 9000); speak();
+  });
+  canvas.addEventListener('focus', speak); speak();
+  kinds.forEach(el => { const b = $('button', el), kind = el.dataset.kind; b.setAttribute('aria-pressed', 'false'); b.addEventListener('click', () => { pick(kind); const r = hour.runs.find(r => r[2] === kind); if (r) to((r[0] + r[1]) / 2, 9000); }); });
+  $('button', more).addEventListener('click', () => { hour.set(hour.was); live.textContent = 'The first hour again. It adds up to 42 minutes.'; });
+  hour.on.push(() => { more.hidden = !hour.changed; dots.forEach((d, i) => { d.hidden = hour.at(hour.checks[i], hour.runs) !== 'w'; }); now = ''; put(); });
   new IntersectionObserver(es => { seen = es.at(-1).isIntersecting; }, { threshold: .4 }).observe(canvas);
   new ResizeObserver(() => { W = canvas.clientWidth; put(); }).observe(canvas); onZoom(() => put());
   document.fonts.ready.then(put); requestAnimationFrame(run);
@@ -980,29 +1056,54 @@ const strip = (canvas, kindAt, inks, { press, until = 1, faint = 'rgb(255 255 25
   cal.addEventListener('pointerover', e => { const i = e.target.dataset.day; if (i === undefined || DAYS[i] === undefined) return; read.innerHTML = `<b>${short(day(+i), { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '')}</b> · ${DAYS[i] ? `${hm(DAYS[i])} counted` : 'Nothing counted'}`; });
   cal.addEventListener('pointerleave', () => { read.textContent = rest; });
 
-  /* the ring */
-  const donut = $('.donut', app), arcs = [...donut.querySelectorAll('circle')], legend = [...donut.querySelectorAll('li')], mid = $('.ring p b', donut), midName = $('.ring p span', donut), names = ['Hands-on', 'Watching', 'Testing', 'Unattended'], C = 2 * Math.PI * 50;
-  let now = DATA[0];
-  const ring = d => { const all = d.min + d.parts[3]; let at = 0; arcs.forEach((a, k) => { const len = d.parts[k] / all * C; a.style.strokeDasharray = `${Math.max(len - 1.6, .5)} ${C}`; a.style.strokeDashoffset = -at; at += len; }); };
-  const point = k => { donut.toggleAttribute('data-on', k >= 0); arcs.forEach((a, i) => a.classList.toggle('is-on', i === k)); legend.forEach((l, i) => l.classList.toggle('is-on', i === k)); mid.textContent = hm(k < 0 ? now.min : now.parts[k]); midName.textContent = k < 0 ? 'effort' : names[k]; };
-  [arcs, legend].forEach(set => set.forEach((el, k) => { el.addEventListener('pointerenter', () => point(k)); el.addEventListener('pointerleave', () => point(-1)); }));
+  /* a ring of four kinds of time, for each of the two pages */
+  const C = 2 * Math.PI * 50, names = ['Hands-on', 'Watching', 'Testing', 'Unattended'];
+  const ringIn = donut => {
+    const arcs = [...donut.querySelectorAll('circle')], legend = [...donut.querySelectorAll('li')], mid = $('.ring p b', donut), midName = $('.ring p span', donut); let parts = [0, 0, 0, 0], min = 0;
+    const point = k => { donut.toggleAttribute('data-on', k >= 0); arcs.forEach((a, i) => a.classList.toggle('is-on', i === k)); legend.forEach((l, i) => l.classList.toggle('is-on', i === k)); mid.textContent = hm(k < 0 ? min : parts[k]); midName.textContent = k < 0 ? 'effort' : names[k]; };
+    [arcs, legend].forEach(set => set.forEach((el, k) => { el.addEventListener('pointerenter', () => point(k)); el.addEventListener('pointerleave', () => point(-1)); }));
+    return { arcs, show(p) {
+      parts = p; min = p[0] + p[1] + p[2]; const all = min + p[3] || 1; let at = 0;
+      arcs.forEach((a, k) => { const len = p[k] / all * C; a.style.strokeDasharray = `${p[k] ? Math.max(len - 1.6, .5) : 0} ${C}`; a.style.strokeDashoffset = -at; a.style.visibility = p[k] ? '' : 'hidden'; at += len; });
+      legend.forEach((l, k) => { $('small', l).textContent = k < 3 ? `${min ? Math.round(p[k] / min * 100) : 0}% of effort` : 'Not counted'; $('.mono', l).textContent = hm(p[k]); }); point(-1);
+    } };
+  };
+  const ring = ringIn($('#page-home .donut'));
 
-  const total = $('.hd-total__value', app), rows = $$('.hd-bars li'), facts = $$('.hd-facts > div'), tabs = $$('.hd-seg button'), split = $$('.hd-field .hd-split > span'), key = $$('.hd-field .hd-key b');
+  /* the two pages. Change the hour above and the app opens on Today, where that hour is */
+  const pages = $$('[data-page]'), open = name => { pages.forEach(b => { b.classList.toggle('is-on', b.dataset.page === name); b.setAttribute('aria-pressed', b.dataset.page === name); }); for (const n of ['home', 'today']) $(`#page-${n}`).hidden = n !== name; };
+  pages.forEach(b => b.addEventListener('click', () => open(b.dataset.page))); open('home');
+  const dayRing = ringIn($('#page-today .donut')), HOURS = 6, at = m => `${(m / HOURS / .6).toFixed(3)}%`, stamp = m => `${14 + Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
+  $('.tl__axis').innerHTML = Array.from({ length: HOURS + 1 }, (_, i) => `<span style="left:${at(i * 60)}">${14 + i}</span>`).join('');
+  const today = () => {
+    dayRing.show(['h', 'w', 't', 'u'].map(k => hour.sum(k)));
+    // the app's sessions (crates/hindsight-core/src/rollup.rs): counted time less than 10 minutes apart is one block, which hides
+    // what's unattended inside it, and an unattended stretch under 2 minutes isn't drawn
+    const on = []; for (const [a, b, k] of hour.shown) if ('hwt'.includes(k)) { const g = on.at(-1); if (g && a - g.b < 10) { g.b = b; g.min += b - a; } else on.push({ a, b, min: b - a, on: true }); }
+    const off = hour.shown.filter(([a, b, k]) => k === 'u' && b - a >= 2 && !on.some(g => g.a < a && b < g.b)).map(([a, b]) => ({ a, b, min: b - a }));
+    const all = [...on, ...off].sort((p, q) => p.a - q.a), prompts = g => hour.runs.filter(([a, , k], i) => k === 'w' && a >= g.a && a < g.b && !'wu'.includes(hour.runs[i - 1]?.[2] ?? 'h')).length;
+    $('.tl__counted').textContent = `${hm(hour.sum('hwt'))} counted`;
+    $('.tl__lane').innerHTML = all.map(g => `<i class="${g.on ? '' : 'k-away'}" style="left:${at(g.a)};width:calc(${at(g.b - g.a)} - 2px)">${g.on && g.b - g.a > 25 ? hm(g.min) : ''}</i>`).join('');
+    $('.tl__rail').innerHTML = hour.checks.filter(m => hour.at(m, hour.runs) === 'w').map(m => `<i style="left:${at(m)}"></i>`).join('');
+    $('.tl__rows').innerHTML = all.map(g => { const n = prompts(g); return `<li class="${g.on ? '' : 'is-away'}"><i class="${g.on ? '' : 'k-away'}"></i><span class="mono">${stamp(g.a)}–${stamp(g.b)}</span><span>${!g.on ? 'Unattended' : n ? `${n} prompt${n > 1 ? 's' : ''}` : 'At the computer'}</span><span class="mono">${hm(g.min)}</span></li>`; }).reverse().join('');
+  };
+  today(); hour.on.push(() => { today(); if (hour.changed) open('today'); });
+
+  const total = $('.hd-total__value', app), rows = $$('.hd-bars li'), facts = $$('.hd-facts > div'), tabs = $$('#page-home .hd-seg button'), split = $$('.hd-field .hd-split > span'), key = $$('.hd-field .hd-key b');
   let shown = 0, turn = 0;
   const count = (from, to) => { const mine = ++turn, t0 = performance.now(), go = t => { if (mine !== turn) return; const p = reduced ? 1 : clamp((t - t0) / 1100, 0, 1); total.textContent = hm(from + (to - from) * (1 - (1 - p) ** 4)); if (p < 1) requestAnimationFrame(go); }; go(t0); };
   const show = (i, from = shown) => {
     const d = DATA[i]; tabs.forEach((b, k) => { b.classList.toggle('is-on', k === i); b.setAttribute('aria-pressed', k === i); });
     count(from, d.min); shown = d.min; $('.hd-eyebrow', app).textContent = d.when; $('.hd-total__label', app).textContent = i === 2 ? 'Effort, all time' : `Effort, ${d.label}`;
-    now = d; ring(d); point(-1); $('.active', app).textContent = d.active; squares.forEach((s, k) => s.classList.toggle('out', k < d.from));
+    ring.show(d.parts); $('.active', app).textContent = d.active; squares.forEach((s, k) => s.classList.toggle('out', k < d.from));
     split.forEach((s, k) => { s.style.flexGrow = d.parts[k]; key[k].textContent = `${d.pct[k]}%`; });
-    legend.forEach((l, k) => { $('small', l).textContent = k < 3 ? `${d.pct[k]}% of effort` : 'Not counted'; $('.mono', l).textContent = hm(d.parts[k]); });
     facts.forEach((el, k) => { $('.hd-fact', el).textContent = d.facts[k][0]; $('.hd-fact-sub', el).textContent = d.facts[k][1]; });
     rows.forEach((el, k) => { const r = d.rows[k], bar = $('.bar', el); $('b', el).textContent = r.name; $('small', el).textContent = `${Math.round(r.parts[0] / r.min * 100)}% hands-on`; $('.dur', el).textContent = hm(r.min); bar.style.width = `${r.min / d.rows[0].min * 100}%`; r.parts.forEach((v, j) => { bar.children[j].style.flexGrow = v; bar.children[j].classList.toggle('is-none', !v); }); });
   };
   tabs.forEach((b, i) => b.addEventListener('click', () => show(i)));
   show(0, DATA[0].min);
   if (reduced) return;
-  app.classList.add('is-waiting', 'is-live'); arcs.forEach(a => { a.style.strokeDasharray = `0 ${C}`; a.style.strokeDashoffset = 0; });
+  app.classList.add('is-waiting', 'is-live'); ring.arcs.forEach(a => { a.style.strokeDasharray = `0 ${C}`; a.style.strokeDashoffset = 0; });
   new IntersectionObserver((es, o) => { if (es.at(-1).isIntersecting) { o.disconnect(); app.classList.remove('is-waiting'); show(0, 0); setTimeout(checkIns, 1800); } }, { threshold: .2 }).observe(app);
 
   /* the check-in: Byte pops up in the corner, asks, gets his answer and goes */
@@ -1337,7 +1438,15 @@ const heap = () => {
   /* the lines */
   const short = n => n < 60 ? `${n}s` : words(n);
   const times = n => n > 1 ? ` ×${n}` : '';
-  const NAMES = [['.hero', () => 'Watching a cat count'], ['#hour', () => 'Learning what counts'], ['.week', () => "Reading Byte's stats"], ['.tools', () => tally.thrown ? `Throwing editors${times(tally.thrown)}` : 'Not throwing editors'], ['.secret', () => tally.prompts ? `Telling Byte secrets${times(tally.prompts)}` : 'Keeping secrets'], ['#faq', () => 'Asking questions'], ['.visit', () => 'Reading this receipt']].map(([q, name]) => [$(`main > ${q}`), name]);
+  const NAMES = [['.hero', () => 'Watching a cat count'], ['#hour', () => hour.changed ? 'Rearranging an hour' : 'Learning what counts'], ['.week', () => "Reading Byte's stats"], ['.tools', () => tally.thrown ? `Throwing editors${times(tally.thrown)}` : 'Not throwing editors'], ['.secret', () => tally.prompts ? `Telling Byte secrets${times(tally.prompts)}` : 'Keeping secrets'], ['#faq', () => 'Asking questions'], ['.visit', () => 'Reading this receipt']].map(([q, name]) => [$(`main > ${q}`), name]);
+  // what you did here, as the end of a sentence that starts "In hindsight, you"
+  const recap = () => {
+    const did = [], n = hour.changed, some = (n, one, many) => n === 1 ? one : many;
+    if (n) did.push(`changed your mind about ${n} ${some(n, 'minute', 'minutes')}`);
+    if (tally.ow) did.push(`hit me with ${some(tally.ow, 'an editor', `${tally.ow} editors`)}`); else if (tally.thrown) did.push(`threw ${some(tally.thrown, 'an editor', `${tally.thrown} editors`)}`);
+    if (tally.prompts) did.push(`told me ${some(tally.prompts, 'a secret', `${tally.prompts} secrets`)}`);
+    return `In hindsight, you ${did.length > 1 ? `${did.slice(0, -1).join(', ')} and ${did.at(-1)}` : did[0] ?? 'came to say hi'}`;
+  };
   const rows = new Map(), row = key => { if (!rows.has(key)) { const d = document.createElement('div'); d.append(document.createElement('dt'), document.createElement('dd')); rows.set(key, d); } return rows.get(key); };
   const put = (el, a, b, cls) => { if (el.firstChild.textContent !== a) el.firstChild.textContent = a; if (el.lastChild.textContent !== b) el.lastChild.textContent = b; if (el.className !== cls) el.className = cls; };
   const write = () => {
@@ -1347,8 +1456,8 @@ const heap = () => {
     const want = parts.map(p => { const el = row(p.i); put(el, p.name(), short(p.n), p.el === tally.now ? 'is-now' : ''); return el; });
     if (away) { const el = row('away'); put(el, 'Snack break', short(away), 'is-out'); want.push(el); }
     if (want.length !== list.children.length || want.some((el, i) => list.children[i] !== el)) list.replaceChildren(...want);
-    total.textContent = short(all); h.textContent = `You were here for ${words(all)}`;
-    line.textContent = away ? `Your ${words(away)} away ${away === 1 ? "doesn't" : "don't"} count. Byte does this for your coding, too.` : 'Byte does this for your coding, too.';
+    total.textContent = short(all); const said = recap(); if (h.textContent !== said) h.textContent = said;
+    line.textContent = `You were here for ${words(all)}${away ? `, and off for a snack for ${words(away)}` : ''}. Byte keeps track of your coding like this, too.`;
     could(all); code(all);
   };
   // the barcode is the visit: bars while you were here, bare paper while you weren't
