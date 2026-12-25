@@ -8,7 +8,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -33,7 +33,11 @@ const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
 async function fetchJar([name, hash]) {
   const path = join(api, `${name}-${VERSION}.jar`);
-  if (existsSync(path) && sha256(readFileSync(path)) === hash) return path;
+  try {
+    if (sha256(readFileSync(path)) === hash) return path;
+  } catch {
+    // Not downloaded yet.
+  }
   const url = `${REPOSITORY}/${name}/${VERSION}/${name}-${VERSION}.jar`;
   const r = await fetch(url);
   if (!r.ok) throw new Error(`${url}: ${r.status}`);
