@@ -42,6 +42,8 @@
   --mono: "Geist Mono", ui-monospace, Menlo, Consolas, monospace;
   --gut: clamp(20px, 5vw, 72px);
   --gap: clamp(104px, 13vw, 184px);
+  /* zoomed out, the window gets as wide as you like. Sizes stop following it here, so the page shrinks as one */
+  --most: 3440px; --vw: min(1vw, var(--most) / 100);
   /* a pen never draws the same corner twice */
   --wobble: 22px 14px 20px 12px / 14px 20px 13px 22px;
 }
@@ -54,9 +56,9 @@ img, canvas { display: block; }
 a { color: inherit; }
 /* Geist speaks for the page. The marker is Byte's hand: his bubbles, his clock, his note at the end. */
 h1, h2, h3 { font-family: var(--text); font-weight: 500; text-wrap: balance; }
-h2 { font-size: clamp(36px, 4.7vw, max(66px, 2.4vw)); line-height: 1.05; letter-spacing: -0.045em; }
+h2 { font-size: clamp(36px, 4.7vw, max(66px, 2.4 * var(--vw))); line-height: 1.05; letter-spacing: -0.045em; }
 :focus-visible { outline: 3px solid var(--blue-lit); outline-offset: 4px; border-radius: 6px; }
-.wrap { width: 100%; max-width: max(1560px, 60vw); margin-inline: auto; padding-inline: var(--gut); }
+.wrap { width: 100%; max-width: max(1560px, 60 * var(--vw)); margin-inline: auto; padding-inline: var(--gut); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .skip { position: absolute; left: var(--gut); top: -80px; z-index: 9; padding: 10px 16px; background: var(--chalk); color: #111; }
 .skip:focus { top: 12px; }
@@ -83,8 +85,8 @@ h2 { font-size: clamp(36px, 4.7vw, max(66px, 2.4vw)); line-height: 1.05; letter-
 .top .last { margin-left: auto; }
 
 /* ---- hero: Byte and his counting in dots, then what it means ---- */
-.hero { display: flex; flex-direction: column; min-height: max(680px, 100svh); }
-.field { position: relative; flex: 1; min-height: 400px; cursor: pointer; }
+.hero { display: flex; flex-direction: column; min-height: max(680px, min(100svh, 1400px)); }
+.field { position: relative; flex: 1; width: 100%; max-width: var(--most); margin-inline: auto; min-height: 400px; cursor: pointer; }
 .field canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .field__say { position: absolute; inset: 72px 0 auto; pointer-events: none; }
 .say { position: relative; padding: 12px 16px 13px; background: var(--chalk); color: #111; font: 600 17px/1.3 var(--marker); border-radius: var(--wobble); }
@@ -94,7 +96,7 @@ h2 { font-size: clamp(36px, 4.7vw, max(66px, 2.4vw)); line-height: 1.05; letter-
 .field.is-tall .field__say { inset: auto 0 clamp(22px, 9%, 90px); } .field.is-tall .say { max-width: 42vw; }
 .field .say.is-off, .field:not(.is-counting) .say { visibility: hidden; }
 .pitch { position: relative; z-index: 2; display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); align-items: end; gap: 24px 64px; padding-block: 36px clamp(32px, 6vh, 64px); }
-.pitch h1 { font-size: clamp(42px, 5.4vw, max(80px, 3vw)); line-height: 1; letter-spacing: -0.05em; }
+.pitch h1 { font-size: clamp(42px, 5.4vw, max(80px, 3 * var(--vw))); line-height: 1; letter-spacing: -0.05em; }
 .pitch p { max-width: 46ch; font-size: 18px; color: #cfcfd3; }
 .go { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 22px; }
 
@@ -233,6 +235,7 @@ main > section:not(.hero, .visit) { padding-top: var(--gap); }
 .tools { overflow: hidden; overflow: clip; }
 .pit { position: relative; display: flex; flex-direction: column; padding-bottom: 14px; }
 .pit::after { content: ""; position: absolute; inset: auto 0 0; height: 12px; background: radial-gradient(circle, var(--line-strong) 2.4px, transparent 2.8px) 0 0 / 12px 12px; }
+.pit { max-width: var(--most); margin-inline: auto; }
 .pit__top { position: relative; z-index: 3; pointer-events: none; } .pit__top a { pointer-events: auto; }
 .tools h2 { max-width: 14ch; }
 .tools h2 + p { margin-top: 20px; font-size: 19px; color: var(--muted); max-width: 40ch; }
@@ -284,7 +287,7 @@ main > section:not(.hero, .visit) { padding-top: var(--gap); }
 
 /* ---- the close: a receipt for your visit ---- */
 .visit { margin-top: var(--gap); background: var(--blue); color: #fff; overflow: hidden; overflow: clip; }
-.visit .wrap { display: grid; grid-template: "text paper" auto "byte paper" 1fr / minmax(0, 1fr) clamp(380px, 31vw, 540px); column-gap: clamp(32px, 7vw, 150px); padding-right: max(var(--gut), 6vw); }
+.visit .wrap { display: grid; grid-template: "text paper" auto "byte paper" 1fr / minmax(0, 1fr) clamp(380px, 31vw, 540px); column-gap: clamp(32px, 7vw, 150px); padding-right: max(var(--gut), 6 * var(--vw)); }
 .visit__text { grid-area: text; padding-top: clamp(64px, 8vw, 120px); }
 .visit h2 { font-family: var(--marker); font-weight: 700; letter-spacing: -0.02em; font-size: clamp(42px, 5.9vw, 104px); max-width: 12ch; font-variant-numeric: tabular-nums; }
 .visit__line { margin-top: 22px; font-size: 20px; max-width: 42ch; }
@@ -599,6 +602,9 @@ const rand = i => { const s = Math.sin(i * 127.1 + 11.7) * 43758.5453; return s 
 const clock = s => { const m = Math.floor(s / 60), h = Math.floor(m / 60), p = n => String(n).padStart(2, '0'); return h ? `${h}:${p(m % 60)}:${p(s % 60)}` : `${m}:${p(s % 60)}`; };
 const words = s => { s = Math.round(s); const m = Math.floor(s / 60); return m ? `${m}m ${s % 60}s` : s === 1 ? '1 second' : `${s} seconds`; };
 const dpr = () => Math.min(2, devicePixelRatio || 1);
+// zooming changes how many pixels a canvas needs, often without changing its size
+const zoomed = [], onZoom = fn => zoomed.push(fn);
+(function watch() { matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener('change', () => { zoomed.forEach(fn => fn()); watch(); }, { once: true }); })();
 ['wave', 'happy', 'dumb', 'agent', 'nerd'].forEach(m => { new Image().src = `img/byte-${m}-dark.png`; });
 
 /* ---- the visit: is anyone there? Kept as runs of counted and uncounted time ----
@@ -694,6 +700,11 @@ const blink = (o, now) => { if (now <= o.next) return 1; if (now > o.next + 190)
 const newBins = () => Array.from({ length: INKS.length * SIZES }, () => []);
 const drawBins = (ctx, bins, cell, inks = INKS) => bins.forEach((b, j) => {
   if (!b.length) return;
+  if (cell * dpr() < 3.6) {   // too small on screen to tell a dot from a square, and squares are much quicker
+    const w = (j % SIZES + 1) / SIZES * cell * .84; ctx.fillStyle = inks[Math.floor(j / SIZES)]; ctx.beginPath();
+    for (let q = 0; q < b.length; q += 2) ctx.rect(b[q] - w / 2, b[q + 1] - w / 2, w, w);
+    ctx.fill(); return;
+  }
   ctx.strokeStyle = inks[Math.floor(j / SIZES)]; ctx.lineWidth = (j % SIZES + 1) / SIZES * cell * .94; ctx.beginPath();
   for (let q = 0; q < b.length; q += 2) { ctx.moveTo(b[q], b[q + 1]); ctx.lineTo(b[q] + .01, b[q + 1]); }
   ctx.stroke();
@@ -872,7 +883,7 @@ const drawBins = (ctx, bins, cell, inks = INKS) => bins.forEach((b, j) => {
   };
   new IntersectionObserver(es => { onscreen = es.at(-1).isIntersecting; visit.limit = onscreen ? 9000 : 35000; last = 0; }, { threshold: .15 }).observe(box);
   Promise.all([facesRead, Promise.race([document.fonts.load(`800 100px ${FONT}`, '0123456789:'), new Promise(r => setTimeout(r, 2500))])]).then(() => {
-    layout(); new ResizeObserver(() => { const r = box.getBoundingClientRect(); if (Math.abs(r.width - W) > 1 || Math.abs(r.height - H) > 1) layout(); }).observe(box);
+    layout(); new ResizeObserver(() => { const r = box.getBoundingClientRect(); if (Math.abs(r.width - W) > 1 || Math.abs(r.height - H) > 1) layout(); }).observe(box); onZoom(layout);
     // he arrives as loose dots that find their places
     if (!reduced) for (let i = 0; i < n; i++) { ox[i] = (rand(i) - .5) * W * .7; oy[i] = (rand(i + 2e4) - .5) * H * 1.1; size[i] = .3; }
     lamp.x = W * .3; lamp.y = H * .2; say.classList.remove('is-off');
@@ -938,7 +949,7 @@ const strip = (canvas, kindAt, inks, { press, until = 1, faint = 'rgb(255 255 25
   for (const el of [canvas, stage]) { el.addEventListener('pointermove', point); el.addEventListener('pointerdown', point); }
   kinds.forEach(el => $('button', el).addEventListener('click', () => to(+el.dataset.at, 9000)));
   new IntersectionObserver(es => { seen = es.at(-1).isIntersecting; }, { threshold: .4 }).observe(canvas);
-  new ResizeObserver(() => { W = canvas.clientWidth; put(); }).observe(canvas);
+  new ResizeObserver(() => { W = canvas.clientWidth; put(); }).observe(canvas); onZoom(() => put());
   document.fonts.ready.then(put); requestAnimationFrame(run);
 })();
 
@@ -1177,7 +1188,7 @@ const heap = () => {
 
   if (reduced) {   // nothing falls: a tidy shelf, and Byte still talks
     pit.classList.add('is-still'); say.textContent = 'All 30 of them. Pick one';
-    facesRead.then(() => { const go = () => { layout(); draw(performance.now()); }; go(); new ResizeObserver(go).observe(pit); });
+    facesRead.then(() => { const go = () => { layout(); draw(performance.now()); }; go(); new ResizeObserver(go).observe(pit); onZoom(go); });
     chips.forEach(c => c.addEventListener('click', () => about(c))); return;
   }
   pit.classList.add('is-live');
@@ -1203,7 +1214,7 @@ const heap = () => {
     await new Promise(r => setTimeout(r, 700)); dropping = false; byte.face('happy', 2200); speak('All 30 connected. Go on, throw one');
   };
   Promise.all([facesRead, document.fonts.load('500 20px Geist', 'Vim').catch(() => {})]).then(() => {
-    layout(); new ResizeObserver(() => { if (Math.abs(pit.clientWidth - W) > 1 || Math.abs(pit.clientHeight - H) > 1) layout(); }).observe(pit);
+    layout(); new ResizeObserver(() => { if (Math.abs(pit.clientWidth - W) > 1 || Math.abs(pit.clientHeight - H) > 1) layout(); }).observe(pit); onZoom(layout);
     let begun = false;
     new IntersectionObserver(es => { const was = seen; seen = es.at(-1).isIntersecting; if (seen && !was) { last = 0; requestAnimationFrame(frame); } }).observe(pit);
     new IntersectionObserver((es, o) => { if (es.at(-1).isIntersecting && !begun) { begun = true; o.disconnect(); drop(); } }, { threshold: .4 }).observe(pit);
@@ -1293,7 +1304,7 @@ const heap = () => {
   input.addEventListener('focus', () => { if (mine) { stop(); input.select(); } });
   $('.gate__next').addEventListener('click', () => { stop(); tally.prompts++; input.value = PROMPTS[k][0]; k = (k + 1) % PROMPTS.length; sync(); comment(reduced ? 0 : 900); });
   Promise.all([facesRead, document.fonts.load('500 30px Geist', 'a').catch(() => {})]).then(() => {
-    dots = old.map(() => ({ x: 0, y: 0, r: 0, on: true, lit: 0 })); layout(); new ResizeObserver(layout).observe(gate);
+    dots = old.map(() => ({ x: 0, y: 0, r: 0, on: true, lit: 0 })); layout(); new ResizeObserver(layout).observe(gate); onZoom(layout);
     new IntersectionObserver(es => { seen = es.at(-1).isIntersecting; wake(); }, { threshold: .1 }).observe(gate);
   });
   show(); if (reduced) return;
@@ -1410,7 +1421,7 @@ const heap = () => {
 
   let begun = reduced; if (!reduced) feed = -9e3;
   Promise.all([facesRead, document.fonts.ready]).then(() => {
-    layout(); new ResizeObserver(() => { if (Math.abs(stand.clientWidth - W) > 1) layout(); }).observe(stand); if (!reduced) paper.style.transform = 'translateY(-9000px)';
+    layout(); new ResizeObserver(() => { if (Math.abs(stand.clientWidth - W) > 1) layout(); }).observe(stand); onZoom(() => { layout(); code(); }); if (!reduced) paper.style.transform = 'translateY(-9000px)';
     new IntersectionObserver(es => { seen = es.at(-1).isIntersecting; if (seen) { write(); wake(); } }).observe(box);
     new IntersectionObserver(async (es, o) => { if (!es.at(-1).isIntersecting) return; o.disconnect(); if (reduced) { speak('Here you go. No refunds'); return; } if (begun) return; begun = true; write(); await print(); speak(remark()); setTimeout(() => { if (copies === 1) speak('Go on, tear it off'); }, 7000); }, { threshold: .3 }).observe(box);
   });
@@ -1488,7 +1499,7 @@ const heap = () => {
   box.addEventListener('pointermove', () => { p.on = true; wake(); }); box.addEventListener('pointerleave', () => { p.on = false; wake(); });
   box.addEventListener('pointerdown', e => { track(e); p.on = p.near = true; wake(); if (reduced) return; face('dumb', 1500); for (const o of dots) { const dx = o.x - p.x, dy = o.y - p.y, d = Math.hypot(dx, dy) || 1, g = 58 * Math.exp(-d / (W * .16)) * (.5 + o.r); o.vx += dx / d * g; o.vy += dy / d * g; } });
   new IntersectionObserver(es => { seen = es.at(-1).isIntersecting; last = 0; if (seen && dots.length) first = false; wake(); }, { threshold: .25 }).observe(box);
-  Promise.all([facesRead, document.fonts.load('600 100px Geist', 'Hindsight').catch(() => {})]).then(() => { layout(); new ResizeObserver(() => { if (Math.abs(box.clientWidth - W) > 1) layout(); }).observe(box); });
+  Promise.all([facesRead, document.fonts.load('600 100px Geist', 'Hindsight').catch(() => {})]).then(() => { layout(); new ResizeObserver(() => { if (Math.abs(box.clientWidth - W) > 1) layout(); }).observe(box); onZoom(layout); });
 })();
 </script>
 </body>
