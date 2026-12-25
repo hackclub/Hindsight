@@ -75,6 +75,7 @@ const plugin: Plugin = {
             id: e.id,
             input: e.input,
             failed: e.status !== "completed",
+            result: e.result,
           }),
         );
       } catch {

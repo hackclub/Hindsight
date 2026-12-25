@@ -379,20 +379,49 @@ test("a failed edit sends no input, and a tool call is in the plugin's directory
   assert.equal(ok.hook_event_name, "PostToolUse");
 });
 
-test("secrets other than the prompt and written text never reach the payloads", () => {
+test("a shell call sends its command, folder and exit code, and none of its output", () => {
+  const t = new Tracker(DIR);
+  t.event(ev("session.execution.started", { sessionID: "s1" }));
+  const run = (input: object, metadata?: object, failed = false) => {
+    const result = metadata && { output: "secret", content: [{ text: "secret" }], metadata };
+    const [p] = t.toolFinished({ tool: "shell", sessionID: "s1", id: "c", failed, input, result });
+    assert.ok(!JSON.stringify(p).includes("secret"));
+    return p;
+  };
+  const input = { command: "npm test", workdir: "/work/web", timeout: 5, description: "secret" };
+  const p = run(input, { status: "completed", exit: 1, output: "secret" });
+  assert.deepEqual(p.tool_input, { command: "npm test", workdir: "/work/web" });
+  assert.equal(p.exit_code, 1);
+  assert.equal(run(input, { status: "completed", exit: 0 }).exit_code, 0);
+
+  // Still running, killed, or refused: there's no exit code to pass on.
+  const background = run({ command: "npm test", background: true }, { status: "running" });
+  assert.deepEqual(background.tool_input, { command: "npm test", background: true });
+  assert.equal(background.exit_code, undefined);
+  assert.equal(run(input, { status: "completed", exit: null }).exit_code, undefined);
+  assert.equal(run(input, undefined, true).exit_code, undefined);
+
+  // No other tool's result is looked at.
+  const [read] = t.toolFinished({
+    tool: "read", sessionID: "s1", id: "r", failed: false, input: {},
+    result: { metadata: { status: "completed", exit: 0 } },
+  });
+  assert.equal(read.exit_code, undefined);
+});
+
+test("secrets other than the prompt, commands and written text never reach the payloads", () => {
   const t = new Tracker(DIR);
   const call = (id: string, name: string, input: object, extra: object = {}) =>
     t.toolFinished({ tool: name, sessionID: "ses_secret123", id, failed: false, input, ...extra } as never);
   const out = [
     ...t.event(ev("session.execution.started", { sessionID: "ses_secret123" })),
-    ...call("1", "shell", { command: "rm -rf /secret && echo sk-live-secret", workdir: "/private_module" }),
     ...call("2", "read", { path: "/home/me/private_module/.env" }),
     ...call("3", "grep", { pattern: "hunter2" }),
     ...call("4", "mcp_vault_get", { key: "hunter2" }, { result: "sk-live-secret" }),
   ];
-  assert.equal(out.length, 5);
+  assert.equal(out.length, 4);
   const json = JSON.stringify(out);
-  for (const secret of ["sk-live-secret", "hunter2", "private_module", "rm -rf /secret"]) {
+  for (const secret of ["sk-live-secret", "hunter2", "private_module"]) {
     assert.ok(!json.includes(secret), secret);
   }
   assert.ok(out.slice(1).every((p) => p.tool_input === undefined));

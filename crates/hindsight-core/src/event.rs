@@ -213,6 +213,62 @@ pub enum TestKind {
     Preview,
 }
 
+/// A test, build or lint tool the daemon recognises in an agent's shell command. Only a name
+/// from this list is ever stored, never the command. A server refuses a name it doesn't
+/// know, so adding one needs a flag of its own in [`crate::api::CreditRules`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckTool {
+    CargoTest,
+    CargoBuild,
+    CargoClippy,
+    Pytest,
+    GoTest,
+    GoBuild,
+    Jest,
+    Vitest,
+    NpmTest,
+    NpmBuild,
+    PnpmTest,
+    PnpmBuild,
+    YarnTest,
+    YarnBuild,
+    BunTest,
+    BunBuild,
+    Tsc,
+    Eslint,
+    Ruff,
+    Make,
+    Gradle,
+    Maven,
+}
+
+/// How a check ended, as far as its exit status says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckResult {
+    Passed,
+    Failed,
+    /// The agent doesn't say, the status may be another command's, or the call was aborted.
+    Unknown,
+}
+
+/// A test, build or lint run in an agent's shell command: context for you and reviewers,
+/// never credited.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Check {
+    pub tool: CheckTool,
+    /// Keyed hash of what it ran on (a package, a file, a folder), to tell targets apart.
+    /// Absent when it was the project's whole suite.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    pub result: CheckResult,
+}
+
+/// Most checks one tool call may carry.
+pub const MAX_CHECKS: usize = 8;
+
 /// Privacy-safe event metadata. There is deliberately **no** field that can hold prompt
 /// text, code or file contents. A file's path travels only inside its project
 /// ([`Self::file_path`]). Unknown fields are rejected on deserialize so a buggy producer
@@ -268,6 +324,9 @@ pub struct EventMeta {
     /// Code aborts calls itself too, so this is no sign of you.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interrupted: Option<bool>,
+    /// Tool calls only: the tests, builds and lints the call's command ran (see [`Check`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<Check>,
     /// Finished agent runs only: how many times you stopped the agent (Esc in Claude Code)
     /// to end this run. See [`Event::is_interrupt`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -459,6 +518,7 @@ impl Event {
         if m.interrupted.is_some() && m.tool_failed != Some(true) {
             return Err("only a failed tool call may say it was aborted");
         }
+        self.check_checks()?;
         if m.interrupts.is_some() && self.kind != EventKind::AgentRunFinished {
             return Err("only a finished agent run may count interrupts");
         }
@@ -503,6 +563,25 @@ impl Event {
         }
         if text.chars().count() > MAX_CHECKIN_TEXT_CHARS {
             return Err("text is too long (max 4000 characters)");
+        }
+        Ok(())
+    }
+
+    /// Checks only on tool calls, only a few, and a target only as a hash.
+    fn check_checks(&self) -> Result<(), &'static str> {
+        let checks = &self.meta.checks;
+        if checks.is_empty() {
+            return Ok(());
+        }
+        if self.kind != EventKind::ToolUsed {
+            return Err("only tool calls may carry checks");
+        }
+        if checks.len() > MAX_CHECKS {
+            return Err("too many checks on one tool call");
+        }
+        let hashed = |c: &Check| c.target.as_deref().is_none_or(crate::evidence::is_hash);
+        if !checks.iter().all(hashed) {
+            return Err("a check's target may only be a hash, as 64 hex characters");
         }
         Ok(())
     }
@@ -630,6 +709,39 @@ mod tests {
         // ts is unix millis
         let v: serde_json::Value = serde_json::from_str(&json).unwrap();
         assert!(v["ts"].is_i64());
+    }
+
+    #[test]
+    fn checks_hold_a_tool_a_hash_and_a_result_on_a_tool_call_only() {
+        let check = Check {
+            tool: CheckTool::CargoTest,
+            target: Some("ab".repeat(32)),
+            result: CheckResult::Failed,
+        };
+        let mut e = Event::new(Utc::now(), Source::ClaudeCode, EventKind::ToolUsed);
+        assert!(!serde_json::to_string(&e).unwrap().contains("checks"));
+        e.meta.checks = vec![check.clone(); MAX_CHECKS];
+        assert_eq!(e.check_text(), Ok(()));
+        let back: Event = serde_json::from_str(&serde_json::to_string(&e).unwrap()).unwrap();
+        assert_eq!(back.meta, e.meta);
+
+        let mut many = e.clone();
+        many.meta.checks.push(check.clone());
+        assert!(many.check_text().is_err());
+        let mut text = e.clone();
+        text.meta.checks[0].target = Some("cargo test my_secret".into());
+        assert!(text.check_text().is_err());
+        let mut elsewhere = e.clone();
+        elsewhere.kind = EventKind::PromptSubmitted;
+        assert!(elsewhere.check_text().is_err());
+
+        // Neither a tool off the list nor another field gets in.
+        let parse = |json: &str| serde_json::from_str::<Check>(json).is_ok();
+        assert!(parse(r#"{"tool":"cargo_test","result":"passed"}"#));
+        assert!(!parse(r#"{"tool":"rm -rf","result":"passed"}"#));
+        assert!(!parse(
+            r#"{"tool":"cargo_test","result":"passed","output":"x"}"#
+        ));
     }
 
     #[test]

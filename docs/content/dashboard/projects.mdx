@@ -40,7 +40,12 @@ The dark panel shows the project's **Effort** for the range, with its hands-on, 
 - snapshots, with the branch and how many files changed,
 - notes and check-ins, with your text if you wrote any ("Wrote a note" or "Answered a check-in" if not).
 
-**How you steer it** repeats the Home card for just this project: reprompts per session, AI code kept, Rework rounds, Failures you steered through and Check-ins.
+**How you steer it** repeats the Home card for just this project: reprompts per session, AI code kept, Rework rounds, Failures you steered through and Check-ins. It adds two more:
+
+- **Checks run** is how many tests, builds and lints your agents ran.
+- **Failures that later passed**, like "3 of 5", is how many failed checks passed later the same day. Failing again before it passes is still one failure. Only a pass of the same tool on the same target clears a failure, or a pass of that tool's whole suite.
+
+Some agents don't say whether a command worked, so a check can be run without counting as failed or passed. [What each agent tells Hindsight](/privacy/what-is-recorded#tests-builds-and-lints). Checks never add or remove time.
 
 **Who wrote the code** splits the lines in this project's commits into **Typed by you** and **Agent or pasted**, with a headline like "70% yours". Only commits that say what you typed count, so it can read "No commits yet." even for a busy project.
 

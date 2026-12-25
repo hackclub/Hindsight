@@ -21,7 +21,8 @@
 //! (Cursor's `getTurnUsageAndReset`), though Cursor's docs don't list them.
 //!
 //! **Privacy:** `user_email`, on every payload, is never read; nor is a failure's
-//! `error_message` or a tool's output. The agent's reply is read only for its length; the
+//! `error_message`. Of a tool's output only a shell command's exit code is read, and its
+//! command only to see whether it ran a test, build or lint (see `checks`). The agent's reply is read only for its length; the
 //! prompt and the edited text only for a length, line counts and keyed hashes, as for
 //! Claude Code.
 
@@ -31,6 +32,7 @@ use anyhow::Result;
 use hindsight_core::privacy::Hasher;
 use serde_json::{json, Value};
 
+use crate::checks::{self, Exit};
 use crate::db::Db;
 use crate::hook::{line_hash, tracked_line, HookInput, ReportedUsage};
 
@@ -104,6 +106,29 @@ fn duration_ms(v: &Value) -> Option<u64> {
     (ms.is_finite() && ms >= 0.0).then(|| ms.round() as u64)
 }
 
+/// How a shell command ended. Cursor (3.32) fires `postToolUseFailure` for a non-zero exit,
+/// though on one of its paths it is `postToolUse` with the exit code in `tool_output`. A zero
+/// there proves nothing: a command that was sent to the background, or that you rejected, has
+/// no exit code yet, and Cursor fills in 0 for it. A timeout, a denial or an abort says so in
+/// `failure_type` and `is_interrupt`, and one that took no time never ran.
+fn exit(v: &Value) -> Exit {
+    let failed = if event(v) == Some("postToolUseFailure") {
+        text(v, "failure_type") == Some("error")
+            && v.get("is_interrupt") != Some(&Value::Bool(true))
+            && duration_ms(v) != Some(0)
+    } else {
+        text(v, "tool_output")
+            .and_then(|o| serde_json::from_str::<Value>(o).ok())
+            .and_then(|o| o.get("exitCode")?.as_i64())
+            .is_some_and(|code| code != 0)
+    };
+    if failed {
+        Exit::Failed
+    } else {
+        Exit::Unknown
+    }
+}
+
 /// The payload as Claude Code would have sent it. An event Hindsight doesn't use comes back
 /// with no `hook_event_name`, which records nothing.
 pub fn translate(v: &Value) -> HookInput {
@@ -130,6 +155,9 @@ pub fn translate(v: &Value) -> HookInput {
             input.tool_name = tool();
             input.tool_input = v.get("tool_input").cloned();
             input.duration_ms = duration_ms(v);
+            if text(v, "tool_name").is_some_and(checks::is_shell) {
+                input.exit = Some(exit(v));
+            }
             if name == "postToolUseFailure" {
                 input.is_interrupt = v.get("is_interrupt").and_then(Value::as_bool);
                 "PostToolUseFailure"
@@ -348,6 +376,44 @@ mod tests {
         assert_eq!(e[0].meta.tool_failed, Some(true));
         assert_eq!(e[0].meta.interrupted, Some(true));
         assert!(!serde_json::to_string(&e[0]).unwrap().contains("secret"));
+    }
+
+    #[test]
+    fn a_shell_command_can_only_be_known_to_have_failed() {
+        use hindsight_core::CheckResult::{self, *};
+        let result = |event: &str, extra: Value| -> CheckResult {
+            let mut v = payload(
+                event,
+                json!({"tool_name": "Shell", "duration": 1200.5, "is_interrupt": false,
+                       "tool_input": {"command": "cargo test secret", "cwd": ""}}),
+            );
+            for (k, val) in extra.as_object().unwrap() {
+                v[k] = val.clone();
+            }
+            let e = events(&v);
+            assert_eq!(e[0].meta.checks.len(), 1);
+            assert!(!serde_json::to_string(&e).unwrap().contains("secret"));
+            e[0].meta.checks[0].result
+        };
+        let failure = "postToolUseFailure";
+        let error = json!({"failure_type": "error", "error_message": "secret"});
+        assert_eq!(result(failure, error), Failed);
+        for extra in [
+            json!({"failure_type": "timeout"}),
+            json!({"failure_type": "permission_denied"}),
+            json!({"failure_type": "error", "is_interrupt": true}),
+            json!({"failure_type": "error", "duration": 0}),
+            json!({}),
+        ] {
+            assert_eq!(result(failure, extra.clone()), Unknown, "{extra}");
+        }
+        let output = |o: &str| json!({ "tool_output": o });
+        let exited = r#"{"output":"secret","exitCode":101}"#;
+        assert_eq!(result("postToolUse", output(exited)), Failed);
+        // 0 is also what a command in the background gets.
+        let zero = r#"{"output":"secret","exitCode":0}"#;
+        assert_eq!(result("postToolUse", output(zero)), Unknown);
+        assert_eq!(result("postToolUse", output("secret")), Unknown);
     }
 
     #[test]

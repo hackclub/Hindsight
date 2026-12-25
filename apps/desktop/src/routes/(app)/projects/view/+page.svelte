@@ -52,6 +52,9 @@
       reprompts: ratio(sum(slice, (r) => r.reprompts), sum(slice, (r) => r.tasks)),
       rework: sum(slice, (r) => r.rework_rounds),
       fixLoops: sum(slice, (r) => r.fix_loops ?? 0),
+      checks: sum(slice, (r) => r.checks ?? 0),
+      checksFailed: sum(slice, (r) => r.checks_failed ?? 0),
+      checksFixed: sum(slice, (r) => r.checks_fixed ?? 0),
       checkins: sum(slice, (r) => r.checkins),
       kept: pct(sum(keptRows, (r) => r.ai_lines_kept), sum(keptRows, (r) => r.ai_lines_checked)),
       own,
@@ -200,6 +203,14 @@
         <div title="A tool call failed, you told the agent what to do, and it then worked">
           <dt>Failures you steered through</dt>
           <dd class="mono">{v.fixLoops}</dd>
+        </div>
+        <div title="Tests, builds and lints your agents ran. They add no time">
+          <dt>Checks run</dt>
+          <dd class="mono">{v.checks}</dd>
+        </div>
+        <div title="Failed checks that passed later the same day">
+          <dt>Failures that later passed</dt>
+          <dd class="mono">{v.checksFailed ? `${v.checksFixed} of ${v.checksFailed}` : '–'}</dd>
         </div>
         <div title="Check-ins answered for Byte">
           <dt>Check-ins</dt>

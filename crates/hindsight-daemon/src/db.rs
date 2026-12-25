@@ -212,6 +212,18 @@ impl Db {
     // ---- events ---------------------------------------------------------------
 
     pub fn insert_event(&self, e: &Event) -> Result<()> {
+        // A server that doesn't know checks refuses the whole upload over one, and a sealed
+        // event can't be changed, so they're left out until it says it takes them (see
+        // `CreditRules`).
+        let bare;
+        let e = if e.meta.checks.is_empty() || crate::sync::stored_rules(self).checks {
+            e
+        } else {
+            let mut without = e.clone();
+            without.meta.checks.clear();
+            bare = without;
+            &bare
+        };
         let json = serde_json::to_string(e)?;
         let kind = serde_json::to_value(e.kind)?;
         self.conn().execute(
@@ -785,6 +797,38 @@ mod tests {
         let a = db.hasher().unwrap().hash("x");
         let b = db.hasher().unwrap().hash("x");
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn checks_wait_for_a_server_that_takes_them() {
+        use hindsight_core::{Check, CheckResult, CheckTool};
+        let db = Db::open_in_memory().unwrap();
+        let mut e = ev(100, EventKind::ToolUsed);
+        e.meta.tool_name = Some("Bash".into());
+        e.meta.checks = vec![Check {
+            tool: CheckTool::CargoTest,
+            target: None,
+            result: CheckResult::Passed,
+        }];
+        let stored = |db: &Db, e: &Event| {
+            db.insert_event(e).unwrap();
+            let all = db.events_since(Utc.timestamp_opt(50, 0).unwrap()).unwrap();
+            all.into_iter().find(|s| s.id == e.id).unwrap()
+        };
+        let mut without = e.clone();
+        without.meta.checks.clear();
+        // Before the first sync, and with a server from before checks.
+        assert_eq!(stored(&db, &e), without);
+        let older = r#"{"window_s":35,"confirm_s":20,"testing":true,"previews":true}"#;
+        crate::sync::save_rules(&db, serde_json::from_str(older).unwrap()).unwrap();
+        e.id = uuid::Uuid::now_v7();
+        without.id = e.id;
+        assert_eq!(stored(&db, &e), without);
+        assert!(!serde_json::to_string(&without).unwrap().contains("checks"));
+        // Once it says it takes them.
+        crate::sync::save_rules(&db, hindsight_core::api::CreditRules::default()).unwrap();
+        e.id = uuid::Uuid::now_v7();
+        assert_eq!(stored(&db, &e), e);
     }
 
     #[test]
