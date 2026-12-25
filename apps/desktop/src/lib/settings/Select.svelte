@@ -2,6 +2,8 @@
   export interface SelectOption {
     value: string;
     label: string;
+    /** A picture's URL, shown before the label. */
+    icon?: string;
   }
 
   export interface SelectGroup {
@@ -49,7 +51,7 @@
     return out;
   });
 
-  const shown = $derived(flat.find((o) => o.value === value)?.label ?? '');
+  const shown = $derived(flat.find((o) => o.value === value));
 
   let open = $state(false);
   let up = $state(false);
@@ -183,7 +185,8 @@
   aria-haspopup="listbox" aria-expanded={open} aria-controls="{uid}-menu"
   aria-labelledby={labelledby ? `${labelledby} ${uid}-value` : undefined}
   onclick={() => (open ? hide() : show())} onkeydown={onButtonKey}>
-  <span id="{uid}-value" class="value">{shown}</span>
+  {#if shown?.icon}<img class="icon" src={shown.icon} alt="" />{/if}
+  <span id="{uid}-value" class="value">{shown?.label ?? ''}</span>
   <svg class="st-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
 </button>
 
@@ -197,6 +200,7 @@
           <!-- svelte-ignore a11y_click_events_have_key_events -->
           <li id="{uid}-opt-{index}" role="option" class="st-option" class:active={index === active}
             aria-selected={option.value === value} onclick={() => choose(index)} onpointermove={() => (active = index)}>
+            {#if option.icon}<img class="icon" src={option.icon} alt="" loading="lazy" />{/if}
             <span class="st-option-text"><span class="st-option-label">{option.label}</span></span>
             {#if option.value === value}
               <svg class="st-option-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg>
@@ -248,6 +252,16 @@
     text-overflow: ellipsis;
   }
 
+  .icon {
+    width: 20px;
+    height: 20px;
+    flex-shrink: 0;
+  }
+
+  .trigger .icon {
+    margin-right: 8px;
+  }
+
   .st-chevron {
     transition: transform 160ms var(--ease);
   }
@@ -272,6 +286,7 @@
 
   .list .st-option {
     min-height: 36px;
+    gap: 10px;
   }
 
   .group {
