@@ -143,11 +143,8 @@ main > section:not(.hero, .visit) { padding-top: var(--gap); }
 .hd-brand { display: flex; align-items: center; gap: 8px; padding: 0 8px; }
 .hd-brand img { width: 38px; height: auto; } .hd-brand span { font-size: 20px; font-weight: 600; letter-spacing: -0.03em; }
 .hd-nav { display: flex; flex-direction: column; gap: 2px; }
-.hd-nav > * { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 12px; border: 0; border-radius: 10px; background: none; color: var(--muted); font: inherit; text-align: left; }
-.hd-nav > .is-on { background: var(--surface); color: var(--chalk); font-weight: 600; }
-.hd-nav button { cursor: pointer; } .hd-nav button:hover { color: var(--chalk); }
-.hd-page { display: flex; flex-direction: column; gap: 20px; } .hd-page[hidden] { display: none; }
-.hd-main > .hd-seg--pages { display: none; }
+.hd-nav span { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 12px; border-radius: 10px; color: var(--muted); }
+.hd-nav span.is-on { background: var(--surface); color: var(--chalk); font-weight: 600; }
 .hd-nav svg, .hd-me > svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .hd-me { margin-top: auto; display: flex; align-items: center; gap: 10px; padding: 10px 14px 10px 12px; border-radius: 14px; background: var(--surface); font-size: 14px; }
 .hd-me img { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; } .hd-me b { flex: 1; font-weight: 600; } .hd-me .flame { height: 10px; margin-left: 6px; } .hd-me > svg { color: var(--muted); }
@@ -196,7 +193,7 @@ main > section:not(.hero, .visit) { padding-top: var(--gap); }
 .ring { position: relative; flex: none; width: 168px; }
 .ring svg { display: block; width: 100%; overflow: visible; }
 .ring circle { fill: none; stroke-width: 13; transition: stroke-dasharray 900ms cubic-bezier(.22, 1, .36, 1), stroke-dashoffset 900ms cubic-bezier(.22, 1, .36, 1), opacity 160ms ease; }
-.ring .s-hand { stroke: var(--chalk); } .ring .s-ai { stroke: var(--blue-lit); } .ring .s-test { stroke: var(--test); } .ring .s-away { stroke: url(#hd-hatch); } .day .ring .s-away { stroke: url(#day-hatch); }
+.ring .s-hand { stroke: var(--chalk); } .ring .s-ai { stroke: var(--blue-lit); } .ring .s-test { stroke: var(--test); } .ring .s-away { stroke: url(#hd-hatch); }
 .donut[data-on] circle:not(.is-on) { opacity: .25; }
 .ring p { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; font-size: 13px; line-height: 1.3; color: var(--muted); }
 .ring p b { font-size: 23px; line-height: 1.1; font-weight: 500; letter-spacing: -0.035em; color: var(--chalk); font-variant-numeric: tabular-nums; }
@@ -206,16 +203,6 @@ main > section:not(.hero, .visit) { padding-top: var(--gap); }
 .legend li:last-child { margin-top: 6px; border-top: 1px solid var(--line); border-radius: 0 0 10px 10px; } .legend li:last-child .mono { color: var(--muted); }
 .legend i { width: 12px; height: 12px; border-radius: 3px; } .legend b { font-weight: 500; } .legend small { display: block; font-size: 12px; color: var(--muted); }
 .k-away { box-shadow: inset 0 0 0 1px var(--line-strong); background: repeating-linear-gradient(135deg, var(--hatch) 0 1.5px, transparent 1.5px 4px); }
-/* the Today page: the hour from the section above, as the app draws it (apps/desktop/src/lib/components/Timeline.svelte) */
-.day .ring { width: 200px; }
-.tl__counted { margin-left: 8px; font: 400 13px/1.4 var(--mono); color: var(--blue-lit); }
-.tl__axis { position: relative; height: 20px; margin-inline: 10px; font: 400 12px/1 var(--mono); color: var(--muted); } .tl__axis span { position: absolute; transform: translateX(-50%); }
-.tl__track { position: relative; height: 56px; padding: 0 10px; border-radius: 10px; background: var(--raised); } .tl__lane { position: relative; height: 100%; }
-.tl__lane i { position: absolute; top: 10px; bottom: 10px; display: grid; place-items: center; min-width: 3px; border-radius: 6px; background: var(--blue-lit); color: #fff; font: 400 12px/1 var(--mono); transition: left 160ms ease, width 160ms ease; }
-.tl__lane i.k-away, .tl__rows i.k-away { background: repeating-linear-gradient(135deg, var(--hatch) 0 1.5px, transparent 1.5px 5px); }
-.tl__rail { position: relative; height: 12px; margin: 10px 10px 0; } .tl__rail i { position: absolute; width: 9px; height: 9px; margin-left: -4px; border-radius: 50%; background: var(--blue-lit); }
-.tl__rows li { display: grid; grid-template-columns: 12px 116px minmax(0, 1fr) auto; align-items: center; gap: 14px; min-height: 46px; border-top: 1px solid var(--line-strong); font-size: 14px; }
-.tl__rows i { width: 10px; height: 10px; border-radius: 3px; background: var(--blue-lit); } .tl__rows .mono { font-size: 13px; color: var(--muted); } .tl__rows .is-away { color: var(--muted); }
 /* every day: a square each, bluer for more counted time; days outside the range step back */
 .hd-duo--days { grid-template-columns: minmax(0, 2.2fr) minmax(240px, 1fr); }
 .hd-habits { justify-content: space-between; }
@@ -326,8 +313,8 @@ main > section:not(.hero, .visit) { padding-top: var(--gap); }
 .cell .say::after { left: var(--tail, 70%); margin-left: -10px; }
 .comic.is-live .cell:not(.is-in) { visibility: hidden; }
 
-/* ---- the footer: one line that draws Byte, then the name ---- */
-.line { height: clamp(340px, 62svh, 640px); margin-top: clamp(28px, 4vw, 64px); }
+/* ---- the footer: the blue above crumbles into dots, and in them one line draws Byte, then the name ---- */
+.line { height: clamp(300px, min(66svh, 40vw + 170px), 680px); }
 .line-stage { position: relative; touch-action: pan-y pinch-zoom; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
 .line-stage canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
 .line-stage.line-near { cursor: grab; }
@@ -342,7 +329,7 @@ footer a { display: inline-flex; align-items: center; min-height: 32px; text-dec
   .hd-duo { grid-template-columns: minmax(0, 1fr); } .hd-duo--days { grid-template-columns: minmax(0, 2.2fr) minmax(220px, 1fr); }
   .donut { gap: 40px; } .ring { width: 200px; margin-inline: 12px; } .ring p b { font-size: 28px; }
 }
-@media (max-width: 1100px) { .hd-shell { grid-template-columns: minmax(0, 1fr); } .hd-side { display: none; } .hd-main > .hd-seg--pages { display: inline-flex; align-self: flex-start; } }
+@media (max-width: 1100px) { .hd-shell { grid-template-columns: minmax(0, 1fr); } .hd-side { display: none; } }
 @media (max-width: 1023px) {
   .kinds { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .pitch { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px 40px; }
@@ -375,7 +362,6 @@ footer a { display: inline-flex; align-items: center; min-height: 32px; text-dec
   .donut { flex-direction: column; align-items: stretch; gap: 16px; } .ring { width: 168px; margin-inline: auto; } .legend { flex: none; }
   .cal > span:nth-child(n + 2):nth-child(-n + 11) { display: none; } .cal, .cal > span { gap: 3px; } .hd-habits { display: none; } .ring p b { font-size: 23px; } .hd-field .hd-key { gap: 4px 8px; font-size: 12px; } .hd-field .hd-key i { margin-right: 4px; }
   .hd-bars li { grid-template-columns: 96px minmax(0, 1fr) 56px; gap: 10px; }
-  .tl__rows li { grid-template-columns: 10px 104px minmax(0, 1fr) auto; gap: 10px; } .tl__rows .mono { font-size: 12px; } .tl__axis span:nth-child(even) { display: none; }
   .pit.is-live { height: 820px; } .chips { --s: 14px; gap: 8px; } .chip { padding-block: .72em; } .pit .say { font-size: 16px; padding: 10px 14px 11px; } .tools h2 + p { font-size: 17px; }
   .pit.is-still .chips { padding-right: 0; padding-bottom: 190px; }
   .faq details p { padding-right: 0; }
@@ -421,12 +407,12 @@ footer a { display: inline-flex; align-items: center; min-height: 32px; text-dec
   <section id="hour" aria-labelledby="hour-h">
     <div class="wrap">
       <div class="hour__head"><h2 id="hour-h">Walk Byte through an hour</h2><p class="hour__total" aria-hidden="true"><b>0m</b><span>counted by 14:00</span></p></div>
-      <p class="hour__hint" id="hour-hint">Drag across it to change what happened. The app adds it up.</p>
+      <p class="hour__hint" id="hour-hint">Drag across it to change what happened.</p>
       <div class="hour__stage" aria-hidden="true">
         <p class="say">You're typing. That counts.</p>
         <div class="walker"><img src="img/byte-wave-dark.png" alt="" width="270" height="258"></div>
       </div>
-      <canvas class="strip strip--hour" role="img" aria-label="One hour from 14:00 to 15:00: 24 minutes hands-on, 18 minutes watching the agent with two check-ins, then 18 minutes unattended that don't count"></canvas>
+      <canvas class="strip strip--hour" role="img" aria-label="One hour from 14:00 to 15:00: 18 minutes hands-on, 18 minutes watching the agent with two check-ins, 6 minutes testing, then 18 minutes unattended that don't count"></canvas>
       <p class="sr hour__live" aria-live="polite"></p>
       <div class="marks" aria-hidden="true"><span style="left:0">14:00</span><span style="left:50%">14:30</span><span style="left:100%">15:00</span></div>
       <ul class="kinds">
@@ -439,23 +425,21 @@ footer a { display: inline-flex; align-items: center; min-height: 32px; text-dec
         <li class="kind" data-kind="u"><button type="button"><svg viewBox="0 0 34 26" aria-hidden="true" fill="#85858c"><circle cx="4.0" cy="4" r="1.8"/><circle cx="4.0" cy="22" r="1.8"/><circle cx="12.6" cy="13" r="1.8"/><circle cx="21.2" cy="4" r="1.8"/><circle cx="21.2" cy="22" r="1.8"/><circle cx="29.8" cy="13" r="1.8"/></svg><span>Unattended</span></button>
           <p>You went for that snack and the agent kept building. It shows on your timeline and stays out of your total.</p></li>
       </ul>
-      <p class="hour__more" hidden><a class="link" href="#week">See it in the app</a><button class="link" type="button">Start over</button></p>
+      <p class="hour__more" hidden><button class="link" type="button">Start over</button></p>
     </div>
   </section>
 
-  <section class="week" id="week" aria-labelledby="week-h">
+  <section class="week" aria-labelledby="week-h">
     <div class="wrap">
-      <h2 id="week-h">Then look back at all of it</h2>
+      <h2 id="week-h">Then look back at your whole week</h2>
       <div class="app"><div>
 <div class="hd-shell">
             <div class="hd-side">
               <div class="hd-brand"><img src="img/byte-wave-dark.png" alt=""><span>Hindsight</span></div>
-              <div class="hd-nav"><button type="button" class="is-on" data-page="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Home</button><button type="button" data-page="today"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2v3"/><path d="M16 2v3"/><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M8 13h.01"/><path d="M12 13h.01"/><path d="M16 13h.01"/><path d="M8 17h.01"/><path d="M12 17h.01"/><path d="M16 17h.01"/></svg>Today</button><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 19a5 5 0 0 1-5-5v8"/><path d="M9 20H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H20a2 2 0 0 1 2 2v5"/><circle cx="13" cy="12" r="2"/><circle cx="20" cy="19" r="2"/></svg>Projects</span><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 13H7"/><path d="M19 9h-4"/><path d="M3 3v16a2 2 0 0 0 2 2h16"/><rect x="15" y="5" width="4" height="12" rx="1"/><rect x="7" y="8" width="4" height="9" rx="1"/></svg>Usage</span><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14.66V17a1 1 0 0 1-1 1 2 2 0 0 0-2 2v2"/><path d="M14 14.66V17a1 1 0 0 0 1 1 2 2 0 0 1 2 2v2"/><path d="M17.916 10H19.5A2.5 2.5 0 0 0 22 7.5V5a1 1 0 0 0-1-1h-3"/><path d="M4 22h16"/><path d="M6 9a6 6 0 0 0 12 0V3a1 1 0 0 0-1-1H7a1 1 0 0 0-1 1z"/><path d="M6.084 10H4.5A2.5 2.5 0 0 1 2 7.5V5a1 1 0 0 1 1-1h3"/></svg>Leaderboard</span><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 12h-5"/><path d="M15 8h-5"/><path d="M19 17V5a2 2 0 0 0-2-2H4"/><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"/></svg>Recaps</span><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13.997 4a2 2 0 0 1 1.76 1.05l.486.9A2 2 0 0 0 18.003 7H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h1.997a2 2 0 0 0 1.759-1.048l.489-.904A2 2 0 0 1 10.004 4z"/><circle cx="12" cy="13" r="3"/></svg>Snapshots</span></div>
+              <div class="hd-nav"><span class="is-on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Home</span><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2v3"/><path d="M16 2v3"/><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M8 13h.01"/><path d="M12 13h.01"/><path d="M16 13h.01"/><path d="M8 17h.01"/><path d="M12 17h.01"/><path d="M16 17h.01"/></svg>Today</span><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 19a5 5 0 0 1-5-5v8"/><path d="M9 20H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H20a2 2 0 0 1 2 2v5"/><circle cx="13" cy="12" r="2"/><circle cx="20" cy="19" r="2"/></svg>Projects</span><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 13H7"/><path d="M19 9h-4"/><path d="M3 3v16a2 2 0 0 0 2 2h16"/><rect x="15" y="5" width="4" height="12" rx="1"/><rect x="7" y="8" width="4" height="9" rx="1"/></svg>Usage</span><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14.66V17a1 1 0 0 1-1 1 2 2 0 0 0-2 2v2"/><path d="M14 14.66V17a1 1 0 0 0 1 1 2 2 0 0 1 2 2v2"/><path d="M17.916 10H19.5A2.5 2.5 0 0 0 22 7.5V5a1 1 0 0 0-1-1h-3"/><path d="M4 22h16"/><path d="M6 9a6 6 0 0 0 12 0V3a1 1 0 0 0-1-1H7a1 1 0 0 0-1 1z"/><path d="M6.084 10H4.5A2.5 2.5 0 0 1 2 7.5V5a1 1 0 0 1 1-1h3"/></svg>Leaderboard</span><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 12h-5"/><path d="M15 8h-5"/><path d="M19 17V5a2 2 0 0 0-2-2H4"/><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"/></svg>Recaps</span><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13.997 4a2 2 0 0 1 1.76 1.05l.486.9A2 2 0 0 0 18.003 7H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h1.997a2 2 0 0 0 1.759-1.048l.489-.904A2 2 0 0 1 10.004 4z"/><circle cx="12" cy="13" r="3"/></svg>Snapshots</span></div>
               <div class="hd-me"><img src="img/byte-pfp.png" alt="" width="36" height="36"><b>Byte<svg class="flame" viewBox="18.95 21.83 26.09 40.19" fill="currentColor" aria-hidden="true"><path d="M28.35 21.83C38.22 25.23 45.46 41.27 45.02 49.63A13.04 13.04 0 1 1 19.03 47.59C20.05 37.83 31.9 31.08 28.35 21.83Z"/></svg></b><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915" /><circle cx="12" cy="12" r="3" /></svg></div>
             </div>
             <div class="hd-main">
-              <div class="hd-seg hd-seg--pages" role="group" aria-label="Page"><button type="button" class="is-on" data-page="home">Home</button><button type="button" data-page="today">Today</button></div>
-              <div class="hd-page" id="page-home">
               <div class="hd-head">
                 <div><span class="hd-eyebrow">Sun 15 Nov to today</span><p class="hd-title">Good evening, byte</p></div>
                 <div class="hd-seg" role="group" aria-label="Range"><button type="button" class="is-on" aria-pressed="true">7 days</button><button type="button" aria-pressed="false">30 days</button><button type="button" aria-pressed="false">All time</button></div>
@@ -497,17 +481,6 @@ footer a { display: inline-flex; align-items: center; min-height: 32px; text-dec
                   <p class="hd-card__title hd-card__title--sm">Habits</p>
                   <div class="hd-streak"><svg class="flame" viewBox="18.95 21.83 26.09 40.19" fill="currentColor" aria-hidden="true"><path d="M28.35 21.83C38.22 25.23 45.46 41.27 45.02 49.63A13.04 13.04 0 1 1 19.03 47.59C20.05 37.83 31.9 31.08 28.35 21.83Z"/></svg><b>6</b><span>days in a row</span></div>
                   <dl class="hd-kv"><div><dt>Longest run</dt><dd class="mono">12 days</dd></div><div><dt>Busiest day</dt><dd>Tuesdays</dd></div><div><dt>Typical Tuesday</dt><dd class="mono">1h 58m</dd></div></dl>
-                </div>
-              </div>
-              </div>
-              <div class="hd-page day" id="page-today" hidden>
-                <div><span class="hd-eyebrow">The hour from above</span><p class="hd-title">Today</p></div>
-                <div class="hd-card"><p class="hd-card__title">Time today</p><div class="donut"><div class="ring"><svg viewBox="0 0 120 120" aria-hidden="true"><defs><pattern id="day-hatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="5" height="5" fill="#232326"/><path d="M0 0V5" stroke="#6c6c73" stroke-width="2.2"/></pattern></defs><g transform="rotate(-90 60 60)"><circle class="s-hand" cx="60" cy="60" r="50"/><circle class="s-ai" cx="60" cy="60" r="50"/><circle class="s-test" cx="60" cy="60" r="50"/><circle class="s-away" cx="60" cy="60" r="50"/></g></svg><p><b></b><span>effort</span></p></div>
-                    <ul class="legend"><li><i class="k-hand"></i><span><b>Hands-on</b><small></small></span><span class="mono"></span></li><li><i class="k-ai"></i><span><b>Watching</b><small></small></span><span class="mono"></span></li><li><i class="k-test"></i><span><b>Testing</b><small></small></span><span class="mono"></span></li><li><i class="k-away"></i><span><b>Unattended</b><small></small></span><span class="mono"></span></li></ul></div></div>
-                <div class="hd-card">
-                  <div class="hd-card__head"><p class="hd-card__title">Timeline<span class="tl__counted"></span></p><span class="hd-key"><span><i class="k-ai"></i>Effort</span><span><i class="k-away"></i>Unattended, not counted</span><span><i class="k-ai" style="border-radius:50%"></i>Check-in</span></span></div>
-                  <div aria-hidden="true"><div class="tl__axis"></div><div class="tl__track"><div class="tl__lane"></div></div><div class="tl__rail"></div></div>
-                  <ul class="tl__rows"></ul>
                 </div>
               </div>
             </div>
@@ -955,10 +928,10 @@ const strip = (canvas, kindAt, inks, { press, until = 1, faint = 'rgb(255 255 25
 };
 
 /* ---- the hour: Byte walks it by himself and goes where you point. Drag, and those minutes become the kind you
-   picked. The app's Today page further down is drawn from the same minutes ---- */
+   picked. ---- */
 const hour = {
   // [from, to, kind] in minutes after 14:00: hands-on, watching, testing, unattended. Two check-ins while the agent works
-  was: [[0, 12, 'h'], [12, 21, 'w'], [21, 33, 'h'], [33, 42, 'w'], [42, 60, 'u']], checks: [16, 37], on: [], runs: [], shown: [],
+  was: [[0, 10, 'h'], [10, 19, 'w'], [19, 25, 't'], [25, 33, 'h'], [33, 42, 'w'], [42, 60, 'u']], checks: [14, 37], on: [], runs: [], shown: [],
   set(runs) {
     this.runs = runs;
     // testing counts for 20 minutes of an hour at most, the first ones (docs/content/counting/testing.mdx): past that it's 'o'
@@ -1059,54 +1032,29 @@ hour.set(hour.was);
   cal.addEventListener('pointerover', e => { const i = e.target.dataset.day; if (i === undefined || DAYS[i] === undefined) return; read.innerHTML = `<b>${short(day(+i), { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '')}</b> · ${DAYS[i] ? `${hm(DAYS[i])} counted` : 'Nothing counted'}`; });
   cal.addEventListener('pointerleave', () => { read.textContent = rest; });
 
-  /* a ring of four kinds of time, for each of the two pages */
-  const C = 2 * Math.PI * 50, names = ['Hands-on', 'Watching', 'Testing', 'Unattended'];
-  const ringIn = donut => {
-    const arcs = [...donut.querySelectorAll('circle')], legend = [...donut.querySelectorAll('li')], mid = $('.ring p b', donut), midName = $('.ring p span', donut); let parts = [0, 0, 0, 0], min = 0;
-    const point = k => { donut.toggleAttribute('data-on', k >= 0); arcs.forEach((a, i) => a.classList.toggle('is-on', i === k)); legend.forEach((l, i) => l.classList.toggle('is-on', i === k)); mid.textContent = hm(k < 0 ? min : parts[k]); midName.textContent = k < 0 ? 'effort' : names[k]; };
-    [arcs, legend].forEach(set => set.forEach((el, k) => { el.addEventListener('pointerenter', () => point(k)); el.addEventListener('pointerleave', () => point(-1)); }));
-    return { arcs, show(p) {
-      parts = p; min = p[0] + p[1] + p[2]; const all = min + p[3] || 1; let at = 0;
-      arcs.forEach((a, k) => { const len = p[k] / all * C; a.style.strokeDasharray = `${p[k] ? Math.max(len - 1.6, .5) : 0} ${C}`; a.style.strokeDashoffset = -at; a.style.visibility = p[k] ? '' : 'hidden'; at += len; });
-      legend.forEach((l, k) => { $('small', l).textContent = k < 3 ? `${min ? Math.round(p[k] / min * 100) : 0}% of effort` : 'Not counted'; $('.mono', l).textContent = hm(p[k]); }); point(-1);
-    } };
-  };
-  const ring = ringIn($('#page-home .donut'));
+  /* the ring */
+  const donut = $('.donut', app), arcs = [...donut.querySelectorAll('circle')], legend = [...donut.querySelectorAll('li')], mid = $('.ring p b', donut), midName = $('.ring p span', donut), names = ['Hands-on', 'Watching', 'Testing', 'Unattended'], C = 2 * Math.PI * 50;
+  let now = DATA[0];
+  const ring = d => { const all = d.min + d.parts[3]; let at = 0; arcs.forEach((a, k) => { const len = d.parts[k] / all * C; a.style.strokeDasharray = `${Math.max(len - 1.6, .5)} ${C}`; a.style.strokeDashoffset = -at; at += len; }); };
+  const point = k => { donut.toggleAttribute('data-on', k >= 0); arcs.forEach((a, i) => a.classList.toggle('is-on', i === k)); legend.forEach((l, i) => l.classList.toggle('is-on', i === k)); mid.textContent = hm(k < 0 ? now.min : now.parts[k]); midName.textContent = k < 0 ? 'effort' : names[k]; };
+  [arcs, legend].forEach(set => set.forEach((el, k) => { el.addEventListener('pointerenter', () => point(k)); el.addEventListener('pointerleave', () => point(-1)); }));
 
-  /* the two pages. Change the hour above and the app opens on Today, where that hour is */
-  const pages = $$('[data-page]'), open = name => { pages.forEach(b => { b.classList.toggle('is-on', b.dataset.page === name); b.setAttribute('aria-pressed', b.dataset.page === name); }); for (const n of ['home', 'today']) $(`#page-${n}`).hidden = n !== name; };
-  pages.forEach(b => b.addEventListener('click', () => open(b.dataset.page))); open('home');
-  const dayRing = ringIn($('#page-today .donut')), HOURS = 6, at = m => `${(m / HOURS / .6).toFixed(3)}%`, stamp = m => `${14 + Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
-  $('.tl__axis').innerHTML = Array.from({ length: HOURS + 1 }, (_, i) => `<span style="left:${at(i * 60)}">${14 + i}</span>`).join('');
-  const today = () => {
-    dayRing.show(['h', 'w', 't', 'u'].map(k => hour.sum(k)));
-    // the app's sessions (crates/hindsight-core/src/rollup.rs): counted time less than 10 minutes apart is one block, which hides
-    // what's unattended inside it, and an unattended stretch under 2 minutes isn't drawn
-    const on = []; for (const [a, b, k] of hour.shown) if ('hwt'.includes(k)) { const g = on.at(-1); if (g && a - g.b < 10) { g.b = b; g.min += b - a; } else on.push({ a, b, min: b - a, on: true }); }
-    const off = hour.shown.filter(([a, b, k]) => k === 'u' && b - a >= 2 && !on.some(g => g.a < a && b < g.b)).map(([a, b]) => ({ a, b, min: b - a }));
-    const all = [...on, ...off].sort((p, q) => p.a - q.a), prompts = g => hour.runs.filter(([a, , k], i) => k === 'w' && a >= g.a && a < g.b && !'wu'.includes(hour.runs[i - 1]?.[2] ?? 'h')).length;
-    $('.tl__counted').textContent = `${hm(hour.sum('hwt'))} counted`;
-    $('.tl__lane').innerHTML = all.map(g => `<i class="${g.on ? '' : 'k-away'}" style="left:${at(g.a)};width:calc(${at(g.b - g.a)} - 2px)">${g.on && g.b - g.a > 25 ? hm(g.min) : ''}</i>`).join('');
-    $('.tl__rail').innerHTML = hour.checks.filter(m => hour.at(m, hour.runs) === 'w').map(m => `<i style="left:${at(m)}"></i>`).join('');
-    $('.tl__rows').innerHTML = all.map(g => { const n = prompts(g); return `<li class="${g.on ? '' : 'is-away'}"><i class="${g.on ? '' : 'k-away'}"></i><span class="mono">${stamp(g.a)}–${stamp(g.b)}</span><span>${!g.on ? 'Unattended' : n ? `${n} prompt${n > 1 ? 's' : ''}` : 'At the computer'}</span><span class="mono">${hm(g.min)}</span></li>`; }).reverse().join('');
-  };
-  today(); hour.on.push(() => { today(); if (hour.changed) open('today'); });
-
-  const total = $('.hd-total__value', app), rows = $$('.hd-bars li'), facts = $$('.hd-facts > div'), tabs = $$('#page-home .hd-seg button'), split = $$('.hd-field .hd-split > span'), key = $$('.hd-field .hd-key b');
+  const total = $('.hd-total__value', app), rows = $$('.hd-bars li'), facts = $$('.hd-facts > div'), tabs = $$('.hd-seg button'), split = $$('.hd-field .hd-split > span'), key = $$('.hd-field .hd-key b');
   let shown = 0, turn = 0;
   const count = (from, to) => { const mine = ++turn, t0 = performance.now(), go = t => { if (mine !== turn) return; const p = reduced ? 1 : clamp((t - t0) / 1100, 0, 1); total.textContent = hm(from + (to - from) * (1 - (1 - p) ** 4)); if (p < 1) requestAnimationFrame(go); }; go(t0); };
   const show = (i, from = shown) => {
     const d = DATA[i]; tabs.forEach((b, k) => { b.classList.toggle('is-on', k === i); b.setAttribute('aria-pressed', k === i); });
     count(from, d.min); shown = d.min; $('.hd-eyebrow', app).textContent = d.when; $('.hd-total__label', app).textContent = i === 2 ? 'Effort, all time' : `Effort, ${d.label}`;
-    ring.show(d.parts); $('.active', app).textContent = d.active; squares.forEach((s, k) => s.classList.toggle('out', k < d.from));
+    now = d; ring(d); point(-1); $('.active', app).textContent = d.active; squares.forEach((s, k) => s.classList.toggle('out', k < d.from));
     split.forEach((s, k) => { s.style.flexGrow = d.parts[k]; key[k].textContent = `${d.pct[k]}%`; });
+    legend.forEach((l, k) => { $('small', l).textContent = k < 3 ? `${d.pct[k]}% of effort` : 'Not counted'; $('.mono', l).textContent = hm(d.parts[k]); });
     facts.forEach((el, k) => { $('.hd-fact', el).textContent = d.facts[k][0]; $('.hd-fact-sub', el).textContent = d.facts[k][1]; });
     rows.forEach((el, k) => { const r = d.rows[k], bar = $('.bar', el); $('b', el).textContent = r.name; $('small', el).textContent = `${Math.round(r.parts[0] / r.min * 100)}% hands-on`; $('.dur', el).textContent = hm(r.min); bar.style.width = `${r.min / d.rows[0].min * 100}%`; r.parts.forEach((v, j) => { bar.children[j].style.flexGrow = v; bar.children[j].classList.toggle('is-none', !v); }); });
   };
   tabs.forEach((b, i) => b.addEventListener('click', () => show(i)));
   show(0, DATA[0].min);
   if (reduced) return;
-  app.classList.add('is-waiting', 'is-live'); ring.arcs.forEach(a => { a.style.strokeDasharray = `0 ${C}`; a.style.strokeDashoffset = 0; });
+  app.classList.add('is-waiting', 'is-live'); arcs.forEach(a => { a.style.strokeDasharray = `0 ${C}`; a.style.strokeDashoffset = 0; });
   new IntersectionObserver((es, o) => { if (es.at(-1).isIntersecting) { o.disconnect(); app.classList.remove('is-waiting'); show(0, 0); setTimeout(checkIns, 1800); } }, { threshold: .2 }).observe(app);
 
   /* the check-in: Byte pops up in the corner, asks, gets his answer and goes */
@@ -1509,9 +1457,7 @@ const heap = () => {
     const parts = ['hour', 'week', 'tools', 'secret', 'faq'], rushed = parts.filter(p => (looks.get(p)?.ms ?? 0) < 900).length;
     if (rushed > 2) add(6, looks.get('hero')?.t + 1 || t0 + 1, 'zoom', 'Then you scrolled. Fast', 'I got whiplash');
     const saw = (p, kind, line, more, rest) => { const q = looks.get(p); if (q && q.ms >= 900) add(Math.min(5, q.ms / 6000), q.t, kind, line, more, rest); };
-    if (hour.changed) add(8.5, looks.get('hour')?.t ?? t0 + 1, 'hour', `You changed your mind about ${hour.changed === 1 ? 'a minute' : `${hour.changed} minutes`}`, 'I moved every dot myself');
-    else saw('hour', 'hour', 'Here you learned what counts', "Snacks don't. I checked");
-    saw('week', 'week', 'You looked at my stats. Thanks', 'I worked hard on those bars'); saw('faq', 'faq', 'You had questions', 'I had answers');
+    saw('hour', 'hour', 'Here you learned what counts', "Snacks don't. I checked"); saw('week', 'week', 'You looked at my stats. Thanks', 'I worked hard on those bars'); saw('faq', 'faq', 'You had questions', 'I had answers');
     if (!thrown.length) saw('tools', 'tools', '30 tools and you threw none. Phew', 'I saw you think about it', { chips: ['Cursor', 'VS Code', 'Claude Code'] });
     add(-1, now - 2, 'speech', 'I had a whole speech ready', 'It had jokes in it'); add(-2, now - 1, 'poke', 'I waved. You waved back, I think', 'It tickles', { n: 1 });
     const best = all.sort((a, b) => b.rank - a.rank).slice(0, 2).sort((a, b) => a.t - b.t);
@@ -1596,7 +1542,8 @@ const heap = () => {
   });
 })();
 
-/* ---- the footer: one line draws Byte, lets go and writes the name. It's a heavy string: take hold of it and pull ---- */
+/* ---- the footer: one line draws Byte, lets go and writes the name. It's a heavy string: take hold of it and pull.
+   The line is painted small and out of sight, then read back as dots lit like Byte in the header ---- */
 // Byte's line. One heavy string draws him, then writes the name. Only a real pull moves it; a click swaps the two.
 function drawLine(stage) {
 const { PI, abs, atan2, ceil, cos, exp, hypot, max, min, random, round, sign, sin, sqrt } = Math, F = (n) => new Float32Array(n), on = (type, fn, o) => stage.addEventListener(type, fn, o);
@@ -1724,21 +1671,34 @@ function string(n = KNOTS) {
 }
 
 const CHEV = [[[82.6, 95.6], [104.5, 106], [83.1, 116.1]], [[188.6, 95.6], [166.7, 106], [188.1, 116.1]]]; // > and <
-const INK = '#f1f1f2', DULL = '#8f8f8f', TOUCH = '#5b84ff', still = matchMedia('(prefers-reduced-motion: reduce)');
-const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d'); if (!ctx) return;
+const INK = '#f00', DULL = '#0f0', TOUCH = '#00f', still = matchMedia('(prefers-reduced-motion: reduce)');
+const blue = document.createElement('canvas'), canvas = document.createElement('canvas'), screen = canvas.getContext('2d'), mask = document.createElement('canvas'), ctx = mask.getContext('2d', { willReadFrequently: true }); if (!screen || !ctx) return;
+const bins = newBins(), lamp = { x: 0, y: 0, to: null }; let cell = 4, cols = 0, rows = 0, cov = F(0), dull = F(0), lit = F(0);
 const x = F(ALL + 2), y = F(ALL + 2), w = F(ALL + 2), far = F(ALL + 2), peak = F(KNOTS), left = F(ALL * 2), right = F(ALL * 2), heat = F(KNOTS).fill(-.4), rope = string();
 const press = (v) => 1 + .03 * sin(v * .021 + 1) + .018 * sin(v * .053 + 4); // the hand presses unevenly, slowly
 const BYTE = 0;
 let W = 0, H = 0, base = 0, thick = 0, D = [], A; // D: both drawings. A: Byte. base: the ground.
 
 function layout() {
-  W = stage.clientWidth; H = stage.clientHeight; const dpr = min(2, devicePixelRatio || 1), n = name(), side = clamp(W * .05, 20, 72), k = min((W - 2 * side) / n.wide, (H - 24) / 128), x0 = (W - n.wide * k) / 2;
-  canvas.width = round(W * dpr); canvas.height = round(H * dpr); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.lineJoin = ctx.lineCap = 'round';
+  W = stage.clientWidth; H = stage.clientHeight; const n = name(), side = clamp(W * .05, 20, 72), k = min((W - 2 * side) / n.wide, (H - 24) / 128), x0 = (W - n.wide * k) / 2;
   base = H - 30 * k - 6; const s = min((base - H * .1) / 132, (W - 16) / 238); // all of him fits, whiskers too
   A = { ...layDown(byte(), ([a, b]) => [W / 2 + (a - 136.5) * s, base + (b - 153) * s], W, base), s, thick: 6.5 * s, eye: s, look: [7 * s, 4.5 * s] };
   D = [A, { ...layDown(n, ([a, b]) => [x0 + (a + 2) * k, base - b * k], W, base), s: k, thick: min(8 * s, 9.6 * k), eye: k * .92, look: [3.4 * k, 2.4 * k] }];
   rope.tie(D[mode].ties);
+  // about four dots across the line. A pixel of the small painting is a dot, and its smoothed edge says how much of it is covered
+  const d = dpr(); cell = clamp(A.thick / 4.4, 2.2, 6); cols = ceil(W / cell); rows = ceil(H / cell); [cov, dull, lit] = [0, 0, 0].map(() => F(cols * rows));
+  mask.width = cols; mask.height = rows; ctx.setTransform(1 / cell, 0, 0, 1 / cell, 0, 0); ctx.lineJoin = ctx.lineCap = 'round';
+  for (const c of [blue, canvas]) { c.width = round(W * d); c.height = round(H * d); }
+  screen.setTransform(d, 0, 0, d, 0, 0); screen.lineCap = 'round'; if (!lamp.x) [lamp.x, lamp.y] = rest();
+  // the blue section above comes apart: dots that touch at the top and shrink on the way down, less so in the middle where his ears are
+  const b = blue.getContext('2d'); b.setTransform(d, 0, 0, d, 0, 0); b.fillStyle = '#1a4be0'; b.beginPath();
+  for (let q = 0; q < rows; q++) for (let i = 0; i < cols; i++) {
+    const X = (i + .5) * cell, Y = (q + .5) * cell, side = abs(X / W * 2 - 1), f = 1 - Y / (H * (.2 + .2 * side * side)), r = (f + (BAYER[(q & 7) * 8 + (i & 7)] - .5) * .3) * .74 * cell; if (f < 0 || r < cell * .1) continue;
+    b.moveTo(X + r, Y); b.arc(X, Y, r, 0, PI * 2);
+  }
+  b.fill();
 }
+const rest = () => [W / 2 - 70 * A.s, base - 190 * A.s]; // where the light hangs when nobody holds it
 
 const DRAW = 3, STAY = [7, 5]; // seconds
 let t = -.35, mode = BYTE, change = null, last = 0, raf = 0, seen = false, begun = false, idle = 0, auto = true, again = false;
@@ -1769,6 +1729,7 @@ function step(dt) {
   if (change) changing(dt); else if (t > DRAW + .6 && (again || (auto && t > DRAW + .5 + STAY[BYTE] && idle > STAY[mode]))) swap();
   const awake = t > DRAW + .4 && (!change || change.awake);
   blink -= dt; if (blink < 0) blink = 2.8 + random() * 4.6; laugh -= dt;
+  { const [a, b] = lamp.to ?? rest(), k = 1 - exp(-dt * 5); lamp.x += (a + (lamp.to ? 0 : sin(t * .5) * 60 * A.s) - lamp.x) * k; lamp.y += (b - lamp.y) * k; }
   const pull = hold ? hypot(hold.x, hold.y) : 0; wide += ((grip && pull > 120 && wince < 0 ? 1.2 : 1) - wide) * (1 - exp(-dt * 16));
   for (let i = 0; i < 2; i++) { // left, right
     const squeeze = mode === BYTE && (laugh > 0 || (wince === i && pull > 22)); if (squeeze) tight[i] = 1; else if (open[i] > .3) tight[i] = 0;
@@ -1849,11 +1810,31 @@ function eye(L) {
   ctx.fillStyle = INK; ctx.fill();
 }
 function draw() {
-  pose(); const d = D[mode]; ctx.clearRect(0, 0, W, H);
+  pose(); const d = D[mode]; ctx.clearRect(0, 0, W + cell, H + cell);
   const eyed = (i) => d.kind[i] === EYE && (i < FROM.l3 ? open[1] > .02 && !tight[1] : open[0] > .02 && !tight[0]);
   ink(INK, (i) => d.kind[i] !== GREY && !eyed(i)); ink(DULL, (i) => d.kind[i] === GREY); eye(true); eye(false);
   for (let i = 0, from = 0, top = 0; i <= KNOTS; i++) { if (i < KNOTS && heat[i] > 0) top = max(top, heat[i]); else { peak.fill(top, from, i + 1); from = i + 1; top = 0; } }
   ink(TOUCH, (i) => d.kind[i] !== EYE && d.kind[i] !== GREY && knot(heat, i) > 0, (i) => (i >= ALL ? 1 : sqrt(clamp((peak[i / STEP | 0] || peak[ceil(i / STEP)]) * 7))), .4, true); // shorter, then thinner
+  dots();
+}
+function dots() {
+  const px = ctx.getImageData(0, 0, cols, rows).data, far2 = max(330 * A.s, W * .5) ** 2; bins.forEach((b) => { b.length = 0; });
+  for (let k = 0, p = 0; k < cov.length; k++, p += 4) {
+    const a = px[p + 3] / 255; if (!a) { cov[k] = dull[k] = lit[k] = 0; continue; }
+    dull[k] = px[p + 1] / 255 * a; lit[k] = px[p + 2] / 255 * a; cov[k] = a;
+  }
+  screen.clearRect(0, 0, W, H); screen.fillStyle = '#0e0e0f';
+  for (let q = 0, k = 0; q < rows; q++) for (let i = 0, from = -1; i < cols; i++, k++) {
+    const c = cov[k], in_ = c > .3; if (in_ && from < 0) from = i; if (from >= 0 && (!in_ || i === cols - 1)) { screen.fillRect(from * cell, q * cell, (i - from + (in_ ? 1 : 0)) * cell, cell); from = -1; } // no blue shows between the line's own dots
+    if (!in_) continue;
+    const X = (i + .5) * cell, Y = (q + .5) * cell, bay = BAYER[(q & 7) * 8 + (i & 7)] - .5, dx = lamp.x - X, dy = lamp.y - Y, l2 = dx * dx + dy * dy; let n = 0, v = 0;
+    const nx = ((cov[k - 1] || 0) - (cov[k + 1] || 0)) * 1.1, ny = ((cov[k - cols] || 0) - (cov[k + cols] || 0)) * 1.1, dz = 105 * A.s;
+    const light = max(0, (nx * dx + ny * dy + dz) / sqrt(l2 + dz * dz) / hypot(nx, ny, 1)), g = (dull[k] > c / 2 ? .3 : 1) * (.42 + .95 * light / (1 + l2 / far2)) + bay * .36;
+    if (lit[k] > c / 2) { n = 1; v = 1; } else if (g > .5) { n = 2; v = .8 + (g - .5) * .4; } else { n = 1; v = .58 + max(0, g) * .5; }
+    v *= min(1, c * 1.3);
+    const z = min(SIZES, round(v * SIZES)); if (z > 0) bins[n * SIZES + z - 1].push(X, Y);
+  }
+  drawBins(screen, bins, cell);
 }
 function frame(now) { raf = 0; const dt = clamp((now - last) / 1000 || 0, 0, .034); last = now; if (still.matches) for (let i = 0; i < KNOTS; i++) heat[i] = max(-.4, heat[i] - dt / 10); else step(dt); draw(); wake(); }
 const wake = () => { if (!raf && begun && seen && !document.hidden && (!still.matches || grip || heat.some((h) => h > 0))) raf = requestAnimationFrame(frame); };
@@ -1908,14 +1889,15 @@ on('pointerup', up); on('pointercancel', up); on('pointerleave', () => { if (gri
 on('mousedown', (e) => e.preventDefault()); // a pull selects no text
 on('contextmenu', (e) => { if (grip) e.preventDefault(); });
 on('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (begun && !e.repeat) next(); } });
-addEventListener('pointermove', (e) => { if (seen && e.pointerType === 'mouse' || grip) { const p = spot(e); want[0] = clamp((p[0] - W / 2) / (W * .4), -1, 1); want[1] = clamp((p[1] - base + 47 * A.s) / (H * .5), -1, 1); } }, { passive: true }); // he looks at it from anywhere
+addEventListener('pointermove', (e) => { if (seen && e.pointerType === 'mouse' || grip) { const p = spot(e); if (e.pointerType === 'mouse') lamp.to = p; want[0] = clamp((p[0] - W / 2) / (W * .4), -1, 1); want[1] = clamp((p[1] - base + 47 * A.s) / (H * .5), -1, 1); } }, { passive: true }); // he looks at it from anywhere
 
 const settle = () => { if (!begun) return; if (still.matches) { t = 99; open[0] = open[1] = 1; look[1] = 0; whole(); if (change) { mode = 1 - change.from; change = null; rope.tie(D[mode].ties); } rope.rest(null); } last = performance.now(); draw(); wake(); };
 new IntersectionObserver(([e]) => { seen = e.isIntersecting; if (!begun && e.intersectionRatio >= .4) { begun = true; settle(); } last = performance.now(); wake(); }, { threshold: [0, .4] }).observe(stage); // he waits to be seen
 document.addEventListener('visibilitychange', () => { last = performance.now(); wake(); }); still.addEventListener('change', settle);
 new ResizeObserver(() => { if (stage.clientWidth !== W || stage.clientHeight !== H) { layout(); if (begun) draw(); } }).observe(stage);
-stage.classList.add('line-stage'); stage.tabIndex = 0; stage.setAttribute('role', 'button'); stage.setAttribute('aria-label', 'Byte, a white cat, drawn in one thick line. Press to see it write the name Hindsight, and again for Byte.');
-layout(); stage.append(canvas);
+stage.classList.add('line-stage'); stage.tabIndex = 0; stage.setAttribute('role', 'button'); stage.setAttribute('aria-label', 'Byte, a white cat, drawn in one line of dots. Press to see it write the name Hindsight, and again for Byte.');
+onZoom(() => { layout(); if (begun) draw(); });
+layout(); stage.append(blue, canvas);
 }
 drawLine($('.line'));
 </script>
