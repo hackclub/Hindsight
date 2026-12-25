@@ -103,7 +103,7 @@ html[data-in] .if-out, html:not([data-in]) .if-in { display: none; }
 .pitch p { max-width: 46ch; font-size: 18px; color: #cfcfd3; }
 .go { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 22px; }
 
-main > section:not(.hero, .end) { padding-top: var(--gap); }
+main > section:not(.hero, .visit) { padding-top: var(--gap); }
 
 /* ---- an hour ---- */
 .hour__head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 40px; }
@@ -306,12 +306,28 @@ main > section:not(.hero, .end) { padding-top: var(--gap); }
 .faq details[open] summary svg { transform: rotate(-45deg); }
 .faq details p { padding: 0 48px 24px 0; max-width: 62ch; color: #cfcfd3; }
 
-/* ---- the end: one line that draws Byte and then the name, and what you did here ---- */
-.end { margin-top: var(--gap); }
-.end__stage { position: relative; height: clamp(340px, 62svh, 640px); }
-.end__text { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); align-items: start; gap: 28px clamp(40px, 6vw, 96px); padding-top: clamp(28px, 4vw, 56px); padding-bottom: clamp(40px, 6vw, 88px); }
-.end__text h2 { max-width: 30ch; min-height: 2lh; font-size: clamp(32px, 3.5vw, 64px); }   /* room for a second line, so a pull never moves the page */
-.end .go { align-items: center; gap: 14px 24px; margin-top: 0; } .end .go span { color: var(--muted); }
+/* ---- the close: your visit, as a comic ---- */
+.visit { margin-top: var(--gap); background: var(--blue); color: #fff; overflow: hidden; overflow: clip; }
+.visit > .wrap { padding-block: clamp(48px, 5vw, 100px) clamp(48px, 5vw, 96px); }
+.visit h2 { font-family: var(--marker); font-weight: 700; letter-spacing: -0.02em; font-size: clamp(42px, 5vw, 104px); font-variant-numeric: tabular-nums; }
+.visit__end { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 24px 48px; margin-top: clamp(28px, 2.6vw, 48px); }
+.visit__line { font-size: 20px; } .visit__line b { font: 700 1.12em/1 var(--marker); }
+.visit__end .go { margin: 0; align-items: center; gap: 14px 24px; } .visit :focus-visible { outline-color: #fff; }
+.comic { list-style: none; margin: clamp(26px, 2.6vw, 48px) 0 0; padding: 0; display: grid; grid-template-columns: 1fr 1.16fr 1.08fr 1.02fr; gap: 0; }
+.cell { position: relative; min-width: 0; height: clamp(336px, 24.4vw, 540px); cursor: pointer; --a: 0px; --b: 0px; --c: 0px; --d: 0px; margin-inline: -1px; }
+/* the gutters lean, one this way, the next that way */
+.cell__art { position: absolute; inset: 0; background: var(--bg); overflow: hidden; clip-path: polygon(var(--a) 0, calc(100% - var(--b)) 0, calc(100% - var(--c)) 100%, var(--d) 100%); contain: strict; }
+.cell:nth-child(1) { --b: 0px; --c: 22px; } .cell:nth-child(2) { --a: 14px; --d: -8px; --b: 24px; --c: 2px; } .cell:nth-child(3) { --a: -10px; --d: 12px; --b: 2px; --c: 22px; } .cell:nth-child(4) { --a: 12px; --d: -8px; }
+.cell__art canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.cell:nth-child(even) .cell__art { background: #0d1a4d; }
+.cell__time { position: absolute; left: 26px; top: 16px; font: 700 19px/1 var(--marker); color: var(--chalk); font-variant-numeric: tabular-nums; }
+.cell .chip { font-size: clamp(17px, 1.3vw, 26px); position: absolute; left: 0; top: 0; margin: 0; will-change: transform; pointer-events: none; }
+.cell .say { position: absolute; right: 20px; bottom: 60%; width: max-content; max-width: calc(100% - 44px); font-size: clamp(18px, 1.3vw, 25px); text-wrap: balance; transform-origin: 70% 100%; pointer-events: none; }
+.cell .say::after { left: var(--tail, 70%); margin-left: -10px; }
+.comic.is-live .cell:not(.is-in) { visibility: hidden; }
+
+/* ---- the footer: one line that draws Byte, then the name ---- */
+.line { height: clamp(340px, 62svh, 640px); margin-top: clamp(28px, 4vw, 64px); }
 .line-stage { position: relative; touch-action: pan-y pinch-zoom; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
 .line-stage canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
 .line-stage.line-near { cursor: grab; }
@@ -337,14 +353,15 @@ footer a { display: inline-flex; align-items: center; min-height: 32px; text-dec
   .gate__guard { position: relative; left: auto; bottom: auto; transform: none; justify-self: end; width: 148px; margin: 22px 8px 0 0; } .gate .say { max-width: calc(100vw - 2 * var(--gut) - 172px); font-size: 16px; padding: 10px 14px 11px; right: 100%; top: 6%; }
   .gate pre { margin-left: 0; font-size: 13px; } .gate__dots { min-height: 84px; flex: none; height: 130px; }
 }
-@media (max-width: 860px) {
+@media (max-width: 960px) {
+  .comic { grid-template-columns: 1fr 1.1fr; row-gap: 12px; } .cell:nth-child(even) { --b: 0px; --c: 0px; } .cell:nth-child(3) { --a: 0px; --d: 0px; } .cell { height: 380px; }
 }
 @media (max-width: 767px) {
   .hero { min-height: 100svh; }
   .top .wrap { min-height: 68px; gap: 18px; } .top .brand { margin-right: 0; } .top .wide { display: none; }
   .field { min-height: 400px; }
   .field .say { font-size: 16px; padding: 10px 14px 11px; }
-  .pitch, .secret__top, .faq, .end__text { grid-template-columns: minmax(0, 1fr); }
+  .pitch, .secret__top, .faq { grid-template-columns: minmax(0, 1fr); }
   .pitch { padding-block: 28px 32px; gap: 14px; } .pitch p { font-size: 17px; }
   .go .btn { flex: 1 1 auto; }
   .hour__stage { height: 196px; } .walker { width: 104px; margin-left: -52px; bottom: -11px; } .hour__stage .say { bottom: 106px; max-width: 230px; font-size: 16px; }
@@ -362,6 +379,7 @@ footer a { display: inline-flex; align-items: center; min-height: 32px; text-dec
   .pit.is-live { height: 820px; } .chips { --s: 14px; gap: 8px; } .chip { padding-block: .72em; } .pit .say { font-size: 16px; padding: 10px 14px 11px; } .tools h2 + p { font-size: 17px; }
   .pit.is-still .chips { padding-right: 0; padding-bottom: 190px; }
   .faq details p { padding-right: 0; }
+  .comic, .comic .cell:nth-child(n) { --a: 0px; --b: 0px; --c: 0px; --d: 0px; } .comic { grid-template-columns: minmax(0, 1fr); } .cell { height: 256px; } .cell .say { font-size: 17px; padding: 10px 14px 11px; right: 12px; max-width: calc(100% - 96px); } .cell__time { left: 18px; } .visit__line { font-size: 18px; }
 }
 @media (max-width: 399px) { .gate pre { font-size: 11.5px; } }
 @media (max-width: 359px) { .hd-bars li { grid-template-columns: 88px minmax(0, 1fr) 54px; gap: 8px; } .hd-bars .dur { font-size: 12px; } .top .wrap { gap: 12px; } html[data-in] .top a:not(.brand, .last) { display: none; } .top .brand { font-size: 20px; } .top .brand img { width: 34px; } }
@@ -584,17 +602,26 @@ footer a { display: inline-flex; align-items: center; min-height: 32px; text-dec
     </div>
   </section>
 
-  <!-- THE END: one line draws Byte, then writes the name. Under it, what you did on this page -->
-  <section class="end" aria-labelledby="end-h">
-    <div class="end__stage"></div>
-    <div class="wrap end__text">
-      <h2 id="end-h">Let Byte keep your time</h2>
-      <div class="go"><a class="btn btn--blue" href="https://github.com/hackclub/Hindsight/releases">Download the beta</a><span>Free for Windows, macOS and Linux</span></div>
+  <!-- THE CLOSE: this very visit, as a comic. What you did is kept in this page's memory only and sent nowhere -->
+  <section class="visit" aria-labelledby="visit-h">
+    <div class="wrap">
+      <h2 id="visit-h">Your time here, in hindsight</h2>
+      <ol class="comic">
+        <li class="cell"><div class="cell__art"><canvas></canvas><canvas></canvas><span class="cell__time"></span></div><p class="say">You walked in</p></li>
+        <li class="cell"><div class="cell__art"><canvas></canvas><canvas></canvas><span class="cell__time"></span></div><p class="say">Here you learned what counts</p></li>
+        <li class="cell"><div class="cell__art"><canvas></canvas><canvas></canvas><span class="cell__time"></span></div><p class="say">You looked at my stats. Thanks</p></li>
+        <li class="cell"><div class="cell__art"><canvas></canvas><canvas></canvas><span class="cell__time"></span></div><p class="say">To be continued in your editor</p></li>
+      </ol>
+      <div class="visit__end">
+        <p class="visit__line">You could have coded <b>a console.log</b>. Byte would have counted that, too.</p>
+        <div class="go"><a class="btn btn--chalk" href="https://github.com/hackclub/Hindsight/releases">Download the beta</a><span>Free for Windows, macOS and Linux</span></div>
+      </div>
     </div>
   </section>
 </main>
 
 <footer>
+<div class="line"></div>
 <div class="wrap legal">
   <span>&copy; 2026 Hindsight</span>
   <nav aria-label="Footer"><a href="/docs">Docs</a><a href="https://github.com/hackclub/Hindsight">GitHub</a><a href="https://github.com/hackclub/Hindsight/blob/main/LICENSE">AGPLv3 licence</a></nav>
@@ -610,7 +637,9 @@ const words = s => { s = Math.round(s); const m = Math.floor(s / 60); return m ?
 const dpr = () => Math.min(2, devicePixelRatio || 1);
 // zooming changes how many pixels a canvas needs, often without changing its size
 const zoomed = [], onZoom = fn => zoomed.push(fn);
-(function watch() { matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener('change', () => { zoomed.forEach(fn => fn()); watch(); }, { once: true }); })();
+let ratio = devicePixelRatio; const rezoom = () => { if (devicePixelRatio === ratio) return; ratio = devicePixelRatio; zoomed.forEach(fn => fn()); };
+(function watch() { matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener('change', () => { rezoom(); watch(); }, { once: true }); })();
+addEventListener('resize', rezoom);   // the query above misses some zoom levels, this doesn't
 ['wave', 'happy', 'dumb', 'agent', 'nerd'].forEach(m => { new Image().src = `img/byte-${m}-dark.png`; });
 
 /* ---- the visit: is anyone there? Kept as runs of counted and uncounted time ----
@@ -634,10 +663,24 @@ document.addEventListener('visibilitychange', () => {
   document.title = document.hidden ? `Waiting at ${clock(Math.floor(visit.sum(true)))} · Hindsight` : 'Hindsight';
 });
 setInterval(() => { if (performance.now() - visit.last > visit.limit) visit.set(false); }, 200);
-/* what you did here, for the end of the page */
-const tally = { thrown: 0, ow: 0, prompts: 0, pulled: '' };
+/* what you did here, for the comic at the end: which parts you looked at and for how long, and what you did to Byte.
+   It lives in this page's memory and goes nowhere */
+const tape = {
+  notes: [], looks: new Map(), now: null, since: 0,
+  note(kind, what) { if (this.notes.length < 200) this.notes.push({ t: performance.now(), kind, what }); },
+  look(name) {
+    const t = performance.now(), old = this.looks.get(this.now); if (old) old.ms += t - this.since;
+    this.now = name; this.since = t; if (name && !this.looks.has(name)) this.looks.set(name, { t, ms: 0 });
+  },
+};
+{
+  // the part in the middle of the window is the one you're looking at
+  const parts = new Map([['hero', '.hero'], ['hour', '#hour'], ['week', '.week'], ['tools', '.tools'], ['secret', '.secret'], ['faq', '#faq'], ['visit', '.visit']].map(([n, q]) => [$(`main > ${q}`), n]));
+  const io = new IntersectionObserver(es => { const e = es.findLast(e => e.isIntersecting); if (e) tape.look(parts.get(e.target)); }, { rootMargin: '-50% 0px -50% 0px' });
+  parts.forEach((_, e) => io.observe(e));
+}
 
-/* ---- Byte in dots ---- */
+/* ---- Byte in dots, for the header ---- */
 const SW = 270, SH = 258;
 // deep and lit blue, chalk, then the colours in Byte's own drawing
 const INKS = ['#25376f', '#5b84ff', '#f1f1f2', '#ffe52e', '#9fd3dc'], SIZES = 7;
@@ -863,7 +906,7 @@ const drawBins = (ctx, bins, cell, inks = INKS) => bins.forEach((b, j) => {
   const onByte = (x, y) => { const q = (y - at.y) / at.s, p = (x - at.x) / at.s; return p > 52 && p < 218 && q > 20 && q < 222; };
   box.addEventListener('click', e => {
     const r = box.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top; if (!started || reduced) return;
-    if (onByte(x, y)) { kick(x, y, 210 * at.s, 34); mood = 'happy'; petted = performance.now() + 1800; } else show(order[(order.indexOf(scene) + 1) % order.length]);
+    if (onByte(x, y)) { kick(x, y, 210 * at.s, 34); mood = 'happy'; petted = performance.now() + 1800; tape.note('poke'); } else show(order[(order.indexOf(scene) + 1) % order.length]);
   });
 
   const frame = now => {
@@ -1085,7 +1128,7 @@ hour.set(hour.was);
 })();
 
 /* A Byte in dots for anywhere else on the page: put his feet somewhere, give him something to look at. */
-const dotByte = first => {
+const dotByte = (first, inks) => {
   const me = { mood: first, until: 0, up: 0, vy: 0, busy: false }, at = { x: 0, y: 0, s: 1 }, lamp = { x: 0, y: 0 }, turn = { x: 0, y: 0 }, eyes = { next: 2000 }, bins = newBins();
   let dots = [], cell = 4, last = 0;
   me.stand = (x, y, s, c) => {   // the middle of his feet, his size, how far apart the dots are
@@ -1096,6 +1139,7 @@ const dotByte = first => {
   me.jump = (v = 7) => { if (!me.up && !reduced) me.vy = v; };
   me.push = (x, y, r, f) => { for (const o of dots) { const dx = o.x - x, dy = o.y - y, d = Math.hypot(dx, dy) || 1; if (d < r) { const g = f * (1 - d / r) * (.5 + o.r); o.vx += dx / d * g; o.vy += dy / d * g; } } };
   me.has = (x, y) => { const p = (x - at.x) / at.s, q = (y - at.y) / at.s; return p > 48 && p < 222 && q > 10 && q < 222; };
+  me.solid = (x, y) => { const f = faceFor(me.mood), p = (x - at.x) / at.s, q = (y - at.y + me.up) / at.s; return !!f && p > 0 && p < SW && q > 0 && q < SH && f.body[(q | 0) * SW + (p | 0)] === 1; };
   me.draw = (ctx, now, look, touch) => {   // look: where the lamp hangs, touch: what pushes his dots aside
     const f = faceFor(me.mood); if (!f) return; const dt = Math.min(2.2, (now - (last || now)) / 16.7) || 1; last = now;
     if (me.vy || me.up) { me.up += me.vy * dt; me.vy -= .62 * dt; if (me.up <= 0) { me.up = 0; me.vy = 0; } }
@@ -1114,7 +1158,7 @@ const dotByte = first => {
       }
       if (o.size > .06) bins[o.ink * SIZES + Math.min(SIZES - 1, Math.floor(o.size * SIZES))].push(o.x + o.ox, o.y + o.oy);
     }
-    ctx.lineCap = 'round'; drawBins(ctx, bins, cell);
+    ctx.lineCap = 'round'; drawBins(ctx, bins, cell, inks);
   };
   return me;
 };
@@ -1247,7 +1291,7 @@ const heap = () => {
   world.hit = (A, B, v) => {
     const him = still.indexOf(B); if (him < 3 || him > 4 || dropping) return;
     byte.push(clamp(A.x, ox + 50 * s, ox + 220 * s) - ox, clamp(A.y, oy, oy + 222 * s) - (oy + 222 * s - ch), 120 * s, Math.min(26, v / 60));
-    if (v > 900 && performance.now() - touched < 4000) { byte.face('dumb', 1700); tally.ow++; speak(['Ow', 'Hey!', 'I live here, you know', 'That was my good ear'][Math.floor(Math.random() * 4)]); }
+    if (v > 900 && performance.now() - touched < 4000) { byte.face('dumb', 1700); tape.note('ow'); speak(['Ow', 'Hey!', 'I live here, you know', 'That was my good ear'][Math.floor(Math.random() * 4)]); }
   };
   const where = e => { const r = pit.getBoundingClientRect(); p.x = e.clientX - r.left; p.y = e.clientY - r.top; };
 
@@ -1261,13 +1305,13 @@ const heap = () => {
     if (e.button || dropping && !bodies[i].on) return; where(e); touched = performance.now(); const b = bodies[i], dx = p.x - b.x, dy = p.y - b.y, from = { x: p.x, y: p.y, t: touched };
     el.setPointerCapture(e.pointerId); el.classList.add('is-held'); world.hold({ b, x: dx * b.c + dy * b.s, y: dy * b.c - dx * b.s, tx: p.x, ty: p.y }); up = 1; about(el); if (byte.mood !== 'dumb') byte.face('happy', 1600);
     const move = e => { where(e); touched = performance.now(); const g = world.held; if (g) { g.tx = p.x; g.ty = p.y; } };
-    const end = e => { el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', end); el.removeEventListener('pointercancel', end); el.classList.remove('is-held'); world.hold(null); if (Math.hypot(p.x - from.x, p.y - from.y) > 40) tally.thrown++; up = 1; touched = performance.now(); if (e.type === 'pointerup' && Math.hypot(p.x - from.x, p.y - from.y) < 6 && touched - from.t < 320) { b.vy -= 760; b.w += (Math.random() - .5) * 6; } if (e.pointerType !== 'mouse') p.on = false; };
+    const end = e => { el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', end); el.removeEventListener('pointercancel', end); el.classList.remove('is-held'); world.hold(null); if (Math.hypot(p.x - from.x, p.y - from.y) > 40) tape.note('throw', el.textContent.trim()); up = 1; touched = performance.now(); if (e.type === 'pointerup' && Math.hypot(p.x - from.x, p.y - from.y) < 6 && touched - from.t < 320) { b.vy -= 760; b.w += (Math.random() - .5) * 6; } if (e.pointerType !== 'mouse') p.on = false; };
     el.addEventListener('pointermove', move); el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
   }));
   pit.addEventListener('pointermove', e => { where(e); p.on = e.pointerType === 'mouse'; }); pit.addEventListener('pointerleave', () => { p.on = false; });
   pit.addEventListener('click', e => {   // poke Byte and the whole floor jumps
     where(e); if (dropping || e.target.closest('.chip') || !byte.has(p.x - ox, p.y - (oy + 222 * s - ch))) return;
-    touched = performance.now(); byte.face('happy', 1500); byte.jump(); speak('Everybody jump!'); for (const b of bodies) { wake(b); b.vy -= 500 + Math.random() * 520; b.w += (Math.random() - .5) * 7; } up = 1;
+    touched = performance.now(); byte.face('happy', 1500); byte.jump(); tape.note('poke'); speak('Everybody jump!'); for (const b of bodies) { wake(b); b.vy -= 500 + Math.random() * 520; b.w += (Math.random() - .5) * 7; } up = 1;
   });
   const drop = async () => {
     dropping = true; const order = bodies.map((b, i) => [b, i]).reverse();   // the best known land last, on top
@@ -1364,10 +1408,10 @@ const heap = () => {
   const p = { x: 0, y: 0, on: false }; gate.addEventListener('pointermove', e => { const r = gate.getBoundingClientRect(); p.x = e.clientX - r.left; p.y = e.clientY - r.top; p.on = e.pointerType === 'mouse'; }); gate.addEventListener('pointerleave', () => { p.on = false; });
 
   let mine = !reduced, k = 0; const stop = () => { mine = false; };
-  input.addEventListener('change', () => { if (input.value.trim()) tally.prompts++; });
+  input.addEventListener('change', () => { if (input.value.trim()) tape.note('secret', [...input.value].length); });
   input.addEventListener('input', () => { stop(); sync(); comment(500); });
   input.addEventListener('focus', () => { if (mine) { stop(); input.select(); } });
-  $('.gate__next').addEventListener('click', () => { stop(); tally.prompts++; input.value = PROMPTS[k][0]; k = (k + 1) % PROMPTS.length; sync(); comment(reduced ? 0 : 900); });
+  $('.gate__next').addEventListener('click', () => { stop(); input.value = PROMPTS[k][0]; tape.note('secret', input.value.length); k = (k + 1) % PROMPTS.length; sync(); comment(reduced ? 0 : 900); });
   Promise.all([facesRead, document.fonts.load('500 30px Geist', 'a').catch(() => {})]).then(() => {
     dots = old.map(() => ({ x: 0, y: 0, r: 0, on: true, lit: 0 })); layout(); new ResizeObserver(layout).observe(gate); onZoom(layout);
     new IntersectionObserver(es => { seen = es.at(-1).isIntersecting; wake(); }, { threshold: .1 }).observe(gate);
@@ -1387,9 +1431,174 @@ const heap = () => {
   })();
 })();
 
-/* ---- the end: one line draws Byte, lets go and writes the name. It's a heavy string: take hold of it and pull ---- */
+/* ---- the close: your visit, as a comic. Four panels: how you came in, the two best things you did, and what comes next.
+   Byte acts each one out in dots, one panel at a time ---- */
+(() => {
+  const box = $('.visit'), h = $('h2', box), what = $('.visit__line b', box), comic = $('.comic'), touch = matchMedia('(pointer: coarse)').matches;
+  const ease = t => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); }, out = t => 1 - (1 - clamp(t, 0, 1)) ** 3, over = t => { t = clamp(t, 0, 1) - 1; return 1 + 2.7 * t ** 3 + 1.7 * t ** 2; };
+  const chipOf = name => [...document.querySelectorAll('.pit .chip')].find(c => c.textContent.trim() === name);
+  const times = n => n === 1 ? '' : n === 2 ? ' twice' : ` ${n} times`;
+
+  /* The scenes. Each gets its panel `c` and `t`, the ms since it began, and says where things are at that moment.
+     It paints with c.ink(which, how much) into the dots; `c.you` is your cursor. x: where Byte stands, ms: how long it takes */
+  const code = [[0, .5, 1], [.12, .62, 2], [.12, .4, 3], [.24, .5, 1], [.12, .3, 2], [0, .2, 1]];
+  const SCENES = {
+    enter: { x: .64, ms: 3000, back(c, x, y) { const l = c.w * .1, r = c.w * .36, top = c.floor - c.h * .4; return x > l && x < r && y > top && y < c.floor ? [1, .5 + .5 * (y - top) / (c.h * .4)] : y > c.floor && x > l - (y - c.floor) * .6 && x < r + (y - c.floor) * 2.2 ? [1, .55] : null; },
+      go(c, t) { const e = ease((t - 200) / 1100); c.you.x = c.w * (.2 + .1 * e); c.you.y = c.floor - c.h * (.16 - .02 * e) - Math.abs(Math.sin(e * 9)) * 14 * c.s; c.you.k = over((t - 100) / 400); if (c.once(1350, t)) { c.byte.jump(6); c.byte.face('happy', 1300); c.ring(); } } },
+    throw: { x: .66, ms: 3400, back: 'corner',
+      go(c, t) {
+        const hit = c.beat.hit, head = c.floor - 130 * c.s, a = { x: c.w * .14, y: c.floor - c.h * .1 }, b = hit ? { x: c.bx - 62 * c.s, y: head } : { x: c.w * 1.3, y: c.floor - 250 * c.s }, q = clamp((t - 700) / (hit ? 420 : 700), 0, 1);
+        c.you.x = a.x - 6 + (t < 700 ? -10 * ease((t - 300) / 300) : 26 * out((t - 700) / 200)); c.you.y = a.y + 16;
+        let x = a.x + (b.x - a.x) * q, y = a.y + (b.y - a.y) * q - Math.sin(q * Math.PI) * c.h * .1, r = -.1 + q * (hit ? 5.9 : 8), k = over(t / 300);
+        if (hit && q === 1) { const u = (t - 1120) / 1000; x = b.x - 190 * c.s * u; y = Math.min(a.y + 8, b.y - 330 * c.s * u + 1150 * c.s * u * u); r = 5.8 - u * 6; if (y === a.y + 8 || u > .8) { x = c.w * .2; y = a.y + 8; r = -.12; } }
+        if (hit && c.once(1120, t)) { c.byte.push(b.x + 20 * c.s, head, 170 * c.s, 15); c.byte.face('dumb', 2000); }
+        if (!hit && c.once(1150, t)) c.byte.face('happy', 1500);
+        c.chip(0, x, y, r, k);
+        if (hit && t > 1200) for (let i = 0; i < 4; i++) { const g = t / 330 + i * 1.571; c.ink(3, 1); c.star(c.bx + Math.cos(g) * 84 * c.s, c.floor - 176 * c.s + Math.sin(g) * 17 * c.s, 13 * c.s * out((t - 1200) / 250) * out((3300 - t) / 300)); }
+      } },
+    secret: { x: .67, ms: 3200, face: 'agent', back: 'floor',
+      go(c, t) {
+        const w = c.w * .4, H = c.h * .44, x = c.w * .06, y = c.floor - H * out(t / 420); c.ink(2, 1); c.m.fillRect(x, y, w, H + 60);
+        c.ink(0, 1); const rows = 5, gap = H / 6.4, lens = [.78, .6, .8, .48, .7]; let typed = clamp((t - 500) / 1900, 0, 1) * rows;
+        for (let i = 0; i < rows; i++) { const n = clamp(typed - i, 0, 1); if (n > 0) c.m.fillRect(x + w * .1, y + gap * (i + .75), w * lens[i] * n, gap * .56); }
+        const i = Math.min(rows - 1, Math.floor(typed)); c.you.x = x + w * (.12 + lens[i] * (typed - i)); c.you.y = y + gap * (i + 1.1); if (c.once(2500, t)) c.byte.jump(4);
+      } },
+    gone: { x: .65, ms: 4200, back: 'floor', alone: true,
+      go(c, t) {
+        const q = 1 - (1 - t / 4200) ** 1.7, r = 36 * c.s, x = c.w * (1.2 - 1.03 * q), hop = Math.abs(Math.sin(q * 12.57)), y = c.floor + 6 * c.s - r - hop * 60 * c.s * (1 - q); c.look = { x, y };
+        c.ink(1, 1, 3.4 * c.s); for (let i = 0; i < 5; i++) { const a = -q * 17 + i * 1.257; c.m.beginPath(); c.m.ellipse(x + Math.cos(a) * r * .2, y + Math.sin(a) * r * .2, r * (.95 - i * .1), r * (.6 + i * .07), a, 0, 7); c.m.stroke(); }
+        if (c.once(1500, t)) c.byte.jump(3.4); if (c.once(1800, t)) c.byte.face('dumb', 1900);
+      } },
+    poke: { x: .62, ms: 3000, back: 'corner',
+      go(c, t) { const n = Math.min(3, c.beat.n), e = ease((t - 150) / 600), tx = c.bx - 40 * c.s, ty = c.floor - 74 * c.s; let d = 0; for (let i = 0; i < n; i++) { const at = 800 + i * 420; if (c.once(at, t)) { c.byte.push(tx, ty, 130 * c.s, 13); c.byte.face('happy', 900); c.byte.jump(3 + i); c.ring(); } d = Math.max(d, 1 - Math.abs(t - at) / 130); } c.you.x = c.w * .1 + (tx - c.w * .1) * e - 22 * c.s * (1 - d) * e; c.you.y = c.floor - 20 + (ty - c.floor + 20) * e + 12 * c.s * (1 - d) * e; } },
+    zoom: { x: .65, ms: 2600, back: null,
+      go(c, t) { const v = Math.min(1, out(t / 300), .5 + out((2500 - t) / 500)); for (let i = 0; i < 15; i++) { const x = (i + .5) / 15 * c.w, l = c.h * (.16 + rand(i) * .34), y = c.h * 1.2 - ((t * (.7 + rand(i + 40) * .6) * c.h / 420 + rand(i + 9) * 3 * c.h) % (c.h * 1.8)); c.ink(i % 3 ? 0 : 1, v); c.m.fillRect(x, y, c.cell * 1.02, l); }
+        c.you.x = c.w * .2; c.you.y = c.floor - c.h * (.42 - .36 * ease(((t - 40) % 640) / 640)); c.look = c.you; if (c.once(500, t)) c.byte.face('dumb', 1700); } },
+    hour: { x: .67, ms: 3200, face: 'nerd', back: 'floor',
+      go(c, t) { const n = Math.floor(c.w * .4 / (c.cell * 2)), top = c.floor - c.h * .3, e = ease((t - 200) / 2300) * n; for (let i = 0; i < n; i++) { const on = i < n * .36 || i > n * .68, k = clamp(e - i, 0, 1); if (!k) continue; c.ink(on ? i > n * .68 ? 1 : 2 : 0, 1); const H = (c.floor - top) * (on ? 1 : .22) * k; c.m.fillRect(c.w * .08 + i * c.cell * 2, c.floor - H, c.cell, H); }
+        c.you.x = c.w * .08 + Math.min(e, n - 1) * c.cell * 2; c.you.y = top - 12 * c.s; if (c.once(2500, t)) c.byte.jump(5); } },
+    week: { x: .67, ms: 3000, back: 'floor',
+      go(c, t) { const D = [[.3, .2], [.16, .3], [.42, .1], [.24, .42], [.5, .4]], g = c.w * .43 / 5; D.forEach(([a, b], i) => { const e = over((t - 200 - i * 230) / 520), H = c.h * .46; c.ink(2, 1); c.m.fillRect(c.w * .07 + i * g, c.floor - H * a * e, g * .64, H * a * e); c.ink(1, 1); c.m.fillRect(c.w * .07 + i * g, c.floor - H * (a + b) * e, g * .64, H * b * e - c.cell); });
+        const e = ease((t - 300) / 1300); c.you.x = c.w * (.1 + .32 * e); c.you.y = c.floor - c.h * (.12 + .2 * e); if (c.once(1700, t)) { c.byte.face('happy', 1500); c.byte.jump(6); } } },
+    tools: { x: .67, ms: 3000, back: 'floor',
+      go(c, t) { for (let i = 0; i < 3; i++) { const q = clamp((t - 200 - i * 380) / 420, 0, 1), rest = c.floor - 24 - i * 46, y = -60 + (rest + 60) * q * q, b = q === 1 ? Math.max(0, Math.sin((t - 620 - i * 380) / 90)) * Math.max(0, 1 - (t - 620 - i * 380) / 280) * 12 : 0; c.chip(i, c.w * (.25 + [0, .02, -.015][i]), y - b, [.03, -.05, .04][i], 1); }
+        c.you.x = c.w * .4; c.you.y = c.floor - 60 - 30 * ease((t - 1500) / 500) * ease((2700 - t) / 500); if (c.once(1500, t)) c.byte.face('dumb', 1000); if (c.once(2500, t)) c.byte.jump(4); } },
+    faq: { x: .66, ms: 3200, face: 'nerd', back: 'floor',
+      go(c, t) { c.m.textAlign = 'center'; [[.14, .16, 90], [.32, .3, 120], [.2, .02, 70]].forEach(([x, y, z], i) => { const e = over((t - 150 - i * 480) / 420); if (e <= 0) return; c.m.save(); c.m.translate(c.w * x, c.floor - c.h * y + Math.sin(t / 420 + i * 2) * 5); c.m.rotate((i - 1) * .22); c.m.font = `800 ${z * c.s * e}px "Shantell Sans", cursive`; c.ink([2, 1, 3][i], 1); c.m.fillText('?', 0, 0); c.m.restore(); }); c.you.k = 0; if (c.once(1700, t)) c.byte.jump(5); } },
+    speech: { x: .66, ms: 3400, face: 'dumb', back: 'floor',
+      go(c, t) { for (let i = 0; i < 3; i++) { const q = clamp((t - i * 520) / 1900, 0, 1), w = c.w * .22, x = c.w * (.2 + i * .07) + Math.sin(q * 9 + i) * 24 * c.s * (1 - q), y = -c.h * .2 + (c.floor + c.h * .14 - i * 12) * q; c.m.save(); c.m.translate(x, y); c.m.rotate(Math.cos(q * 9 + i) * .5 * (1 - q) + (i - 1) * .16); c.ink([1, 2, 1][i], 1); c.m.fillRect(-w / 2, -w * .62, w, w * 1.24); c.ink(0, 1); for (let l = 0; l < 4; l++) c.m.fillRect(-w * .34, -w * .42 + l * w * .25, w * [.68, .5, .64, .34][l], c.cell * 1.1); c.m.restore(); } c.you.k = 0; } },
+    next: { x: .67, ms: 3600, back: 'floor',
+      go(c, t) { const x = c.w * .07, w = c.w * .43, H = c.h * .42, y = c.floor - H; c.ink(0, 1); c.m.fillRect(x, y, w, H); c.ink(1, 1); c.m.fillRect(x, y, w, c.cell * 3); const e = clamp((t - 300) / 2300, 0, 1) * code.length, g = (H - c.cell * 4) / code.length; let cx = x, cy = y;
+        code.forEach(([a, l, k], i) => { const n = clamp(e - i, 0, 1); if (!n) return; c.ink(k, 1); cx = x + w * (.1 + a + l * n); cy = y + c.cell * 4 + g * i; c.m.fillRect(x + w * (.1 + a), cy, w * l * n, c.cell * 1.9); }); if (e < code.length || t % 800 < 400) { c.ink(2, 1); c.m.fillRect(cx + c.cell, cy - c.cell * .5, c.cell, c.cell * 3); }
+        c.you.k = 0; c.look = { x: cx, y: cy }; if (c.once(2700, t)) { c.byte.face('happy', 1600); c.byte.jump(6); } } },
+  };
+
+  /* what happened, told in four */
+  const write = () => {
+    const here = Math.floor(visit.sum(true)), l = `Your ${words(here).replace('m ', 'm\u00a0')} here, in hindsight`; if (h.textContent !== l) h.textContent = l;
+    what.textContent = [[0, 'a console.log'], [20, 'a TODO nobody will ever do'], [45, 'a centered div'], [90, 'a dice roller'], [180, 'a button that counts'], [360, 'a page that meows'], [900, 'half a side project']].findLast(c => here >= c[0])[1];
+  };
+  const story = () => {
+    tape.look(tape.now); const t0 = visit.runs[0].from, now = performance.now(), all = [], looks = tape.looks, add = (rank, t, kind, line, more, rest) => all.push({ rank, t, kind, line, more, ...rest });
+    const of = kind => tape.notes.filter(n => n.kind === kind), thrown = of('throw'), ow = of('ow').at(-1), pokes = of('poke'), secret = of('secret').at(-1);
+    if (thrown.length) { const hit = ow && thrown.findLast(q => Math.abs(q.t - ow.t) < 5000), q = hit || thrown.at(-1); add(10, q.t, 'throw', hit ? `You threw ${q.what}. At me` : `You threw ${q.what}. Missed me`, hit ? 'Do it again. I dare you' : 'Not even close', { hit: !!hit, chips: [q.what] }); }
+    const away = visit.runs.map((r, i) => ({ t: r.from, here: r.here, s: Math.round(((visit.runs[i + 1]?.from ?? now) - r.from) / 1000) })).filter(r => !r.here && r.s > 2).sort((a, b) => b.s - a.s)[0];
+    if (away) add(9, away.t, 'gone', `You left for ${words(away.s)}. I stopped the clock`, `It felt like ${words(away.s + 1)}`);
+    if (secret) add(8, secret.t, 'secret', `Your secret had ${secret.what} letters. That's all I know`, 'Not even the first one');
+    if (pokes.length) add(7, pokes[0].t, 'poke', `You poked me${times(pokes.length)}`, 'It tickles', { n: pokes.length });
+    const parts = ['hour', 'week', 'tools', 'secret', 'faq'], rushed = parts.filter(p => (looks.get(p)?.ms ?? 0) < 900).length;
+    if (rushed > 2) add(6, looks.get('hero')?.t + 1 || t0 + 1, 'zoom', 'Then you scrolled. Fast', 'I got whiplash');
+    const saw = (p, kind, line, more, rest) => { const q = looks.get(p); if (q && q.ms >= 900) add(Math.min(5, q.ms / 6000), q.t, kind, line, more, rest); };
+    if (hour.changed) add(8.5, looks.get('hour')?.t ?? t0 + 1, 'hour', `You changed your mind about ${hour.changed === 1 ? 'a minute' : `${hour.changed} minutes`}`, 'I moved every dot myself');
+    else saw('hour', 'hour', 'Here you learned what counts', "Snacks don't. I checked");
+    saw('week', 'week', 'You looked at my stats. Thanks', 'I worked hard on those bars'); saw('faq', 'faq', 'You had questions', 'I had answers');
+    if (!thrown.length) saw('tools', 'tools', '30 tools and you threw none. Phew', 'I saw you think about it', { chips: ['Cursor', 'VS Code', 'Claude Code'] });
+    add(-1, now - 2, 'speech', 'I had a whole speech ready', 'It had jokes in it'); add(-2, now - 1, 'poke', 'I waved. You waved back, I think', 'It tickles', { n: 1 });
+    const best = all.sort((a, b) => b.rank - a.rank).slice(0, 2).sort((a, b) => a.t - b.t);
+    return [{ t: t0, kind: 'enter', line: 'You walked in', more: 'I noticed you right away' }, ...best, { t: now, kind: 'next', line: 'To be continued in your editor', more: 'The button is right there' }].map(b => ({ ...b, s: Math.max(0, (b.t - t0) / 1000) }));
+  };
+
+  /* a panel */
+  const INK = [INKS, ['#24409f', '#7f9dff', '#ffffff', '#ffe52e', '#9fd3dc']], ARROW = new Path2D('M0 0V19.5L5.1 15 8.6 22.6 12.2 21 8.7 13.6H15.4Z');
+  const panel = (el, i) => {
+    const art = $('.cell__art', el), [back, front] = art.querySelectorAll('canvas'), ctx = front.getContext('2d'), say = $('.say', el), time = $('.cell__time', el);
+    const mask = document.createElement('canvas'), m = mask.getContext('2d', { willReadFrequently: true }), inks = INK[i % 2], bins = newBins(), p = { x: 0, y: 0, on: false };
+    const c = { el, m, w: 0, h: 0, s: 1, cell: 4, floor: 0, bx: 0, you: { x: 0, y: 0, k: 1 }, look: null, beat: null, byte: dotByte('wave', inks), t: 0, on: false }; let scene = null, last = -1, was = -1, chips = [], cols = 0, rows = 0, rings = [], leaving = 0, kept = -1;
+    c.once = (at, t) => last < at && t >= at;
+    c.ink = (n, a = 1, line) => { m.globalAlpha = clamp(a, 0, 1); m.fillStyle = m.strokeStyle = `rgb(${n * 50} 0 0)`; if (line) m.lineWidth = line; };
+    c.star = (x, y, r) => { if (r < .5) return; m.beginPath(); for (let k = 0; k < 10; k++) { const a = k * Math.PI / 5 - 1.57, q = k % 2 ? r * .45 : r; m.lineTo(x + Math.cos(a) * q, y + Math.sin(a) * q); } m.fill(); };
+    c.ring = () => { if (!reduced) rings.push({ x: c.you.x, y: c.you.y, t: performance.now() }); };
+    c.chip = (n, x, y, r, k) => { const q = chips[n]; if (q) q.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,-50%) rotate(${r.toFixed(3)}rad) scale(${Math.max(0, k * c.fade).toFixed(3)})`; };
+    c.fade = 1;
+    const BACKS = {
+      floor: (x, y) => { const f = clamp((y - c.floor + c.h * .1) / (c.h * .16), 0, 1); return f ? [0, f] : null; },
+      corner: (x, y) => { const f = clamp((y / c.h * 1.15 - x / c.w * .75 - .12) * 1.25, 0, 1); return f ? [0, f] : null; },
+    };
+    c.speak = l => { if (say.textContent !== l) { say.textContent = l; place(); pop(say); } };
+    const place = () => { say.style.width = ''; const g = document.createRange(); g.selectNodeContents(say); const L = [...g.getClientRects()], z = getComputedStyle(say); if (L.length > 1) say.style.width = `${Math.ceil(Math.max(...L.map(r => r.width)) + parseFloat(z.paddingLeft) + parseFloat(z.paddingRight)) + 2}px`;   // no wider than its longest line
+      say.style.bottom = `${c.h - c.floor + 204 * c.s}px`; const r = say.offsetLeft; say.style.setProperty('--tail', `${clamp(c.bx - r, 24, say.offsetWidth - 24)}px`); };
+    c.layout = () => {
+      const d = dpr(); c.w = el.clientWidth; c.h = el.clientHeight; c.s = Math.min(c.w * .64 / 200, c.h * .58 / 200); c.cell = clamp(4 * c.s, 3, 6.4); c.floor = c.h - 24 * c.s; if (!scene) return; c.bx = c.w * (c.w > c.h * 1.15 ? .76 : scene.x);
+      for (const q of [back, front]) { q.width = c.w * d; q.height = c.h * d; q.getContext('2d').setTransform(d, 0, 0, d, 0, 0); }
+      cols = Math.ceil(c.w / c.cell); rows = Math.ceil(c.h / c.cell); mask.width = cols * 2; mask.height = rows * 2; c.byte.stand(c.bx, c.floor, c.s, c.cell); kept = -1;
+      const f = typeof scene.back === 'function' ? (x, y) => scene.back(c, x, y) : BACKS[scene.back], b = newBins(), x = back.getContext('2d');
+      if (f) for (let q = 0; q < rows; q++) for (let k = 0; k < cols; k++) { const X = (k + .5) * c.cell, Y = (q + .5) * c.cell, v = f(X, Y); if (!v) continue; const z = Math.floor(v[1] * SIZES + BAYER[(q & 7) * 8 + (k & 7)] - .5); if (z >= 0) b[v[0] * SIZES + Math.min(SIZES - 1, z)].push(X, Y); }
+      x.clearRect(0, 0, c.w, c.h); x.lineCap = 'round'; drawBins(x, b, c.cell, inks); place();
+    };
+    c.set = beat => {
+      c.beat = beat; scene = SCENES[beat.kind]; c.ms = scene.ms; chips.forEach(q => q.remove()); chips = (beat.chips ?? []).map(n => { const q = chipOf(n)?.cloneNode(true); if (!q) return null; q.className = 'chip'; q.removeAttribute('style'); q.removeAttribute('type'); q.tabIndex = -1; q.setAttribute('aria-hidden', 'true'); q.style.transform = 'scale(0)'; art.append(q); return q; });
+      time.textContent = clock(Math.floor(beat.s)); say.textContent = beat.line; c.byte.face(scene.face ?? 'wave'); c.byte.until = 1e12; c.on = false; c.t = 0; last = -1; leaving = 0; rings = []; el.classList.remove('is-in'); c.layout();
+    };
+    c.start = () => { if (!c.on) { c.on = true; el.classList.add('is-in'); if (!reduced) { el.animate([{ transform: 'scale(.9) rotate(-1.5deg)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 380, easing: 'cubic-bezier(.34,1.5,.64,1)' }); } c.t = 0; last = -1; } else if (c.t >= c.ms) leaving = 1; };
+    c.tick = (now, ms) => {
+      if (!c.on) return; const base = scene.face ?? 'wave'; if (now > c.byte.until) { c.byte.face(base); }
+      if (leaving) { leaving = Math.max(0, leaving - ms / 200); c.fade = leaving; if (!leaving) { c.t = 0; last = -1; } } else { c.t = Math.min(c.ms, c.t + ms); c.fade = reduced ? 1 : Math.min(1, c.fade + ms / 200); }
+      const still = c.t === kept && c.fade === 1; kept = c.t;
+      if (!still || c.fade < 1) {   // nothing has moved: the dots from last time will do
+        m.setTransform(1, 0, 0, 1, 0, 0); m.clearRect(0, 0, mask.width, mask.height); m.setTransform(2 / c.cell, 0, 0, 2 / c.cell, 0, 0); c.you.k = 1; c.look = null; scene.go(c, c.t); last = c.t;
+        const px = m.getImageData(0, 0, mask.width, mask.height).data, W4 = mask.width * 4; bins.forEach(b => { b.length = 0; });
+        for (let q = 0; q < rows; q++) for (let k = 0; k < cols; k++) {
+          const a = q * 2 * W4 + k * 8, b = a + W4, v = (px[a + 3] + px[a + 7] + px[b + 3] + px[b + 7]) / 1020 * c.fade; if (v < .12) continue;
+          let e = a; for (const g of [a + 4, b, b + 4]) if (px[g + 3] > px[e + 3]) e = g; const n = Math.min(4, Math.round(px[e] / 50)); bins[n * SIZES + Math.min(SIZES - 1, Math.floor(v * .92 * SIZES))].push((k + .5) * c.cell, (q + .5) * c.cell);
+        }
+      }
+      // whatever is behind him stays behind him
+      ctx.clearRect(0, 0, c.w, c.h); const seen = bins.map(b => { if (!b.length) return b; const o = []; for (let q = 0; q < b.length; q += 2) if (!c.byte.solid(b[q], b[q + 1])) o.push(b[q], b[q + 1]); return o; }); ctx.lineCap = 'round'; drawBins(ctx, seen, c.cell, inks);
+      const you = c.you.k > 0 && !scene.alone; c.byte.draw(ctx, now, p.on ? p : c.look ?? (you ? c.you : null), p.on ? p : null);
+      rings = rings.filter(r => { const a = (now - r.t) / 450; if (a > 1) return false; ctx.strokeStyle = `rgb(255 229 46 / ${1 - a})`; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(r.x, r.y, (6 + a * 34) * c.s, 0, 7); ctx.stroke(); return true; });
+      if (you) { const k = c.you.k * c.fade * 2 * c.s; ctx.save(); ctx.translate(c.you.x, c.you.y); ctx.scale(k, k); ctx.fillStyle = '#fff'; ctx.strokeStyle = '#0e0e0f'; ctx.lineWidth = 2.4; ctx.lineJoin = 'round'; if (touch) { ctx.beginPath(); ctx.arc(0, 0, 8, 0, 7); ctx.stroke(); ctx.fill(); } else { ctx.stroke(ARROW); ctx.fill(ARROW); } ctx.restore(); }
+    };
+    // point at a panel and it happens again; press it and he has one more thing to say
+    el.addEventListener('pointerenter', () => { if (c.on && !reduced) { held = i; c.start(); wake(); } }); el.addEventListener('pointerleave', () => { p.on = false; held = -1; next = performance.now() + 1500; c.speak(c.beat.line); });
+    el.addEventListener('pointermove', e => { const r = el.getBoundingClientRect(); p.x = e.clientX - r.left; p.y = e.clientY - r.top; p.on = e.pointerType === 'mouse'; });
+    el.addEventListener('click', () => { if (!c.on) return; c.speak(say.textContent === c.beat.more ? c.beat.line : c.beat.more); c.byte.push(c.bx, c.floor - 90 * c.s, 180 * c.s, 14); c.byte.jump(6); c.byte.face('happy', 1200); if (reduced) still(); });
+    return c;
+  };
+
+  const panels = [...comic.children].map(panel); let seen = false, busy = false, last = 0, told = '', began = 0, turn = 0, next = 0, held = -1;
+  const frame = now => {
+    busy = false; if (!seen) { last = 0; return; } const ms = Math.min(50, now - (last || now)); last = now;
+    panels.forEach((c, i) => { if (!c.on && now > began + i * 620) c.start(); });
+    // after that they take turns
+    if (now > next && held < 0) { panels[turn].start(); next = now + panels[turn].ms + 700; turn = (turn + 1) % 4; }
+    for (const c of panels) c.tick(now, ms); wake();
+  };
+  const wake = () => { if (!busy && seen && !reduced) { busy = true; requestAnimationFrame(frame); } };
+  const still = () => { const now = performance.now(); for (const c of panels) { c.on = true; c.el.classList.add('is-in'); c.tick(now, SCENES[c.beat.kind].ms * .62 - c.t); } };
+  const tell = () => {
+    write(); const s = story(), key = s.map(b => b.kind + b.line).join(); if (key === told) return; told = key;
+    s.forEach((b, i) => panels[i].set(b)); began = performance.now() + 150; turn = 0; next = began + 3 * 620 + 4200; if (reduced) still();
+  };
+  Promise.all([facesRead, document.fonts.ready]).then(() => {
+    comic.classList.add('is-live'); const go = () => { if (!told) return; panels.forEach(c => c.layout()); if (reduced) still(); }; let w = 0;
+    new ResizeObserver(() => { const n = comic.clientWidth + comic.clientHeight / 1e4; if (n !== w) { w = n; go(); } }).observe(comic); onZoom(go);
+    new IntersectionObserver(es => { const was = seen; seen = es.at(-1).isIntersecting; if (seen && !was) { tell(); last = 0; wake(); } }, { rootMargin: '-15% 0px -15% 0px' }).observe(comic);
+  });
+})();
+
+/* ---- the footer: one line draws Byte, lets go and writes the name. It's a heavy string: take hold of it and pull ---- */
 // Byte's line. One heavy string draws him, then writes the name. Only a real pull moves it; a click swaps the two.
-function drawLine(stage, { onplay } = {}) {
+function drawLine(stage) {
 const { PI, abs, atan2, ceil, cos, exp, hypot, max, min, random, round, sign, sin, sqrt } = Math, F = (n) => new Float32Array(n), on = (type, fn, o) => stage.addEventListener(type, fn, o);
 // Byte, traced: his 270x258 units, x10.
 const P = {
@@ -1668,7 +1877,6 @@ function pullTo(p) {
 function letGo() {
   if (hold && !still.matches) { const j = clamp(hold.at * STEP, 1, ALL - 2), dx = x[j + 1] - x[j - 1], dy = y[j + 1] - y[j - 1], along = (hold.y * dx - hold.x * dy) / (hypot(dx, dy) || 1), l = hypot(hold.x, hold.y); if (l > 30) waves.push({ from: D[mode].flat[j], r: 0, f: -(sign(along) || 1) * min(420, l * 2.6) }); }
   if (grip) {
-    if (grip.most > 40) onplay?.(grip.what);
     if (grip.what !== 'line' && grip.most > 22) laugh = 1.25;
   }
   hold = grip = null; wince = -1; idle = 0; stage.classList.remove('line-held'); if (still.matches) rope.rest(null);
@@ -1709,22 +1917,7 @@ new ResizeObserver(() => { if (stage.clientWidth !== W || stage.clientHeight !==
 stage.classList.add('line-stage'); stage.tabIndex = 0; stage.setAttribute('role', 'button'); stage.setAttribute('aria-label', 'Byte, a white cat, drawn in one thick line. Press to see it write the name Hindsight, and again for Byte.');
 layout(); stage.append(canvas);
 }
-
-/* what you did here, as the end of a sentence that starts "In hindsight, you" */
-(() => {
-  const end = $('.end'), h = $('h2', end), some = (n, one, many) => n === 1 ? one : `${n} ${many}`;
-  const write = () => {
-    const did = [], n = hour.changed;
-    if (n) did.push(`changed your mind about ${some(n, 'a minute', 'minutes')}`);
-    if (tally.ow) did.push(`hit Byte with ${some(tally.ow, 'an editor', 'editors')}`); else if (tally.thrown) did.push(`threw ${some(tally.thrown, 'an editor', 'editors')}`);
-    if (tally.prompts) did.push(`told Byte ${some(tally.prompts, 'a secret', 'secrets')}`);
-    if (tally.pulled) did.push(`pulled ${tally.pulled}`);
-    const said = `In hindsight, you ${did.length > 1 ? `${did[0]} and ${did.at(-1)}` : did[0] ?? 'met a cat'}`;   // the first thing and the last: all of it would run to five lines
-    if (h.textContent !== said) h.textContent = said;
-  };
-  drawLine($('.end__stage'), { onplay: what => { tally.pulled = { ear: "Byte's ear", whisker: "Byte's whisker" }[what] ?? 'his line'; write(); } });
-  new IntersectionObserver(es => { if (es.at(-1).isIntersecting) write(); }).observe(end); write();
-})();
+drawLine($('.line'));
 </script>
 </body>
 </html>
