@@ -28,6 +28,8 @@
 //! used. Which keys, which window and what is on screen never leave the OS, and the name of
 //! any other app is never stored.
 //!
+//! The same samples say how long you typed before each prompt: see [`crate::writing`].
+//!
 //! It can't be turned off: without it nobody's prompts count (see
 //! `hindsight_core::attention`). `HINDSIGHT_AGENT_APPS` (comma separated executable or app
 //! names) replaces the default list.
@@ -49,6 +51,7 @@ use crate::db::Db;
 use crate::preview;
 use crate::site;
 use crate::testing::{self, OwnApps, Subject, Tracker, What};
+use crate::writing::{self, Input};
 
 /// How often focus and the idle timer are read.
 pub const SAMPLE_SECS: u64 = 5;
@@ -56,6 +59,10 @@ pub const SAMPLE_SECS: u64 = 5;
 /// How often they're read while you're giving input or testing, so a test of a few seconds
 /// isn't missed between two samples.
 const BUSY_SAMPLE_SECS: u64 = 1;
+
+/// How long after your last input they're still read that often, so typing again after a
+/// pause is seen from its first second (see [`crate::writing`]).
+const BUSY_FOR_SECS: u64 = 60;
 
 /// While you keep working in the agent app, write at most one `UserActive` per this many
 /// seconds (the newest input wins). Well under the attention window, so it never gaps:
@@ -283,16 +290,55 @@ fn focus_of(window: &Window, apps: &[String]) -> Focus {
     }
 }
 
+/// Where the input since the last sample went, for [`writing`]. `mouse`: it was only the mouse.
+/// Writing to Byte isn't writing a prompt.
+fn input_in(window: &Window, focus: Focus, mouse: bool) -> Input {
+    match (window, focus) {
+        (_, Focus::Unknown) => Input::Unknown,
+        (Window::App { names, .. }, Focus::Agent(_)) if !mouse && !any_of(names, OWN_APP) => {
+            Input::Typing
+        }
+        _ => Input::Other,
+    }
+}
+
+/// Whether the mouse pointer moved between two samples. Typing doesn't move it.
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+#[derive(Debug, Default)]
+struct Pointer(Option<(i32, i32)>);
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+impl Pointer {
+    /// `at`: where it is, if the OS says.
+    fn moved(&mut self, at: Option<(i32, i32)>) -> bool {
+        let before = std::mem::replace(&mut self.0, at);
+        before.is_some() && at.is_some() && before != at
+    }
+}
+
 #[cfg(windows)]
 mod os {
-    use super::Window;
+    use super::{Pointer, Window};
+    use mouse_position::mouse_position::Mouse;
     use std::time::Duration;
 
-    pub struct Probe;
+    #[derive(Default)]
+    pub struct Probe {
+        pointer: Pointer,
+    }
 
     impl Probe {
         pub async fn new() -> Self {
-            Probe
+            Probe::default()
+        }
+
+        /// Whether the input since this was last asked was the mouse, as far as can be told:
+        /// the pointer moved. A wheel turned without moving it looks like typing.
+        pub async fn mouse(&mut self) -> bool {
+            self.pointer.moved(match Mouse::get_mouse_position() {
+                Mouse::Position { x, y } => Some((x, y)),
+                Mouse::Error => None,
+            })
         }
 
         pub async fn window(&mut self) -> Window {
@@ -349,6 +395,10 @@ mod os {
 
         pub async fn window(&mut self) -> Window {
             Window::Unknown
+        }
+
+        pub async fn mouse(&mut self) -> bool {
+            false
         }
 
         pub async fn idle(&mut self) -> Option<Duration> {
@@ -453,8 +503,14 @@ impl Sampler {
     }
 }
 
-/// Store the sampler's events, tagged with the project of recent work.
-fn write(db: &Db, now: DateTime<Utc>, events: &[Sampled]) -> Result<()> {
+/// Store the sampler's events, tagged with the project of recent work. `before` is when the
+/// last input written down was.
+fn write(
+    db: &Db,
+    now: DateTime<Utc>,
+    events: &[Sampled],
+    before: Option<DateTime<Utc>>,
+) -> Result<()> {
     if events.is_empty() {
         return Ok(());
     }
@@ -462,6 +518,9 @@ fn write(db: &Db, now: DateTime<Utc>, events: &[Sampled]) -> Result<()> {
     for &(at, kind, app) in events {
         let mut e = Event::new(at, Source::Daemon, kind).with_project(project.clone());
         e.meta.app = app.map(str::to_string);
+        if kind == EventKind::UserActive {
+            e.meta.input_secs = writing::before_input(db, at, before);
+        }
         db.insert_event(&e)?;
     }
     Ok(())
@@ -529,9 +588,11 @@ async fn watch_for_stalls() {
 
 /// Samples every [`SAMPLE_SECS`] seconds for time in agent apps, and more often for tests:
 /// every [`BUSY_SAMPLE_SECS`] while there was input in the last few seconds or a test is
-/// going on. In between only the idle timer is read, and what's in front is asked only if
-/// there was new input: without any, you didn't go anywhere. Away from the computer, or
-/// watching without touching it, nothing runs more often than every [`SAMPLE_SECS`].
+/// going on, and while there was any in the last [`BUSY_FOR_SECS`], to time your typing. In
+/// between only the idle timer and the pointer's position are read, and what's in front is
+/// asked only if there was new input: without any, you didn't go anywhere. Away from the
+/// computer, or watching without touching it, nothing runs more often than every
+/// [`SAMPLE_SECS`].
 async fn run_loop(db: Db, open: site::Open, preview: preview::Open) {
     let apps = agent_apps();
     tracing::info!(
@@ -547,14 +608,22 @@ async fn run_loop(db: Db, open: site::Open, preview: preview::Open) {
         // `now` is read right after the idle time, so `now - idle` is when the input was.
         let idle = probe.idle().await;
         let now = Utc::now();
+        let mouse = probe.mouse().await;
         let due = pace.step(Instant::now(), idle, testing.testing());
-        if due.anything() {
+        if !due.anything() {
+            writing::sample(now, idle, None);
+        } else {
             let window = probe.window().await;
             let focus = focus_of(&window, &apps);
+            writing::sample(now, idle, Some(input_in(&window, focus, mouse)));
             if due.presence {
+                let before = sampler.last_recorded;
                 let events = sampler.step(now, idle, focus);
-                if let Err(e) = write(&db, now, &events) {
+                if let Err(e) = write(&db, now, &events, before) {
                     tracing::warn!(error = %e, "recording presence failed");
+                }
+                if let Err(e) = writing::fill_recent(&db) {
+                    tracing::warn!(error = %e, "adding how long you typed failed");
                 }
             }
             let yours = subject(&db, &mut own_apps, (&open, &preview), now, &window, focus);
@@ -602,7 +671,7 @@ impl Pace {
         if presence {
             self.presence = Some(now);
         }
-        let busy = testing || idle.is_some_and(|idle| idle < every);
+        let busy = testing || idle.is_some_and(|idle| idle < Duration::from_secs(BUSY_FOR_SECS));
         Due {
             presence,
             input: match (idle, since) {
@@ -625,7 +694,15 @@ pub async fn check(db: Option<Db>) -> Result<()> {
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     loop {
         tick.tick().await;
-        let idle = match probe.idle().await {
+        let idle = probe.idle().await;
+        // What the last second's input was, to check that typing is told from the mouse.
+        let mouse = probe.mouse().await;
+        let input = match idle {
+            Some(d) if d >= Duration::from_secs(1) => "",
+            _ if mouse => "mouse",
+            _ => "typing",
+        };
+        let idle = match idle {
             Some(d) => format!("{:.1}s", d.as_secs_f64()),
             None => "unknown".into(),
         };
@@ -652,7 +729,7 @@ pub async fn check(db: Option<Db>) -> Result<()> {
             },
             Focus::Unknown => "can't tell: any input counts".into(),
         };
-        println!("idle {idle:>8}  |  {verdict}  |  {seen}");
+        println!("idle {idle:>8}  |  {input:<6}  |  {verdict}  |  {seen}");
     }
 }
 
@@ -795,6 +872,34 @@ mod tests {
         assert!(s.step(ts(1005), secs(100), Unknown).is_empty());
     }
 
+    #[test]
+    fn only_the_keyboard_in_an_agent_app_is_typing() {
+        let app = |name: &str| Window::App {
+            names: vec![name.into()],
+            exe: None,
+        };
+        assert_eq!(input_in(&app("code"), AGENT, false), Input::Typing);
+        assert_eq!(input_in(&app("code"), AGENT, true), Input::Other);
+        assert_eq!(input_in(&app("slack"), Other, false), Input::Other);
+        assert_eq!(input_in(&Window::Nothing, Other, false), Input::Other);
+        // An answer to Byte isn't a prompt.
+        assert_eq!(
+            input_in(&app("hindsight-desktop"), Focus::Agent(None), false),
+            Input::Other
+        );
+        assert_eq!(input_in(&Window::Unknown, Unknown, false), Input::Unknown);
+    }
+
+    #[test]
+    fn the_pointer_moves_only_between_two_known_places() {
+        let mut p = Pointer::default();
+        assert!(!p.moved(Some((1, 1))));
+        assert!(!p.moved(Some((1, 1))));
+        assert!(p.moved(Some((1, 2))));
+        assert!(!p.moved(None));
+        assert!(!p.moved(Some((9, 9))));
+    }
+
     /// An agent app, named as the dashboard shows it.
     fn agent(app: &'static str) -> Focus {
         Focus::Agent(Some(app))
@@ -905,11 +1010,15 @@ mod tests {
             presence += u32::from(due.presence);
         }
         assert_eq!(presence, 2);
-        // Stopped: nothing to ask until presence's turn, then slow again.
+        // Stopped: nothing to ask until presence's turn, and slow again after a minute.
         let due = p.step(at(15_490), ms(600), false);
         assert!(!due.anything());
         assert_eq!(
             p.step(at(20_000), ms(5100), false).next,
+            Duration::from_secs(1)
+        );
+        assert_eq!(
+            p.step(at(21_000), ms(61_000), false).next,
             Duration::from_secs(5)
         );
         // Watching your own app without touching it.
@@ -977,7 +1086,7 @@ mod tests {
         // 40 minutes after the last real project event, presence has no project to claim,
         // and its own events must not keep "old" alive afterwards.
         let at = now - chrono::Duration::seconds(1);
-        write(&db, now, &[(at, UA, VS)]).unwrap();
+        write(&db, now, &[(at, UA, VS)], None).unwrap();
         let evs = db.events_since(now - chrono::Duration::minutes(1)).unwrap();
         assert_eq!(evs.len(), 1);
         assert_eq!(evs[0].kind, UA);
@@ -989,7 +1098,7 @@ mod tests {
         work.ts = now - chrono::Duration::minutes(5);
         work.id = uuid::Uuid::now_v7();
         db.insert_event(&work).unwrap();
-        write(&db, now, &[(at, UA, VS)]).unwrap();
+        write(&db, now, &[(at, UA, VS)], None).unwrap();
         let evs = db.events_since(now - chrono::Duration::minutes(1)).unwrap();
         assert_eq!(evs[0].project.as_deref(), Some("old"));
     }

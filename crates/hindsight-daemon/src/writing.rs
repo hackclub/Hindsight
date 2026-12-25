@@ -1,0 +1,384 @@
+//! How long you were typing before each prompt.
+//!
+//! A long prompt may have taken minutes to write or a second to paste, and no agent says
+//! which. So presence, which already asks the OS once a second how long ago the last input
+//! was, notes here when that input was typing in an agent app. The notes are times, kept in
+//! memory for [`KEPT_SECS`] and never written down. What's recorded is one number
+//! ([`hindsight_core::EventMeta::input_secs`]):
+//!
+//! * on a prompt, how many seconds you typed before it, since the prompt before;
+//! * on input in an agent app, how many since the last such event. Only used for prompts sent
+//!   to an agent on another computer, which can't see this one's typing.
+//!
+//! Prompts are recorded by `emit` (a process of its own), or read from a transcript after the
+//! fact, so none of them has the notes at hand. They're stored without the number, and the
+//! daemon adds it by the prompt's own time ([`fill`]): every few seconds while you type, and
+//! at the latest right before the event is sealed for upload, after which it can't change.
+//!
+//! **Privacy:** which keys were pressed is never known here. The OS only says that there was
+//! input; whether the mouse pointer moved (or, on macOS, how long ago any key was pressed)
+//! tells typing from scrolling and clicking around.
+//!
+//! No number means it wasn't measured, and the prompt's length decides as it always did: the
+//! notes don't go back far enough (the daemon had just started, the computer slept, the prompt
+//! was found late), or the desktop can't say which app is in front.
+
+use std::collections::VecDeque;
+use std::sync::{Mutex, MutexGuard};
+use std::time::Duration as StdDuration;
+
+use anyhow::Result;
+use chrono::{DateTime, Duration, Utc};
+use hindsight_core::attention::WRITING_LOOKBACK_SECS;
+
+use crate::db::Db;
+
+/// How long typing is remembered: as far back as it counts for a prompt, and as long again
+/// for prompts found late (queued while the agent worked, or read from a transcript).
+const KEPT_SECS: i64 = 2 * WRITING_LOOKBACK_SECS;
+
+/// A pause in your typing up to this long is still writing: finding the next words.
+const PAUSE_SECS: i64 = 10;
+
+/// Samples further apart than this mean the computer slept or the OS stopped answering, so
+/// what happened in between isn't known.
+const MAX_SAMPLE_GAP_SECS: i64 = 15;
+
+/// While you give no input, samples are this far apart at most, so typing up to a prompt this
+/// long after the last sample may not be noted yet.
+const SAMPLE_LAG_SECS: i64 = 6;
+
+/// Typing an input event may count, at most: presence writes one down this often while you
+/// keep at it.
+const BLOCK_SECS: i64 = 20;
+
+/// Where the input since the last sample went, if there was any.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Input {
+    /// The keyboard, in an agent app.
+    Typing,
+    /// The mouse, or another app.
+    Other,
+    /// This desktop can't say which app is in front.
+    Unknown,
+}
+
+/// When you were typing. Times are in unix milliseconds.
+#[derive(Debug, Default)]
+pub struct Samples {
+    /// The last input of each sample that saw typing, oldest first.
+    typed: VecDeque<i64>,
+    /// Everything between these two is known: the first sample in a row, and the last.
+    since: Option<i64>,
+    until: i64,
+}
+
+impl Samples {
+    pub const fn new() -> Self {
+        Samples {
+            typed: VecDeque::new(),
+            since: None,
+            until: 0,
+        }
+    }
+
+    /// One sample: `idle` is how long ago the last input was, `input` where it went (`None`
+    /// if presence saw nothing new).
+    pub fn step(&mut self, now: DateTime<Utc>, idle: Option<StdDuration>, input: Option<Input>) {
+        let now = now.timestamp_millis();
+        let before = std::mem::replace(&mut self.until, now);
+        let idle = idle.and_then(|i| i64::try_from(i.as_millis()).ok());
+        let (Some(idle), false) = (idle, input == Some(Input::Unknown)) else {
+            self.typed.clear();
+            self.since = None;
+            return;
+        };
+        let in_a_row = (0..=MAX_SAMPLE_GAP_SECS * 1000).contains(&(now - before));
+        let since = match self.since {
+            Some(since) if in_a_row => since,
+            _ => {
+                self.typed.clear();
+                self.since = Some(now);
+                return;
+            }
+        };
+        let at = now - idle;
+        if input == Some(Input::Typing) && at > before {
+            self.typed.push_back(at);
+        }
+        let oldest = now - KEPT_SECS * 1000;
+        while self.typed.front().is_some_and(|&t| t < oldest) {
+            self.typed.pop_front();
+        }
+        self.since = Some(since.max(oldest));
+    }
+
+    /// Whether you typed in the last minute or two, so a prompt may just have been sent.
+    fn recent(&self) -> bool {
+        self.typed.back().is_some_and(|&t| self.until - t < 120_000)
+    }
+
+    /// Seconds of typing in `(from, to]`, pauses up to [`PAUSE_SECS`] included. With
+    /// `carry_on`, a pause that began before `from` counts from there. `None` if any of that
+    /// time isn't known.
+    fn typed(&self, from: i64, to: i64, carry_on: bool) -> Option<u32> {
+        if self.since? > from || to - self.until > SAMPLE_LAG_SECS * 1000 {
+            return None;
+        }
+        let first = self.typed.partition_point(|&t| t <= from);
+        let mut last = first
+            .checked_sub(1)
+            .filter(|_| carry_on)
+            .map(|i| self.typed[i]);
+        let mut ms = 0;
+        for &t in self.typed.range(first..).take_while(|&&t| t <= to) {
+            ms += match last {
+                Some(l) if t - l <= PAUSE_SECS * 1000 => t - l.max(from),
+                // A key on its own: the second it was pressed in.
+                _ => 1000,
+            };
+            last = Some(t);
+        }
+        u32::try_from((ms.min(to - from) + 500) / 1000).ok()
+    }
+
+    /// Seconds you typed before a prompt sent at `at`, since the one sent at `previous`.
+    fn before_prompt(&self, at: i64, previous: Option<i64>) -> Option<u32> {
+        let from = at - WRITING_LOOKBACK_SECS * 1000;
+        self.typed(previous.map_or(from, |p| p.max(from)), at, false)
+    }
+
+    /// Seconds you typed up to the input at `at`, since the one recorded at `previous`.
+    fn before_input(&self, at: i64, previous: Option<i64>) -> Option<u32> {
+        let from = at - BLOCK_SECS * 1000;
+        self.typed(previous.map_or(from, |p| p.max(from)), at, true)
+    }
+}
+
+/// This daemon's samples. Empty in every other process (`emit`, `sync`), where nothing is
+/// ever measured.
+static SAMPLES: Mutex<Samples> = Mutex::new(Samples::new());
+
+fn samples() -> MutexGuard<'static, Samples> {
+    SAMPLES.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Note one of presence's samples (see [`Samples::step`]).
+pub fn sample(now: DateTime<Utc>, idle: Option<StdDuration>, input: Option<Input>) {
+    samples().step(now, idle, input);
+}
+
+/// Seconds typed up to the input at `at`, since the one recorded at `previous`, once the
+/// server takes them.
+pub fn before_input(db: &Db, at: DateTime<Utc>, previous: Option<DateTime<Utc>>) -> Option<u32> {
+    crate::sync::stored_rules(db).typing.then(|| {
+        samples().before_input(
+            at.timestamp_millis(),
+            previous.map(|p| p.timestamp_millis()),
+        )
+    })?
+}
+
+/// Add how long you typed to the prompts that don't say, if you typed lately.
+pub fn fill_recent(db: &Db) -> Result<()> {
+    let samples = samples();
+    if samples.recent() {
+        fill_from(db, &samples, false)?;
+    }
+    Ok(())
+}
+
+/// Add how long you typed to the prompts that don't say, before they're sealed.
+pub fn fill(db: &Db) -> Result<()> {
+    fill_from(db, &samples(), true)
+}
+
+/// `sealing`: there's no later. Otherwise a prompt newer than the last sample waits for the
+/// next one, which has the key that sent it.
+fn fill_from(db: &Db, samples: &Samples, sealing: bool) -> Result<()> {
+    if samples.since.is_none() || !crate::sync::stored_rules(db).typing {
+        return Ok(());
+    }
+    db.measure_prompts(|at: DateTime<Utc>, previous: Option<DateTime<Utc>>| {
+        let at = at.timestamp_millis();
+        if !sealing && at > samples.until {
+            return None;
+        }
+        samples.before_prompt(at, previous.map(|p| p.timestamp_millis()))
+    })
+}
+
+/// How far back a prompt can be found and still be measured in full.
+pub const MAX_LATE: Duration = Duration::seconds(KEPT_SECS);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hindsight_core::{Event, EventKind, Source};
+
+    const START: i64 = 1_790_000_000;
+
+    fn ts(secs: i64) -> DateTime<Utc> {
+        DateTime::from_timestamp(START + secs, 0).unwrap()
+    }
+    fn ms(secs: i64) -> i64 {
+        ts(secs).timestamp_millis()
+    }
+
+    /// A sample a second over `[0, to]`, with `input(second)` right before each.
+    fn sampled(to: i64, input: impl Fn(i64) -> Option<Input>) -> Samples {
+        let mut s = Samples::new();
+        let mut last = 0;
+        for t in 0..=to {
+            let i = input(t);
+            if i.is_some() {
+                last = t;
+            }
+            let idle = StdDuration::from_millis((t - last) as u64 * 1000 + 100);
+            s.step(ts(t), Some(idle), i);
+        }
+        s
+    }
+
+    fn typing(on: bool) -> Option<Input> {
+        on.then_some(Input::Typing)
+    }
+
+    #[test]
+    fn typing_counts_with_its_short_pauses() {
+        // 40 seconds of typing, 8 to think, 30 more, then Enter.
+        let s = sampled(500, |t| {
+            typing((400..440).contains(&t) || (448..=478).contains(&t))
+        });
+        assert_eq!(s.before_prompt(ms(478), None), Some(79));
+        // A long pause isn't writing.
+        let s = sampled(500, |t| {
+            typing((400..410).contains(&t) || (450..460).contains(&t))
+        });
+        assert_eq!(s.before_prompt(ms(460), None), Some(20));
+    }
+
+    #[test]
+    fn scrolling_and_pasting_is_only_the_paste() {
+        let s = sampled(500, |t| match t {
+            400..=460 => Some(Input::Other),
+            463 | 464 => Some(Input::Typing),
+            _ => None,
+        });
+        assert_eq!(s.before_prompt(ms(465), None), Some(2));
+        // Sent with a click after pasting with one: nothing typed, which was measured.
+        let s = sampled(500, |t| (t > 400).then_some(Input::Other));
+        assert_eq!(s.before_prompt(ms(465), None), Some(0));
+    }
+
+    #[test]
+    fn typing_counts_for_one_prompt_only() {
+        let s = sampled(500, |t| typing((400..=430).contains(&t) || t == 441));
+        assert_eq!(s.before_prompt(ms(431), None), Some(31));
+        assert_eq!(s.before_prompt(ms(442), Some(ms(431))), Some(1));
+        // Nor does typing from more than five minutes before.
+        let s = sampled(500, |t| typing((50..100).contains(&t)));
+        assert_eq!(s.before_prompt(ms(450), None), Some(0));
+    }
+
+    #[test]
+    fn what_was_not_watched_is_not_measured() {
+        let s = sampled(1_000, |t| typing(t > 900));
+        assert_eq!(s.before_prompt(ms(1_000), None), Some(100));
+        // Found too late, or sent before the daemon had started.
+        assert_eq!(s.before_prompt(ms(600), None), None);
+        assert_eq!(s.before_prompt(ms(700), None), Some(0));
+        // Far ahead of the last sample.
+        assert_eq!(s.before_prompt(ms(1_010), None), None);
+        assert_eq!(sampled(200, |_| None).before_prompt(ms(200), None), None);
+        // Unless the last prompt was after it started.
+        let s = sampled(200, |t| typing(t > 190));
+        assert_eq!(s.before_prompt(ms(200), Some(ms(100))), Some(10));
+
+        // Asleep in between.
+        let mut s = sampled(500, |t| typing(t > 400));
+        s.step(ts(600), Some(StdDuration::ZERO), Some(Input::Typing));
+        s.step(ts(601), Some(StdDuration::ZERO), Some(Input::Typing));
+        assert_eq!(s.before_prompt(ms(601), None), None);
+        // A desktop that can't say which app is in front, or how long you've been idle.
+        assert_eq!(
+            sampled(500, |_| Some(Input::Unknown)).before_prompt(ms(500), None),
+            None
+        );
+        let mut s = sampled(500, |t| typing(t > 400));
+        s.step(ts(501), None, None);
+        assert_eq!(s.before_prompt(ms(501), None), None);
+    }
+
+    #[test]
+    fn typing_is_forgotten_after_ten_minutes() {
+        let s = sampled(5_000, |_| Some(Input::Typing));
+        assert!(s.typed.len() as i64 <= KEPT_SECS + 1, "{}", s.typed.len());
+        assert_eq!(s.since, Some(ms(5_000) - KEPT_SECS * 1000));
+    }
+
+    #[test]
+    fn blocks_of_input_add_up_to_the_typing() {
+        let s = sampled(500, |t| typing((400..=460).contains(&t)));
+        let blocks: Vec<_> = (415..=460)
+            .step_by(15)
+            .map(|t| s.before_input(ms(t), Some(ms(t - 15))))
+            .collect();
+        assert_eq!(blocks, [Some(15); 4]);
+        // The first input in a while.
+        assert_eq!(s.before_input(ms(400), Some(ms(50))), Some(1));
+        assert_eq!(s.before_input(ms(5), None), None);
+    }
+
+    fn prompt(at: DateTime<Utc>) -> Event {
+        let mut e = Event::new(at, Source::ClaudeCode, EventKind::PromptSubmitted);
+        e.meta.text_len = Some(300);
+        e
+    }
+
+    fn measured(db: &Db) -> Vec<Option<u32>> {
+        db.events_since(ts(0))
+            .unwrap()
+            .iter()
+            .filter(|e| e.kind == EventKind::PromptSubmitted)
+            .map(|e| e.meta.input_secs)
+            .collect()
+    }
+
+    #[test]
+    fn prompts_get_the_typing_before_them_until_they_are_sealed() {
+        let db = Db::open_in_memory().unwrap();
+        let s = sampled(500, |t| typing((400..=430).contains(&t) || t == 480));
+        db.insert_event(&prompt(ts(200))).unwrap();
+        db.seal_pending().unwrap();
+        // One stored by `emit`, one found in a transcript, and one sent this very second.
+        for at in [431, 481, 501] {
+            db.insert_event(&prompt(ts(at))).unwrap();
+        }
+
+        // A server that doesn't say it takes this gets none: it would refuse the upload, and a
+        // sealed event can't be changed.
+        for old in [
+            r#"{"window_s":35,"confirm_s":20}"#,
+            r#"{"window_s":35,"confirm_s":20,"testing":true,"previews":true}"#,
+        ] {
+            crate::sync::save_rules(&db, serde_json::from_str(old).unwrap()).unwrap();
+            fill_from(&db, &s, true).unwrap();
+            assert_eq!(measured(&db), [None; 4]);
+        }
+
+        crate::sync::save_rules(&db, Default::default()).unwrap();
+        fill_from(&db, &s, false).unwrap();
+        assert_eq!(measured(&db), [None, Some(31), Some(1), None]);
+        // About to be sealed: the newest can't wait for the next sample.
+        fill_from(&db, &s, true).unwrap();
+        assert_eq!(measured(&db), [None, Some(31), Some(1), Some(0)]);
+
+        // Sealed, it stays as it is, and the chain holds.
+        db.insert_event(&prompt(ts(502))).unwrap();
+        db.seal_pending().unwrap();
+        fill_from(&db, &s, true).unwrap();
+        assert_eq!(measured(&db)[4], None);
+        assert_eq!(db.verify_chain().unwrap(), Ok(2));
+    }
+}

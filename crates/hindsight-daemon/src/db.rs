@@ -155,6 +155,23 @@ impl Db {
         Ok(())
     }
 
+    /// Set `key` only if it still holds `old` (`None`: only if there is none), so two
+    /// processes that both read it can't undo each other's change. Says whether it did.
+    pub fn kv_swap(&self, key: &str, old: Option<&str>, new: &str) -> Result<bool> {
+        let conn = self.conn();
+        let changed = match old {
+            Some(old) => conn.execute(
+                "UPDATE kv SET value = ?3 WHERE key = ?1 AND value = ?2",
+                params![key, old, new],
+            )?,
+            None => conn.execute(
+                "INSERT OR IGNORE INTO kv(key, value) VALUES(?1, ?2)",
+                params![key, new],
+            )?,
+        };
+        Ok(changed == 1)
+    }
+
     pub fn kv_delete(&self, key: &str) -> Result<()> {
         self.conn()
             .execute("DELETE FROM kv WHERE key = ?1", [key])?;
@@ -543,6 +560,46 @@ impl Db {
         )? as u64)
     }
 
+    /// Add how long you typed to the prompts that don't say and aren't sealed yet.
+    /// `typed(at, previous)` is asked for each, with when it and the prompt before it were
+    /// sent; `None` leaves it as it is.
+    pub fn measure_prompts(
+        &self,
+        typed: impl Fn(DateTime<Utc>, Option<DateTime<Utc>>) -> Option<u32>,
+    ) -> Result<()> {
+        let conn = self.conn();
+        let pending: Vec<(String, i64, String)> = conn
+            .prepare_cached(
+                "SELECT id, ts, json FROM events
+                 WHERE batch_seq IS NULL AND kind = 'prompt_submitted'",
+            )?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        for (id, ts, json) in pending {
+            let mut e: Event = serde_json::from_str(&json)?;
+            if e.meta.input_secs.is_some() {
+                continue;
+            }
+            let previous: Option<i64> = conn
+                .query_row(
+                    "SELECT ts FROM events WHERE kind = 'prompt_submitted' AND ts < ?1
+                 ORDER BY ts DESC LIMIT 1",
+                    [ts],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let Some(secs) = typed(e.ts, previous.map(ms_to_dt)) else {
+                continue;
+            };
+            e.meta.input_secs = Some(secs);
+            conn.execute(
+                "UPDATE events SET json = ?2 WHERE id = ?1 AND batch_seq IS NULL",
+                params![id, serde_json::to_string(&e)?],
+            )?;
+        }
+        Ok(())
+    }
+
     // ---- hash chain -------------------------------------------------------------
 
     /// Seal all pending events into a new batch linked to the previous one.
@@ -761,6 +818,16 @@ fn batch_events(conn: &Connection, seq: i64) -> Result<Vec<Event>> {
 mod tests {
     use super::*;
     use hindsight_core::{EventKind, Source};
+
+    #[test]
+    fn a_swap_only_replaces_what_was_read() {
+        let db = Db::open_in_memory().unwrap();
+        assert!(db.kv_swap("k", None, "a").unwrap());
+        assert!(!db.kv_swap("k", None, "b").unwrap());
+        assert!(!db.kv_swap("k", Some("x"), "b").unwrap());
+        assert!(db.kv_swap("k", Some("a"), "b").unwrap());
+        assert_eq!(db.kv_get("k").unwrap().as_deref(), Some("b"));
+    }
 
     fn ev(secs: i64, kind: EventKind) -> Event {
         Event::new(

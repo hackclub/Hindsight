@@ -26,7 +26,8 @@
 //! compute a length, a line count or a keyed hash. None of them is stored. A failed call's
 //! `error` is never read. On `Stop` the session transcript (or the usage the agent reports)
 //! is read for its token counts and model id, and on `Stop` and each prompt for when you
-//! stopped the agent (Esc fires no hook); nothing else in it is kept.
+//! stopped the agent (Esc fires no hook) and when you sent a prompt that had to wait (see
+//! [`queued_at`]); nothing else in it is kept.
 //!
 //! Keyed hashes of the lines the agent adds are kept in a local-only table (never
 //! uploaded), so the daemon can later tell how much of the agent's code you kept.
@@ -689,6 +690,107 @@ fn reply_chars(msg: &Value) -> u64 {
     }
 }
 
+/// Most of a transcript's end read to find when a queued prompt was sent.
+const MAX_QUEUE_READ: u64 = 4 * 1024 * 1024;
+
+/// A prompt that left the queue by itself did so at most this long before its hook ran.
+const LEFT_QUEUE_SECS: i64 = 3;
+
+/// When you sent `prompt`, if Claude Code had queued it because the agent was busy. Its hook
+/// runs once the agent gets to it, half a minute later or ten, and the transcript at `path`
+/// has when it went into the queue:
+///
+/// * `enqueue`, usually without its text;
+/// * `dequeue` once the run is over, right before the hook runs;
+/// * `remove`, with its text, when it joins the running turn. That's written after the hook
+///   ran, so then the prompt is still waiting.
+///
+/// First in, first out; `after` is when the last prompt found this way was sent, so two that
+/// join a turn together aren't taken for the same one. Older than [`crate::writing::MAX_LATE`]
+/// is not believed, as dating an event that far back looks forged. The queued text is only
+/// compared with the prompt.
+pub fn queued_at(
+    path: &Path,
+    prompt: &str,
+    now: DateTime<Utc>,
+    after: Option<DateTime<Utc>>,
+) -> std::io::Result<Option<DateTime<Utc>>> {
+    #[derive(Deserialize)]
+    struct Entry {
+        #[serde(rename = "type")]
+        kind: String,
+        operation: String,
+        timestamp: DateTime<Utc>,
+        content: Option<String>,
+    }
+    let mut f = std::fs::File::open(path)?;
+    let len = f.metadata()?.len();
+    f.seek(SeekFrom::Start(len.saturating_sub(MAX_QUEUE_READ)))?;
+    let mut buf = Vec::new();
+    f.take(MAX_QUEUE_READ).read_to_end(&mut buf)?;
+
+    let marker = b"\"queue-operation\"";
+    let entries = buf
+        .split(|&b| b == b'\n')
+        .filter(|l| l.windows(marker.len()).any(|w| w == marker))
+        .filter_map(|l| serde_json::from_slice::<Entry>(l).ok())
+        .filter(|e| e.kind == "queue-operation");
+    let mut waiting: Vec<(DateTime<Utc>, Option<String>)> = Vec::new();
+    // What a `dequeue` took out last, and when it did.
+    let mut left = None;
+    for e in entries {
+        left = None;
+        match e.operation.as_str() {
+            "enqueue" => waiting.push((e.timestamp, e.content)),
+            "dequeue" if !waiting.is_empty() => {
+                left = Some((e.timestamp, waiting.remove(0)));
+            }
+            "remove" => {
+                let i = waiting
+                    .iter()
+                    .position(|(_, text)| text.is_some() && *text == e.content)
+                    .or_else(|| waiting.iter().position(|(_, text)| text.is_none()));
+                if let Some(i) = i {
+                    waiting.remove(i);
+                }
+            }
+            // You took the queue back to edit it, or something newer than this knows.
+            _ => waiting.clear(),
+        }
+    }
+
+    let is_it = |text: &Option<String>| text.as_ref().is_none_or(|t| t.trim() == prompt.trim());
+    let believed = |at: DateTime<Utc>| {
+        at <= now && now - at <= crate::writing::MAX_LATE && after.is_none_or(|a| at > a)
+    };
+    if let Some((when, (at, text))) = &left {
+        if now - *when <= chrono::Duration::seconds(LEFT_QUEUE_SECS) && is_it(text) {
+            return Ok(Some(*at).filter(|&at| believed(at)));
+        }
+    }
+    waiting.retain(|(at, text)| believed(*at) && is_it(text));
+    let with_text = waiting.iter().find(|(_, text)| text.is_some());
+    Ok(with_text.or(waiting.first()).map(|(at, _)| *at))
+}
+
+/// Date the prompt in `events` when you sent it, `at`. The agent was at work then and still is,
+/// and a prompt ends the run before it, so a run starts there too.
+pub fn date_prompt(events: &mut Vec<Event>, at: DateTime<Utc>) {
+    let Some(i) = events
+        .iter()
+        .position(|e| e.kind == EventKind::PromptSubmitted)
+    else {
+        return;
+    };
+    events[i].ts = at;
+    let mut run = Event::new(at, events[i].source.clone(), EventKind::AgentRunStarted)
+        .with_project(events[i].project.clone());
+    run.meta
+        .session_hash
+        .clone_from(&events[i].meta.session_hash);
+    events.insert(i + 1, run);
+}
+
 /// How old an interrupt may be when the daemon finds it and still be recorded when it
 /// happened. Claude Code fires no hook on Esc, so the daemon only finds it at your next
 /// prompt (or the session's next `Stop`); that is usually seconds later. An interrupt found
@@ -974,6 +1076,117 @@ mod tests {
         let again = transcript_usage(&path, u.next_offset, None).unwrap();
         assert_eq!(again.tokens, Tokens::default());
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// When a prompt was sent, from these queue entries (`(second, operation, text)`) in a
+    /// transcript, with its hook running at second 100.
+    fn queued(
+        entries: &[(i64, &str, Option<&str>)],
+        prompt: &str,
+        after: Option<i64>,
+    ) -> Option<i64> {
+        let path =
+            std::env::temp_dir().join(format!("hindsight-tx-{}.jsonl", uuid::Uuid::now_v7()));
+        let at = |s: i64| DateTime::from_timestamp(1_790_000_000 + s, 0).unwrap();
+        let mut lines = vec![json!({"type": "user", "message": {"content": "queue-operation"}})];
+        for &(s, operation, content) in entries {
+            let mut v = json!({"type": "queue-operation", "operation": operation,
+                               "timestamp": at(s).to_rfc3339(), "sessionId": "s"});
+            if let Some(c) = content {
+                v["content"] = c.into();
+            }
+            lines.push(v);
+        }
+        let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        std::fs::write(&path, text).unwrap();
+        let sent = queued_at(&path, prompt, at(100), after.map(at)).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        sent.map(|t| (t - at(0)).num_seconds())
+    }
+
+    #[test]
+    fn a_queued_prompt_was_sent_when_it_went_into_the_queue() {
+        // The run ended and the prompt just left the queue.
+        let left = [(60, "enqueue", None), (99, "dequeue", None)];
+        assert_eq!(queued(&left, "fix it", None), Some(60));
+        // It joins the running turn: its hook runs before it's taken out.
+        assert_eq!(queued(&[(70, "enqueue", None)], "fix it", None), Some(70));
+        // Two at once, in order, each with its own time.
+        let two = [(40, "enqueue", None), (70, "enqueue", None)];
+        assert_eq!(queued(&two, "first", None), Some(40));
+        assert_eq!(queued(&two, "second", Some(40)), Some(70));
+        // Notices Claude Code queues for itself carry their text.
+        let notice = [
+            (30, "enqueue", Some("<task-notification>")),
+            (50, "enqueue", None),
+        ];
+        assert_eq!(queued(&notice, "fix it", None), Some(50));
+        assert_eq!(
+            queued(&[(50, "enqueue", Some("fix it"))], "fix it\n", None),
+            Some(50)
+        );
+    }
+
+    #[test]
+    fn a_prompt_that_did_not_wait_keeps_its_time() {
+        assert_eq!(queued(&[], "fix it", None), None);
+        // Others came and went.
+        let gone = [
+            (20, "enqueue", None),
+            (30, "remove", Some("another")),
+            (40, "enqueue", None),
+            (60, "dequeue", None),
+        ];
+        assert_eq!(queued(&gone, "fix it", None), None);
+        // Another prompt's text, or taken back out to edit.
+        assert_eq!(
+            queued(&[(50, "enqueue", Some("other"))], "fix it", None),
+            None
+        );
+        let edited = [(50, "enqueue", None), (60, "popAll", None)];
+        assert_eq!(queued(&edited, "fix it", None), None);
+        // Too long ago to believe.
+        assert_eq!(queued(&[(-501, "enqueue", None)], "fix it", None), None);
+        assert_eq!(
+            queued(&[(-499, "enqueue", None)], "fix it", None),
+            Some(-499)
+        );
+    }
+
+    #[test]
+    fn a_prompt_dated_back_leaves_the_agent_working() {
+        use hindsight_core::attention::{unattended_runs, AttentionConfig};
+        let h = Hasher::new([1; 32]);
+        let at = |s: i64| DateTime::from_timestamp(1_790_000_000 + s, 0).unwrap();
+        let hook = |name: &str, s: i64| {
+            let input =
+                parse(json!({"hook_event_name": name, "session_id": "s", "prompt": "go on"}));
+            map_hook(&input, Source::ClaudeCode, at(s), &h)
+        };
+        let mut queued = hook("UserPromptSubmit", 90);
+        date_prompt(&mut queued, at(50));
+        let kinds: Vec<_> = queued
+            .iter()
+            .map(|e| (e.kind, (e.ts - at(0)).num_seconds()))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                (EventKind::PromptSubmitted, 50),
+                (EventKind::AgentRunStarted, 50),
+                (EventKind::AgentRunStarted, 90),
+            ]
+        );
+        assert!(queued
+            .iter()
+            .all(|e| e.meta.session_hash == queued[0].meta.session_hash));
+        // Nobody's there, so the whole run is unattended, with no hole while the prompt waited.
+        let mut events = hook("UserPromptSubmit", 0);
+        events.extend(queued);
+        events.extend(hook("Stop", 120));
+        let runs = unattended_runs(&events, &AttentionConfig::default(), at(1_000));
+        let total: i64 = runs.iter().map(|r| (r.end - r.start).num_seconds()).sum();
+        assert_eq!(total, 120);
     }
 
     #[test]

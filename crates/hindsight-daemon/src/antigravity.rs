@@ -20,7 +20,8 @@
 //!   and each prompt you sent as a `USER_INPUT` step from `USER_EXPLICIT`, with its time.
 //!   It's written by the time `Stop` runs, but a prompt sent while the agent was still busy
 //!   joins the running turn and may not be in it yet at `PreInvocation`. So prompts are
-//!   read from it at both, from where the last read stopped.
+//!   read from it at both, and after each tool call of a running turn (how long you typed is
+//!   only known for a few minutes, see `writing`), from where the last read stopped.
 //! - Stopping the agent runs no hook at all, as with Claude Code. The run is closed as
 //!   stopped when the next one starts.
 //! - A subagent has its own conversation and an empty `lastUserInput`. It never waits for
@@ -228,6 +229,9 @@ struct State {
     /// Likewise, characters of the agent's replies.
     #[serde(default)]
     carry_reply: u64,
+    /// The model of the last response read during a run that hasn't finished.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    model: Option<String>,
 }
 
 /// What a read of the transcript found.
@@ -347,8 +351,13 @@ pub struct Turn {
     pub usage: Option<ReportedUsage>,
 }
 
-/// Read the transcript for a run's start (`PreInvocation`) or end (`Stop`). `headless`: the
-/// prompts weren't typed into a session, so they aren't recorded as yours.
+/// How many times a read of the transcript is tried again because another hook, running at the
+/// same time (an agent can call several tools at once), had read it first.
+const READ_TRIES: usize = 10;
+
+/// Read the transcript for a run's start (`PreInvocation`), a tool call in it (`PostToolUse`,
+/// for the prompts you sent meanwhile) or its end (`Stop`). `headless`: the prompts weren't
+/// typed into a session, so they aren't recorded as yours.
 pub fn read_turn(
     db: &Db,
     hasher: &Hasher,
@@ -358,34 +367,16 @@ pub fn read_turn(
 ) -> Result<Turn> {
     let at_stop = event(v) == Some("Stop");
     let at_start = event(v) == Some("PreInvocation") && wanted(v);
+    let at_tool = event(v) == Some("PostToolUse");
     let (Some(session), Some(path)) = (session(v), text(v, "transcriptPath")) else {
         return Ok(Turn::default());
     };
-    if !(at_stop || at_start) {
+    if !(at_stop || at_start || at_tool) {
         return Ok(Turn::default());
     }
     let session_hash = hasher.hash(session);
     let project = cwd(v).as_deref().and_then(project_from_cwd);
     let key = state_key(&session_hash);
-    let mut state: State = db
-        .kv_get(&key)?
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
-    let found = scan(&expand_home(path), &mut state, now).unwrap_or_default();
-
-    if is_subagent(v) {
-        // Only `Stop` gets here for a subagent (see `wanted`).
-        let t = &found.tokens;
-        if t.total() > 0 {
-            db.kv_set(
-                &format!("{}{session_hash}", subagent_prefix(project.as_deref())),
-                &format!("{} {} {}", t.input, t.output, t.cache_read),
-            )?;
-        }
-        db.kv_set(&key, &serde_json::to_string(&state)?)?;
-        return Ok(Turn::default());
-    }
-
     let source = Source::antigravity_agent();
     let new_event = |at: DateTime<Utc>, kind: EventKind, mut meta: EventMeta| {
         meta.session_hash = Some(session_hash.clone());
@@ -393,51 +384,90 @@ pub fn read_turn(
             .with_project(project.clone())
             .with_meta(meta)
     };
-    let mut turn = Turn::default();
-    let model = found.model.clone().or_else(|| model(v));
-    let mut tokens = found.tokens;
-    let carried = std::mem::take(&mut state.carry);
-    add(&mut tokens, carried[0], carried[1], carried[2]);
-    let reply = found.reply_chars + std::mem::take(&mut state.carry_reply);
 
-    if at_start && state.open {
-        // The last run never got its `Stop`: you stopped it. It ends here, with what it used.
-        let mut fin = new_event(now, EventKind::AgentRunFinished, EventMeta::default());
-        fin.meta.interrupts = Some(1);
-        crate::attach_usage(&mut fin, &tokens, model.clone());
-        crate::attach_reply(&mut fin, reply);
-        turn.events.push(fin);
-    } else if at_start {
-        state.carry = [tokens.input, tokens.output, tokens.cache_read];
-        state.carry_reply = reply;
-    }
-    if !headless {
-        for (at, prompt) in &found.prompts {
-            turn.events.push(new_event(
-                *at,
-                EventKind::PromptSubmitted,
-                hasher.prompt_meta(prompt, None),
-            ));
+    for _ in 0..READ_TRIES {
+        let stored = db.kv_get(&key)?;
+        let mut state: State = stored
+            .as_deref()
+            .and_then(|s| serde_json::from_str(s).ok())
+            .unwrap_or_default();
+        // Only a run of yours that's going on. A subagent's never counts as open.
+        if at_tool && !state.open {
+            return Ok(Turn::default());
         }
-    }
-    if at_stop {
-        for (_, value) in db.kv_take_prefix(&subagent_prefix(project.as_deref()))? {
-            let mut n = value.split(' ').map(|n| n.parse::<u64>().unwrap_or(0));
-            let mut next = || n.next().unwrap_or(0);
-            add(&mut tokens, next(), next(), next());
+        let found = scan(&expand_home(path), &mut state, now).unwrap_or_default();
+        let saved =
+            |state: &State| db.kv_swap(&key, stored.as_deref(), &serde_json::to_string(state)?);
+
+        if !at_tool && is_subagent(v) {
+            // Only `Stop` gets here for a subagent (see `wanted`).
+            if !saved(&state)? {
+                continue;
+            }
+            let t = &found.tokens;
+            if t.total() > 0 {
+                db.kv_set(
+                    &format!("{}{session_hash}", subagent_prefix(project.as_deref())),
+                    &format!("{} {} {}", t.input, t.output, t.cache_read),
+                )?;
+            }
+            return Ok(Turn::default());
         }
-        turn.usage = Some(ReportedUsage {
-            model,
-            reply_chars: Some(reply),
-            input: tokens.input,
-            output: tokens.output,
-            cache_read: tokens.cache_read,
-            cache_write: 0,
-        });
+
+        let mut turn = Turn::default();
+        let known = found.model.clone().or_else(|| state.model.take());
+        let mut tokens = found.tokens;
+        let carried = std::mem::take(&mut state.carry);
+        add(&mut tokens, carried[0], carried[1], carried[2]);
+        let reply = found.reply_chars + std::mem::take(&mut state.carry_reply);
+
+        if at_start && state.open {
+            // The last run never got its `Stop`: you stopped it. It ends here, with what it
+            // used.
+            let mut fin = new_event(now, EventKind::AgentRunFinished, EventMeta::default());
+            fin.meta.interrupts = Some(1);
+            crate::attach_usage(&mut fin, &tokens, known.clone().or_else(|| model(v)));
+            crate::attach_reply(&mut fin, reply);
+            turn.events.push(fin);
+        } else if !at_stop {
+            // For the run to finish with.
+            state.carry = [tokens.input, tokens.output, tokens.cache_read];
+            state.carry_reply = reply;
+            if at_tool {
+                state.model.clone_from(&known);
+            }
+        }
+        if !headless {
+            for (at, prompt) in &found.prompts {
+                turn.events.push(new_event(
+                    *at,
+                    EventKind::PromptSubmitted,
+                    hasher.prompt_meta(prompt, None),
+                ));
+            }
+        }
+        state.open = !at_stop;
+        if !saved(&state)? {
+            continue;
+        }
+        if at_stop {
+            for (_, value) in db.kv_take_prefix(&subagent_prefix(project.as_deref()))? {
+                let mut n = value.split(' ').map(|n| n.parse::<u64>().unwrap_or(0));
+                let mut next = || n.next().unwrap_or(0);
+                add(&mut tokens, next(), next(), next());
+            }
+            turn.usage = Some(ReportedUsage {
+                model: known.or_else(|| model(v)),
+                reply_chars: Some(reply),
+                input: tokens.input,
+                output: tokens.output,
+                cache_read: tokens.cache_read,
+                cache_write: 0,
+            });
+        }
+        return Ok(turn);
     }
-    state.open = at_start;
-    db.kv_set(&key, &serde_json::to_string(&state)?)?;
-    Ok(turn)
+    anyhow::bail!("other hooks kept reading the transcript first")
 }
 
 #[cfg(test)]
@@ -747,6 +777,48 @@ mod tests {
         append(&t, &user(10, "count", "2026-11-29T11:23:31Z"));
         let begun = read_turn(&db, &h, &start(&t, "count"), now, true).unwrap();
         assert!(begun.events.is_empty());
+        let _ = std::fs::remove_file(&t);
+    }
+
+    #[test]
+    fn a_prompt_sent_mid_run_is_found_at_the_next_tool_call() {
+        let (db, h, now) = (Db::open_in_memory().unwrap(), hasher(), Utc::now());
+        let t = temp("midrun");
+        // A subagent's tool call (or one from before Hindsight was watching) reads nothing.
+        let tool = || {
+            let mut v = payload("PostToolUse", &t, json!({}));
+            v.as_object_mut().unwrap().remove("lastUserInput");
+            v
+        };
+        append(&t, &user(0, "count slowly", "2026-11-29T11:23:31Z"));
+        assert!(read_turn(&db, &h, &tool(), now, false)
+            .unwrap()
+            .events
+            .is_empty());
+        read_turn(&db, &h, &start(&t, "count slowly"), now, false).unwrap();
+        append(&t, &response(1, 100, 10, 7));
+        append(&t, &user(2, "and backwards", "2026-11-29T11:25:00Z"));
+        let turn = read_turn(&db, &h, &tool(), now, false).unwrap();
+        assert_eq!(kinds(&turn.events), [EventKind::PromptSubmitted]);
+        assert_eq!(turn.events[0].ts.to_rfc3339(), "2026-11-29T11:25:00+00:00");
+        assert!(turn.usage.is_none());
+        // Once only, and the run still ends with all it used.
+        assert!(read_turn(&db, &h, &tool(), now, false)
+            .unwrap()
+            .events
+            .is_empty());
+        append(&t, &response(3, 200, 20, 8));
+        let end = read_turn(&db, &h, &stop(&t, "and backwards"), now, false).unwrap();
+        assert!(end.events.is_empty());
+        let usage = end.usage.unwrap();
+        assert_eq!((usage.input, usage.cache_read, usage.output), (300, 30, 15));
+        assert_eq!(usage.model.as_deref(), Some("gemini-4-hydrogen-high"));
+        // Hooks that finish after the run did read nothing more.
+        append(&t, &user(4, "again", "2026-11-29T11:26:00Z"));
+        assert!(read_turn(&db, &h, &tool(), now, false)
+            .unwrap()
+            .events
+            .is_empty());
         let _ = std::fs::remove_file(&t);
     }
 

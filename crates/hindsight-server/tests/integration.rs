@@ -368,7 +368,7 @@ async fn migrations_device_flow_uploads_and_stats() {
     assert!(head["hash"].is_null());
     assert_eq!(
         head["rules"],
-        json!({"window_s": 35, "confirm_s": 20, "contribution_s": 300, "testing": true, "previews": true})
+        json!({"window_s": 35, "confirm_s": 20, "contribution_s": 300, "testing": true, "previews": true, "typing": true})
     );
 
     let (st, resp) = call(
@@ -932,6 +932,76 @@ async fn migrations_device_flow_uploads_and_stats() {
     let (st, stats) = call(&app, "GET", "/api/v1/users/orpheus/stats", None, None).await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(stats["data"]["human_seconds"], 30.0);
+
+    db.drop().await;
+}
+
+/// A prompt typed on a laptop for an agent on a desktop: the desktop saw no typing, and the
+/// laptop says how long there was.
+#[tokio::test]
+async fn a_prompt_from_another_computer_is_worth_the_typing_there() {
+    let Some((db, app, _)) = fresh().await else {
+        return;
+    };
+    let user_id = user(&db.pool, "ident!remote", "remote").await;
+    let (desktop, laptop) = ("hsd_remote_desktop_key", "hsd_remote_laptop_key");
+    device_key(&db.pool, user_id, desktop).await;
+    device_key(&db.pool, user_id, laptop).await;
+
+    let t0 = chrono::DateTime::from_timestamp(minute_ago(40), 0).unwrap();
+    let at = |secs: i64, source: Source, kind: EventKind| {
+        Event::new(t0 + Duration::seconds(secs), source, kind).with_project(Some("game".into()))
+    };
+    // The agent works for 15 minutes. You prompt it at 0 and 600, with 3,000 characters each.
+    let prompt = |secs: i64| {
+        let mut e = at(secs, Source::ClaudeCode, EventKind::PromptSubmitted);
+        e.meta.text_len = Some(3_000);
+        e.meta.input_secs = Some(0);
+        e
+    };
+    let mut there = vec![
+        prompt(0),
+        at(0, Source::ClaudeCode, EventKind::AgentRunStarted),
+    ];
+    there.extend(
+        (60..900)
+            .step_by(60)
+            .map(|s| at(s, Source::ClaudeCode, EventKind::ToolUsed)),
+    );
+    there.push(prompt(600));
+    there.push(at(900, Source::ClaudeCode, EventKind::AgentRunFinished));
+    there.sort_by_key(|e| e.ts);
+    // At the laptop you scroll along, and type for the last 45 seconds before the second one.
+    let here: Vec<Event> = (0..60)
+        .map(|i| {
+            let secs = i * 15 - 2;
+            let mut e = at(secs, Source::Daemon, EventKind::UserActive);
+            e.meta.input_secs = Some(if (555..600).contains(&secs) { 15 } else { 0 });
+            e
+        })
+        .collect();
+    for (key, events) in [(desktop, there), (laptop, here)] {
+        let batch = Batch::seal(1, GENESIS, events);
+        let body = json!({"schema_version": 1, "batches": [WireBatch::from(&batch)]});
+        let (st, resp) = call(&app, "POST", "/api/v1/batches", Some(key), Some(body)).await;
+        assert_eq!(st, StatusCode::OK, "{resp}");
+    }
+    let hands_on: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(hands_on_s), 0)::bigint FROM credited_minutes
+         WHERE minute >= $1 AND minute < $2",
+    )
+    .bind(t0 + Duration::seconds(240))
+    .bind(t0 + Duration::seconds(600))
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    // By its length it would have been 300.
+    assert_eq!(hands_on, 45);
+    let aside: i64 = sqlx::query_scalar("SELECT count(*) FROM set_aside_events")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(aside, 0);
 
     db.drop().await;
 }

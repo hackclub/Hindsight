@@ -333,8 +333,12 @@ pub struct EventMeta {
     /// were of the same one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub test_kind: Option<TestKind>,
-    /// Input in a test only: in how many of the seconds since the test's last event there
-    /// was input. A count, never what the input was.
+    /// A count of seconds with input, never what the input was. On a test's input: in how many
+    /// of the seconds since the test's last event there was any. On a prompt: how many you
+    /// spent typing before you sent it, short pauses included, as the computer it was sent
+    /// from saw it. On input in an agent app: how many of those since the last such event, for
+    /// prompts sent to an agent on another computer. Absent where it wasn't measured, which
+    /// isn't the same as 0. See [`crate::attention`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input_secs: Option<u32>,
     /// The start of a test of a program only: how many seconds before it the program's file
@@ -536,10 +540,12 @@ impl Event {
     fn check_test(&self) -> Result<(), &'static str> {
         let m = &self.meta;
         if !matches!(self.kind, EventKind::TestStarted | EventKind::TestInput) {
-            let none = m.test_kind.is_none()
-                && m.input_secs.is_none()
-                && m.build_age_s.is_none()
-                && m.code_hash.is_none();
+            let measured = self.kind == EventKind::PromptSubmitted
+                || (self.kind == EventKind::UserActive && self.source == Source::Daemon);
+            if m.input_secs.is_some() && !measured {
+                return Err("only prompts, presence and tests may count seconds of input");
+            }
+            let none = m.test_kind.is_none() && m.build_age_s.is_none() && m.code_hash.is_none();
             return if none {
                 Ok(())
             } else {
@@ -690,6 +696,29 @@ mod tests {
         assert!(with(UserActive, &|_| ()).is_err());
         // It isn't a sign of you in your agent's app: it vouches for no prompt.
         assert!(!TestInput.is_human_signal() && !TestInput.is_agent_signal());
+    }
+
+    #[test]
+    fn only_prompts_presence_and_tests_count_seconds_of_input() {
+        let with = |source, kind| {
+            let mut e = Event::new(Utc::now(), source, kind);
+            e.meta.input_secs = Some(0);
+            e.check_text()
+        };
+        assert_eq!(with(Source::ClaudeCode, EventKind::PromptSubmitted), Ok(()));
+        assert_eq!(with(Source::Daemon, EventKind::UserActive), Ok(()));
+        // A WakaTime heartbeat for moving the cursor is no measurement.
+        assert!(with(Source::Editor, EventKind::UserActive).is_err());
+        assert!(with(Source::Editor, EventKind::EditorActivity).is_err());
+        assert!(with(Source::Daemon, EventKind::FocusLost).is_err());
+
+        // A measured zero is written down; no measurement leaves the field out.
+        let mut e = Event::new(Utc::now(), Source::ClaudeCode, EventKind::PromptSubmitted);
+        assert!(!serde_json::to_string(&e).unwrap().contains("input_secs"));
+        e.meta.input_secs = Some(0);
+        let json = serde_json::to_string(&e).unwrap();
+        assert!(json.contains(r#""input_secs":0"#), "{json}");
+        assert_eq!(serde_json::from_str::<Event>(&json).unwrap().meta, e.meta);
     }
 
     #[test]

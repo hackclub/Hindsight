@@ -30,7 +30,7 @@ use x11rb::protocol::screensaver::ConnectionExt as _;
 use x11rb::protocol::xproto::{self, AtomEnum, ConnectionExt as _};
 use x11rb::rust_connection::{ReplyError, RustConnection};
 
-use super::Window;
+use super::{Pointer, Window};
 
 /// Longest wait for the desktop to answer one question, so a hung D-Bus service or socket
 /// doesn't stop presence. X11 calls can't be given one (x11rb blocks until the server
@@ -40,6 +40,10 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(2);
 pub struct Probe {
     idle: idle::IdleSource,
     focus: focus::FocusSource,
+    /// The X server to ask where the pointer is, in an X11 session. Under Wayland no program
+    /// may know, so any input counts as typing there.
+    x11: Option<X11>,
+    pointer: Pointer,
 }
 
 impl Probe {
@@ -66,7 +70,12 @@ impl Probe {
             focus = ?focus_kind,
             "presence: linux desktop"
         );
-        Probe { idle, focus }
+        Probe {
+            idle,
+            focus,
+            x11: (session.x11 && !session.wayland).then(X11::default),
+            pointer: Pointer::default(),
+        }
     }
 
     pub async fn idle(&mut self) -> Option<Duration> {
@@ -75,6 +84,13 @@ impl Probe {
 
     pub async fn window(&mut self) -> Window {
         self.focus.get().await
+    }
+
+    /// Whether the input since this was last asked was the mouse, as far as can be told: the
+    /// pointer moved. A wheel turned without moving it looks like typing.
+    pub async fn mouse(&mut self) -> bool {
+        let at = self.x11.as_mut().and_then(|x| x.pointer().ok());
+        self.pointer.moved(at)
     }
 }
 
@@ -298,6 +314,13 @@ impl X11 {
         self.with(|x| {
             let info = x.conn.screensaver_query_info(x.root)?.reply()?;
             Ok(Duration::from_millis(info.ms_since_user_input.into()))
+        })
+    }
+
+    fn pointer(&mut self) -> Result<(i32, i32)> {
+        self.with(|x| {
+            let at = x.conn.query_pointer(x.root)?.reply()?;
+            Ok((at.root_x.into(), at.root_y.into()))
         })
     }
 

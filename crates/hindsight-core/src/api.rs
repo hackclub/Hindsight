@@ -115,6 +115,10 @@ pub struct CreditRules {
     /// it does, the daemon records none, for the same reason.
     #[serde(default)]
     pub previews: bool,
+    /// The server takes how long you typed ([`crate::EventMeta::input_secs`]) on prompts and
+    /// on input in agent apps. Until it does, the daemon leaves it off, for the same reason.
+    #[serde(default)]
+    pub typing: bool,
 }
 
 fn default_contribution_s() -> i64 {
@@ -144,6 +148,7 @@ impl From<AttentionConfig> for CreditRules {
             contribution_s: cfg.contribution_within.map_or(0, |d| d.num_seconds()),
             testing: true,
             previews: true,
+            typing: true,
         }
     }
 }
@@ -973,10 +978,11 @@ mod tests {
 
         // Rules saved before the contribution rule existed get the default.
         let old: CreditRules = serde_json::from_str(r#"{"window_s":35,"confirm_s":20}"#).unwrap();
-        // They came from a server that doesn't take tests.
+        // They came from a server that doesn't take tests or typing times.
         let expected = CreditRules {
             testing: false,
             previews: false,
+            typing: false,
             ..rules
         };
         assert_eq!(old, expected);
