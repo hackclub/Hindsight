@@ -181,7 +181,12 @@ const agentNames: Record<string, string> = {
   gemini_cli: 'Gemini CLI',
   copilot: 'Copilot',
   zed_agent: 'Zed',
-  opencode: 'OpenCode'
+  opencode: 'OpenCode',
+  pi: 'Pi',
+  qwen_code: 'Qwen Code',
+  kimi_code: 'Kimi Code',
+  cline: 'Cline',
+  kilo_code: 'Kilo Code'
 };
 
 /** `claude_code` -> `Claude Code`; a source the app doesn't know keeps its key. */

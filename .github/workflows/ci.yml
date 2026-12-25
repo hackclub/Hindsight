@@ -119,6 +119,16 @@ jobs:
       - run: npm run check
       - run: npm run build
 
+  plugins:
+    name: agent plugins
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test "adapters/test/*.test.mjs"
+
   docs:
     name: docs site
     runs-on: ubuntu-latest

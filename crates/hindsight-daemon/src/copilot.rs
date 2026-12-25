@@ -483,7 +483,7 @@ fn parse_usage(bytes: &[u8], base: u64, from_last_prompt: bool) -> RunUsage {
 /// Where Copilot keeps its files, for a hook running under it: `COPILOT_HOME` is in its
 /// environment.
 fn copilot_dir() -> Option<PathBuf> {
-    Some(copilot_home(directories::BaseDirs::new()?.home_dir()))
+    Some(copilot_home(&crate::config::home_dir()?))
 }
 
 /// What the run that just stopped used: the log's lines since the last time it was read for

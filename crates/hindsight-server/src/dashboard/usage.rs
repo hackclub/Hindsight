@@ -355,6 +355,11 @@ fn agent_label(key: &str) -> String {
         "copilot" => "Copilot",
         "zed_agent" => "Zed",
         "opencode" => "OpenCode",
+        "pi" => "Pi",
+        "qwen_code" => "Qwen Code",
+        "kimi_code" => "Kimi Code",
+        "cline" => "Cline",
+        "kilo_code" => "Kilo Code",
         other => other,
     }
     .to_string()

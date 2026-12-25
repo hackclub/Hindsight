@@ -89,6 +89,11 @@ jobs:
       - name: Install the desktop app's packages
         working-directory: apps/desktop
         run: npm ci
+      # Compiles the JetBrains plugin.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
       - name: Build the app and its installer
         run: node scripts/build-installer.mjs
         env:

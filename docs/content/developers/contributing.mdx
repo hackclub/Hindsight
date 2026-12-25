@@ -49,8 +49,8 @@ There are four workflows.
 
 | Workflow | Runs on | What it does |
 |---|---|---|
-| CI (`ci.yml`) | pull requests, pushes to `main` | **fmt + clippy**, **tests** against a Postgres 17 service (`DATABASE_URL` set, so the server's integration tests run), and the **desktop frontend** (`npm run check`, `npm run build`). |
-| Build (`build.yml`) | pull requests, Mondays at 04:00 UTC, by hand | Builds the daemon, the VS Code extension and the installer on Windows x64, macOS Apple Silicon, macOS Intel, Linux x64 and Linux ARM. Each installer is kept as a run artifact for 14 days, so you can download one from any pull request and try it. It skips pull requests that only touch Markdown, `docs/`, `img/`, `website/`, `deploy/`, the server crate, or the Docker files. |
+| CI (`ci.yml`) | pull requests, pushes to `main` | **fmt + clippy**, **tests** against a Postgres 17 service (`DATABASE_URL` set, so the server's integration tests run), the **desktop frontend** (`npm run check`, `npm run build`), and the **agent plugins** (Pi, Cline, Kilo Code). |
+| Build (`build.yml`) | pull requests, Mondays at 04:00 UTC, by hand | Builds the daemon, the VS Code extension, the JetBrains plugin and the installer on Windows x64, macOS Apple Silicon, macOS Intel, Linux x64 and Linux ARM. Each installer is kept as a run artifact for 14 days, so you can download one from any pull request and try it. It skips pull requests that only touch Markdown, `docs/`, `img/`, `website/`, `deploy/`, the server crate, or the Docker files. |
 | Server image (`server-image.yml`) | pushes to `main` that touch the server, core, `website/`, `Cargo.toml`, `Cargo.lock` or the Dockerfile | Publishes the server image to `ghcr.io`. |
 | Downstream builds (`downstream.yml`) | the same pushes | Starts a build in another repository, if the maintainers configured one. Does nothing otherwise. |
 

@@ -245,7 +245,7 @@ impl Supervisor {
     /// Run `hindsight-daemon connect` now and wait for it: what it printed, one line per tool
     /// (also kept in `connect.log`). Setup's tools step shows each line as it comes back. None
     /// in a development build, which has no daemon of its own to point the tools at.
-    pub fn connect_now(&self, vsix: Option<PathBuf>) -> Result<Option<String>, String> {
+    pub fn connect_now(&self, resources: Option<PathBuf>) -> Result<Option<String>, String> {
         // A development build borrows the installed daemon, so the hooks point at that and
         // never at `target/debug`; with no app installed there's nothing to connect with.
         let Some(exe) = self
@@ -255,16 +255,11 @@ impl Supervisor {
         else {
             return Ok(None);
         };
-        // The extension ships next to the daemon in an install; a development build has
-        // none of its own.
-        let vsix = vsix
-            .filter(|v| v.is_file())
-            .or_else(|| Some(exe.parent()?.join("hindsight-vscode.vsix")));
         let mut cmd = Command::new(&exe);
         cmd.arg("connect").stdin(Stdio::null());
-        if let Some(vsix) = vsix.filter(|v| v.is_file()) {
-            cmd.arg("--vscode-extension").arg(vsix);
-        }
+        // The packages ship next to the daemon in an install; a development build has none of
+        // its own.
+        add_packages(&mut cmd, &[resources.as_deref(), exe.parent()]);
         in_background(&mut cmd);
         let out = cmd
             .output()
@@ -282,7 +277,7 @@ impl Supervisor {
         Ok(Some(stdout))
     }
 
-    pub fn connect_tools(&self, vsix: Option<PathBuf>) {
+    pub fn connect_tools(&self, resources: Option<PathBuf>) {
         let (Some(exe), Some(dir)) = (self.exe.clone(), self.data_dir.clone()) else {
             return;
         };
@@ -293,9 +288,7 @@ impl Supervisor {
             };
             let mut cmd = Command::new(&exe);
             cmd.arg("connect");
-            if let Some(vsix) = vsix.filter(|v| v.is_file()) {
-                cmd.arg("--vscode-extension").arg(vsix);
-            }
+            add_packages(&mut cmd, &[resources.as_deref()]);
             let Ok(err) = log.try_clone() else { return };
             cmd.stdin(Stdio::null()).stdout(log).stderr(err);
             in_background(&mut cmd);
@@ -303,6 +296,23 @@ impl Supervisor {
                 let _ = child.wait();
             }
         });
+    }
+}
+
+/// The packages `connect` installs, as the app's resources name them, by the option that takes
+/// each: the VS Code extension and the JetBrains plugin.
+const PACKAGES: [(&str, &str); 2] = [
+    ("--vscode-extension", "hindsight-vscode.vsix"),
+    ("--jetbrains-plugin", "hindsight-jetbrains.jar"),
+];
+
+/// Pass each package to `connect`, from the first of `dirs` that has it.
+fn add_packages(cmd: &mut Command, dirs: &[Option<&Path>]) {
+    for (option, file) in PACKAGES {
+        let found = dirs.iter().flatten().map(|d| d.join(file));
+        if let Some(path) = found.into_iter().find(|p| p.is_file()) {
+            cmd.arg(option).arg(path);
+        }
     }
 }
 

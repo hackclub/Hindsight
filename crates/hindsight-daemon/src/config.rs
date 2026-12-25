@@ -65,6 +65,34 @@ impl Config {
     }
 }
 
+/// Your home folder. `HINDSIGHT_HOME` stands in for it, so a test build can `connect` to a
+/// folder of its own: on Windows nothing else can, since the real one comes from the system
+/// and not from `USERPROFILE`.
+pub fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HINDSIGHT_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| directories::BaseDirs::new().map(|d| d.home_dir().to_path_buf()))
+}
+
+/// `%APPDATA%` (Windows), where most apps keep their settings.
+pub fn app_data(home: &Path) -> PathBuf {
+    windows_dir("APPDATA", home, "Roaming")
+}
+
+/// `%LOCALAPPDATA%` (Windows).
+pub fn local_app_data(home: &Path) -> PathBuf {
+    windows_dir("LOCALAPPDATA", home, "Local")
+}
+
+fn windows_dir(var: &str, home: &Path, name: &str) -> PathBuf {
+    std::env::var_os(var)
+        // A stand-in home has its own.
+        .filter(|v| !v.is_empty() && std::env::var_os("HINDSIGHT_HOME").is_none())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join("AppData").join(name))
+}
+
 fn env_parse<T: std::str::FromStr>(key: &str) -> Option<T> {
     std::env::var(key).ok().and_then(|v| v.trim().parse().ok())
 }

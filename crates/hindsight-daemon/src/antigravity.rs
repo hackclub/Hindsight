@@ -320,8 +320,8 @@ fn scan(path: &Path, state: &mut State, now: DateTime<Utc>) -> Result<Scan> {
 /// `~/...` as Antigravity may write it, from the home directory.
 fn expand_home(path: &str) -> PathBuf {
     match path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\")) {
-        Some(rest) => directories::BaseDirs::new()
-            .map(|d| d.home_dir().join(rest))
+        Some(rest) => crate::config::home_dir()
+            .map(|h| h.join(rest))
             .unwrap_or_else(|| PathBuf::from(path)),
         None => PathBuf::from(path),
     }

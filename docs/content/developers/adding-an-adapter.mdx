@@ -13,10 +13,10 @@ Pick the one the tool already makes easy.
 
 | Way | Used by | Good when |
 |---|---|---|
-| `hindsight-daemon emit --source <name>` with JSON on stdin | Claude Code, Codex, Copilot, Cursor, Antigravity, Gemini CLI, OpenCode | The tool can run a command on events (hooks). |
+| `hindsight-daemon emit --source <name>` with JSON on stdin | Claude Code, Codex, Copilot, Cursor, Antigravity, Gemini CLI, OpenCode, Pi, Cline, Kilo Code, Qwen Code, Kimi Code | The tool can run a command on events (hooks). |
 | `POST /v1/editor` on the local API | The VS Code extension | The tool is an editor you can write an extension for. |
 | `POST /v1/events` on the local API | Anything else | You can build whole events yourself. |
-| The daemon as a language server (`hindsight-daemon lsp`) | Zed | The tool has no way to watch edits except by being a language server. |
+| The daemon as a language server (`hindsight-daemon lsp`) | Zed, Neovim, Vim, Sublime Text, JetBrains IDEs | The tool speaks the Language Server Protocol, or its plugins can watch edits and pass them on. |
 
 The daemon also answers WakaTime and Hackatime heartbeats, so old plugins can point at it, and it reads Zed's own agent threads off disk since Zed's agent has no hooks.
 
@@ -93,7 +93,7 @@ echo '{"hook_event_name":"UserPromptSubmit","session_id":"abc","cwd":"/home/me/m
 hindsight-daemon status
 ```
 
-If the tool's payloads look different from Claude Code's, translate them in the daemon rather than in the tool. Codex, Copilot, Cursor, Antigravity and Gemini CLI each have a module (`codex.rs`, `copilot.rs`, `cursor.rs`, `antigravity.rs`, `gemini.rs`) that maps their payloads into the same `HookInput` struct. The OpenCode plugin does the opposite and does its translating in TypeScript (`adapters/opencode/src/payload.ts`) before calling `emit`.
+If the tool's payloads look different from Claude Code's, translate them in the daemon rather than in the tool. Codex, Copilot, Cursor, Antigravity, Gemini CLI, Qwen Code and Kimi Code each have a module (`codex.rs`, `copilot.rs`, `cursor.rs`, `antigravity.rs`, `gemini.rs`, `qwen.rs`, `kimi.rs`) that maps their payloads into the same `HookInput` struct. The plugins for OpenCode, Pi, Cline and Kilo Code do the opposite and translate before calling `emit`.
 
 ## The local API route
 
@@ -147,7 +147,7 @@ Add `adapters/<tool>/hooks.json` that runs `hindsight-daemon emit --source <name
 If it isn't Claude Code's shape, add a module in `crates/hindsight-daemon/src` that turns it into a `HookInput`, and call it from `emit` in `main.rs`.
 </Step>
 <Step title="Teach `connect` about it">
-Add `connect_<tool>` and `disconnect_<tool>` in `connect.rs`, with an `Outcome` for each case, and call them from `connect()` and `disconnect()`. Add tests for the config merging, like the ones already in that file.
+If a single file is enough, add it to `file_plugins` in `connect/plugins.rs` and you're done. Otherwise add `connect_<tool>` and `disconnect_<tool>` in `connect.rs`, with an `Outcome` for each case, and call them from `connect()` and `disconnect()`. Add tests for the config merging, like the ones already in that file.
 </Step>
 <Step title="Tell git who made a commit">
 If the tool's shell sets an environment variable, add it to `git::agent_from_env`, so the commit hook can tell your commits from the agent's. Pick a variable only the agent's own commands get, not one a terminal you open from the tool would inherit.

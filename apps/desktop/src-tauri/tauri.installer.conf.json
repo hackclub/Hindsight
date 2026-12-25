@@ -3,7 +3,8 @@
   "bundle": {
     "externalBin": ["binaries/hindsight-daemon"],
     "resources": {
-      "binaries/hindsight-vscode.vsix": "hindsight-vscode.vsix"
+      "binaries/hindsight-vscode.vsix": "hindsight-vscode.vsix",
+      "binaries/hindsight-jetbrains.jar": "hindsight-jetbrains.jar"
     },
     "macOS": {
       "signingIdentity": "-"

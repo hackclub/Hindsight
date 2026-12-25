@@ -10,8 +10,8 @@
 //!   `hooks.json` (`$CODEX_HOME` or `~/.codex`). Codex runs them only once you trust them.
 //! * **OpenCode**: the plugin from `adapters/opencode`, written to its global plugins
 //!   directory, with a `daemon-path` file naming this binary.
-//! * **VS Code and Cursor**: the extension package given with `--vscode-extension`, through
-//!   the editor's own `--install-extension`.
+//! * **VS Code, Cursor, Antigravity, Devin, Windsurf and VSCodium**: the extension package
+//!   given with `--vscode-extension`, through the editor's own `--install-extension`.
 //! * **Cursor's agent and Tab**: the hooks from `adapters/cursor/hooks.json`, merged into
 //!   `~/.cursor/hooks.json`.
 //! * **Copilot's agent** (VS Code's agent mode and the Copilot CLI): the hooks from
@@ -26,6 +26,8 @@
 //! * **Zed**: a `daemon-path` file naming this binary, in the work directory of Zed's
 //!   Hindsight extension (`adapters/zed`), the one place the extension can read from. It
 //!   runs that binary as its language server (`hindsight-daemon lsp`).
+//! * **Pi, Cline, Kilo Code, Qwen Code, Kimi Code, Neovim, Vim, Sublime Text and the JetBrains
+//!   IDEs**: see [`plugins`].
 
 use std::ffi::OsStr;
 use std::io::Read;
@@ -35,6 +37,12 @@ use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
 use serde_json::{Map, Value};
+
+use crate::config;
+
+mod plugins;
+
+pub(crate) use plugins::tool_states;
 
 /// What happened to one tool.
 #[derive(Debug, PartialEq, Eq)]
@@ -72,10 +80,7 @@ struct Places {
 
 impl Places {
     fn detect() -> Result<Self> {
-        let home = directories::BaseDirs::new()
-            .context("could not determine a home directory")?
-            .home_dir()
-            .to_path_buf();
+        let home = config::home_dir().context("could not determine a home directory")?;
         let claude = std::env::var_os("CLAUDE_CONFIG_DIR")
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
@@ -97,7 +102,7 @@ impl Places {
 }
 
 /// `hindsight-daemon connect`. Returns false when a tool failed.
-pub fn connect(exe: &Path, vsix: Option<&Path>) -> Result<bool> {
+pub fn connect(exe: &Path, vsix: Option<&Path>, jetbrains: Option<&Path>) -> Result<bool> {
     let places = Places::detect()?;
     let mut steps = vec![
         ("Claude Code", connect_claude(&places.claude, exe)),
@@ -137,6 +142,26 @@ pub fn connect(exe: &Path, vsix: Option<&Path>) -> Result<bool> {
         connect_antigravity_hooks(&gemini, antigravity_installed, exe),
     ));
     steps.push(("Zed", connect_zed(&zed_data_dirs(&places.home), exe)));
+    let files = plugins::file_plugins(&places.home);
+    for plugin in &files {
+        steps.push((plugin.name, plugins::connect_file(plugin, exe)));
+    }
+    steps.push((
+        "Qwen Code",
+        plugins::connect_qwen(&plugins::qwen_dir(&places.home), exe),
+    ));
+    steps.push((
+        "Kimi Code",
+        plugins::connect_kimi(&crate::kimi::kimi_home(&places.home), exe),
+    ));
+    steps.push((
+        "JetBrains IDEs",
+        plugins::connect_jetbrains(
+            &plugins::jetbrains_plugin_dirs(&places.home),
+            jetbrains,
+            exe,
+        ),
+    ));
     Ok(report(&steps))
 }
 
@@ -180,6 +205,22 @@ pub fn disconnect(data_dir: &Path) -> Result<bool> {
         disconnect_antigravity_hooks(&gemini, antigravity_installed),
     ));
     steps.push(("Zed", disconnect_zed(&zed_data_dirs(&places.home))));
+    let files = plugins::file_plugins(&places.home);
+    for plugin in &files {
+        steps.push((plugin.name, plugins::disconnect_file(plugin)));
+    }
+    steps.push((
+        "Qwen Code",
+        plugins::disconnect_qwen(&plugins::qwen_dir(&places.home)),
+    ));
+    steps.push((
+        "Kimi Code",
+        plugins::disconnect_kimi(&crate::kimi::kimi_home(&places.home)),
+    ));
+    steps.push((
+        "JetBrains IDEs",
+        plugins::disconnect_jetbrains(&plugins::jetbrains_plugin_dirs(&places.home)),
+    ));
     steps.push(("Browser extension", disconnect_browser(data_dir)));
     Ok(report(&steps))
 }
@@ -1139,12 +1180,14 @@ fn disconnect_opencode(config: &Path) -> Result<Outcome> {
     Ok(Outcome::Disconnected(format!("removed {}", dir.display())))
 }
 
-// ---- VS Code and Cursor -------------------------------------------------------------------
+// ---- VS Code and its kin -------------------------------------------------------------------
 
 const VSCODE_PACKAGE: &str = include_str!("../../../adapters/vscode/package.json");
 
 /// Editors that run the VS Code extension.
 struct Editor {
+    /// Its id in `/v1/connections`.
+    conn: &'static str,
     name: &'static str,
     /// In the home directory; exists once the editor has run.
     data_dir: &'static str,
@@ -1152,21 +1195,43 @@ struct Editor {
     cli: &'static str,
 }
 
-const EDITORS: [Editor; 3] = [
+const EDITORS: [Editor; 6] = [
     Editor {
+        conn: "vscode",
         name: "VS Code",
         data_dir: ".vscode",
         cli: "code",
     },
     Editor {
+        conn: "cursor_editor",
         name: "Cursor",
         data_dir: ".cursor",
         cli: "cursor",
     },
     Editor {
+        conn: "antigravity_editor",
         name: "Antigravity",
         data_dir: ".antigravity-ide",
         cli: "antigravity-ide",
+    },
+    // What Windsurf became. A Windsurf that never updated is still its own app.
+    Editor {
+        conn: "devin_editor",
+        name: "Devin",
+        data_dir: ".devin",
+        cli: "devin-desktop",
+    },
+    Editor {
+        conn: "windsurf_editor",
+        name: "Windsurf",
+        data_dir: ".windsurf",
+        cli: "windsurf",
+    },
+    Editor {
+        conn: "vscodium_editor",
+        name: "VSCodium",
+        data_dir: ".vscode-oss",
+        cli: "codium",
     },
 ];
 
@@ -1196,12 +1261,7 @@ pub(crate) fn editor_extensions(home: &Path) -> Vec<(&'static str, &'static str,
             } else {
                 EditorExtension::Missing
             };
-            let conn = match editor.cli {
-                "code" => "vscode",
-                "cursor" => "cursor_editor",
-                _ => "antigravity_editor",
-            };
-            (conn, editor.name, state)
+            (editor.conn, editor.name, state)
         })
         .collect()
 }
@@ -1260,9 +1320,7 @@ fn on_path(name: &str) -> Option<PathBuf> {
 fn cli_fallbacks(cli: &str, home: &Path) -> Vec<PathBuf> {
     #[cfg(windows)]
     {
-        let local = std::env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.join("AppData").join("Local"));
+        let local = config::local_app_data(home);
         let program_files = std::env::var_os("ProgramFiles")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from(r"C:\Program Files"));
@@ -1276,6 +1334,12 @@ fn cli_fallbacks(cli: &str, home: &Path) -> Vec<PathBuf> {
             "antigravity-ide" => {
                 vec![local.join(r"Programs\Antigravity IDE\bin\antigravity-ide.cmd")]
             }
+            "devin-desktop" => vec![local.join(r"Programs\Devin\bin\devin-desktop.cmd")],
+            "windsurf" => vec![local.join(r"Programs\Windsurf\bin\windsurf.cmd")],
+            "codium" => vec![
+                local.join(r"Programs\VSCodium\bin\codium.cmd"),
+                program_files.join(r"VSCodium\bin\codium.cmd"),
+            ],
             _ => Vec::new(),
         }
     }
@@ -1285,6 +1349,9 @@ fn cli_fallbacks(cli: &str, home: &Path) -> Vec<PathBuf> {
             "code" => "Visual Studio Code.app",
             "cursor" => "Cursor.app",
             "antigravity-ide" => "Antigravity IDE.app",
+            "devin-desktop" => "Devin.app",
+            "windsurf" => "Windsurf.app",
+            "codium" => "VSCodium.app",
             _ => return Vec::new(),
         };
         let bin = format!("{app}/Contents/Resources/app/bin/{cli}");
@@ -1445,9 +1512,7 @@ const ZED_DAEMON_PATH: &str = "daemon-path";
 pub(crate) fn zed_data_dirs(home: &Path) -> Vec<PathBuf> {
     #[cfg(windows)]
     {
-        let local = std::env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.join("AppData").join("Local"));
+        let local = config::local_app_data(home);
         vec![local.join("Zed")]
     }
     #[cfg(target_os = "macos")]
@@ -1555,14 +1620,14 @@ mod tests {
         assert!(!has_extension(&dir, "hackclub.hindsight"));
     }
 
-    fn temp_dir(name: &str) -> PathBuf {
+    pub(super) fn temp_dir(name: &str) -> PathBuf {
         let dir =
             std::env::temp_dir().join(format!("hindsight-connect-{name}-{}", uuid::Uuid::now_v7()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
 
-    fn exe() -> PathBuf {
+    pub(super) fn exe() -> PathBuf {
         PathBuf::from(r"C:\Users\Some One\AppData\Local\Hindsight\hindsight-daemon.exe")
     }
 

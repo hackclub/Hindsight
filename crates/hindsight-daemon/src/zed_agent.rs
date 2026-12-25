@@ -53,7 +53,7 @@ const MAX_THREAD_BYTES: u64 = 256 * 1024 * 1024;
 
 /// The threads files of every Zed installed (native and Flatpak).
 pub fn threads_dbs() -> Vec<PathBuf> {
-    let Some(home) = directories::BaseDirs::new().map(|d| d.home_dir().to_path_buf()) else {
+    let Some(home) = crate::config::home_dir() else {
         return Vec::new();
     };
     crate::connect::zed_data_dirs(&home)

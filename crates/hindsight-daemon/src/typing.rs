@@ -338,7 +338,8 @@ impl EditBatch {
     /// Reports for everything pending, emptying the batch. A document where nothing was
     /// typed (a paste on its own, the agent rewriting an open file) is dropped: only typing
     /// shows someone was at the keyboard.
-    pub fn drain(&mut self) -> Vec<EditorReport> {
+    /// `app` is the editor they were typed in, by its shown name.
+    pub fn drain(&mut self, app: &str) -> Vec<EditorReport> {
         self.pending
             .drain()
             .filter(|(_, p)| p.typed > 0)
@@ -350,8 +351,7 @@ impl EditBatch {
                 typed_chars: p.typed,
                 other_chars: p.other,
                 deleted_keys: Some(p.deleted),
-                // Only the Zed language server batches edits here.
-                app: Some("Zed".into()),
+                app: Some(app.to_string()),
                 lines: Vec::new(),
             })
             .collect()
@@ -651,7 +651,7 @@ mod tests {
             },
             3,
         );
-        let out = b.drain();
+        let out = b.drain("Zed");
         assert_eq!(out.len(), 1);
         let r = &out[0];
         assert_eq!(r.file.as_deref(), Some("/b.rs"));

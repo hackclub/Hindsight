@@ -33,12 +33,14 @@ mod gemini;
 mod git;
 mod history;
 mod hook;
+mod kimi;
 mod login;
 mod lsp;
 mod pictures;
 mod presence;
 mod preview;
 mod profile;
+mod qwen;
 mod recap;
 mod review;
 mod site;
@@ -115,16 +117,19 @@ enum Command {
     /// Print what would be recorded from Zed's own agent as you use it, without recording
     /// anything, to check it works. Ctrl+C stops it.
     ZedAgent,
-    /// Hook this daemon into the tools you have installed: Claude Code's hooks, the OpenCode
-    /// plugin, and the VS Code / Cursor extension. Safe to run again; changes only what's
-    /// missing or points at another copy of the daemon.
+    /// Hook this daemon into the agents and editors you have installed. Safe to run again;
+    /// changes only what's missing or points at another copy of the daemon.
     Connect {
-        /// The extension package (`.vsix`) to install into VS Code and Cursor.
+        /// The extension package (`.vsix`) to install into VS Code and the editors built on it.
         #[arg(long)]
         vscode_extension: Option<std::path::PathBuf>,
+        /// The plugin (`.jar`) to install into the JetBrains IDEs.
+        #[arg(long)]
+        jetbrains_plugin: Option<std::path::PathBuf>,
     },
-    /// Serve the Language Server Protocol on stdin/stdout, counting your typing. Zed's
-    /// Hindsight extension runs this; it offers no language features.
+    /// Serve the Language Server Protocol on stdin/stdout, counting your typing. The Hindsight
+    /// plugins for Zed, Neovim, Vim, Sublime Text and the JetBrains IDEs run this; it offers
+    /// no language features.
     Lsp,
     /// Remove what `connect` added. Commit hooks in your repos stay; they do nothing once
     /// the daemon is gone.
@@ -215,9 +220,16 @@ fn real_main(cli: Cli) -> Result<()> {
             }
             Ok(())
         }
-        Command::Connect { vscode_extension } => {
+        Command::Connect {
+            vscode_extension,
+            jetbrains_plugin,
+        } => {
             let exe = std::env::current_exe().context("finding this binary")?;
-            if !connect::connect(&exe, vscode_extension.as_deref())? {
+            if !connect::connect(
+                &exe,
+                vscode_extension.as_deref(),
+                jetbrains_plugin.as_deref(),
+            )? {
                 std::process::exit(1);
             }
             Ok(())
@@ -301,14 +313,36 @@ fn emit(source: &str) -> Result<()> {
     } else {
         None
     };
+    // Qwen Code's hooks are Claude Code's, but some are about helpers of its own (see `qwen`);
+    // Kimi Code's have fields of their own (see `kimi`).
+    let qwen_payload = if source == Source::qwen_code() {
+        let v: serde_json::Value = serde_json::from_str(&raw).context("parsing hook JSON")?;
+        if !qwen::wanted(&v) {
+            return Ok(());
+        }
+        Some(v)
+    } else {
+        None
+    };
+    let kimi_payload = if source == Source::kimi_code() {
+        let v: serde_json::Value = serde_json::from_str(&raw).context("parsing hook JSON")?;
+        if !kimi::wanted(&v) {
+            return Ok(());
+        }
+        Some(v)
+    } else {
+        None
+    };
     let mut input: hook::HookInput = match (&cursor_payload, &antigravity_payload, &gemini_payload)
     {
         (Some(v), _, _) => cursor::translate(v),
         (_, Some(v), _) => antigravity::translate(v),
         (_, _, Some(v)) => gemini::translate(v),
-        _ => match &copilot_payload {
-            Some(v) => copilot::translate(v),
-            None => serde_json::from_str(&raw).context("parsing hook JSON")?,
+        _ => match (&copilot_payload, &qwen_payload, &kimi_payload) {
+            (Some(v), _, _) => copilot::translate(v),
+            (_, Some(v), _) => qwen::translate(v),
+            (_, _, Some(v)) => kimi::translate(v),
+            _ => serde_json::from_str(&raw).context("parsing hook JSON")?,
         },
     };
     // Hooks inherit Claude Code's environment, which says whether the session is headless.
@@ -367,6 +401,24 @@ fn emit(source: &str) -> Result<()> {
             attach_reply(&mut fin, run.usage.reply_chars.unwrap_or(0));
             from_transcript.push(fin);
         }
+    }
+    // Qwen Code's tokens, headless verdict, and a run you stopped, which ran no hook.
+    if let Some(v) = &qwen_payload {
+        if let Some(run) = qwen::annotate(&db, &hasher, v, &mut input, now)? {
+            let mut fin =
+                hindsight_core::Event::new(run.at, source.clone(), EventKind::AgentRunFinished)
+                    .with_project(input.cwd.as_deref().and_then(hook::project_from_cwd));
+            fin.meta.session_hash = input.session_id.as_deref().map(|s| hasher.hash(s));
+            fin.meta.interrupts = Some(1);
+            attach_usage(&mut fin, &run.usage.tokens, run.usage.model);
+            attach_reply(&mut fin, run.usage.reply_chars);
+            from_transcript.push(fin);
+        }
+    }
+    // Kimi Code's headless verdict and tokens (in the session's log).
+    if let Some(v) = &kimi_payload {
+        let home = config::home_dir().map(|h| kimi::kimi_home(&h));
+        kimi::annotate(&db, &hasher, v, &mut input, home.as_deref())?;
     }
     // Antigravity's prompts and tokens are in its transcript.
     if let Some(v) = &antigravity_payload {
@@ -557,7 +609,7 @@ fn git_hook() -> Result<()> {
     }
     // An agent's shell says so (CLAUDECODE, OPENCODE_SESSION_ID, CODEX_TOOL_CALL_ID): then
     // the agent made this commit, not you.
-    let agent = git::agent_from_env(|name| std::env::var_os(name).is_some());
+    let agent = git::agent_from_env(|name| std::env::var_os(name).is_some_and(|v| !v.is_empty()));
     let mut event = git::commit_event(&root, Utc::now(), agent);
     let db = Db::open(&cfg.db_path())?;
     if let Some(p) = &event.project {

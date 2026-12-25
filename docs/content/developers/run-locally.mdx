@@ -124,13 +124,14 @@ The server's integration tests need Postgres. Point `DATABASE_URL` at the contai
 DATABASE_URL=postgres://hindsight:hindsight@localhost:5432/hindsight cargo test --workspace
 ```
 
-The two TypeScript adapters have their own tests:
+The adapters written in TypeScript and JavaScript have their own tests:
 
 ```bash
 cd adapters/vscode && npm ci && npm test
 cd adapters/opencode && npm ci && npm test
+node --test "adapters/test/*.test.mjs"   # Pi, Cline and Kilo Code, from the repo root
 ```
 
 ## Build an installer
 
-`node scripts/build-installer.mjs` builds the daemon, packages the VS Code extension and bundles the desktop app for your operating system. To make an installer that signs in at your own server, add `--server https://hindsight.example.com`. [Releasing](/developers/releasing#build-one-by-hand) covers what it does.
+`node scripts/build-installer.mjs` builds the daemon, packages the VS Code extension and the JetBrains plugin (which needs a JDK, 17 or newer) and bundles the desktop app for your operating system. To make an installer that signs in at your own server, add `--server https://hindsight.example.com`. [Releasing](/developers/releasing#build-one-by-hand) covers what it does.
