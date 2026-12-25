@@ -425,6 +425,11 @@ export const connectTools = () => invoke<ToolSetup[] | null>('connect_tools');
 export const getStartAtLogin = () => invoke<boolean | null>('get_start_at_login');
 export const setStartAtLogin = (on: boolean) => invoke<boolean>('set_start_at_login', { on });
 
+export type MenuBarIcon = 'body' | 'solid' | 'outline' | 'color';
+/** Null except on macOS. */
+export const getMenuBarIcon = () => invoke<MenuBarIcon | null>('get_menu_bar_icon');
+export const setMenuBarIcon = (icon: MenuBarIcon) => invoke<void>('set_menu_bar_icon', { icon });
+
 export const onBytePrompt =(cb: (p: BytePrompt) => void): Promise<UnlistenFn> =>
   listen<BytePrompt>('byte:prompt', (e) => cb(e.payload));
 
