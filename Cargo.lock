@@ -2742,6 +2742,7 @@ dependencies = [
  "wayland-client",
  "wayland-protocols",
  "wayland-protocols-plasma",
+ "windows-registry",
  "x11rb",
  "zbus 5.19.0",
 ]

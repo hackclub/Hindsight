@@ -51,7 +51,7 @@ use crate::db::Db;
 use crate::preview;
 use crate::site;
 use crate::testing::{self, OwnApps, Subject, Tracker, What};
-use crate::writing::{self, Input};
+use crate::writing::{self, Dictation, Input};
 
 /// How often focus and the idle timer are read.
 pub const SAMPLE_SECS: u64 = 5;
@@ -291,15 +291,22 @@ fn focus_of(window: &Window, apps: &[String]) -> Focus {
 }
 
 /// Where the input since the last sample went, for [`writing`]. `mouse`: it was only the mouse.
-/// Writing to Byte isn't writing a prompt.
-fn input_in(window: &Window, focus: Focus, mouse: bool) -> Input {
-    match (window, focus) {
-        (_, Focus::Unknown) => Input::Unknown,
-        (Window::App { names, .. }, Focus::Agent(_)) if !mouse && !any_of(names, OWN_APP) => {
-            Input::Typing
-        }
-        _ => Input::Other,
+/// `dictating`: you're speaking, whatever the mouse does. Writing to Byte isn't writing a
+/// prompt.
+fn input_in(window: &Window, focus: Focus, mouse: bool, dictating: bool) -> Input {
+    match focus {
+        Focus::Unknown => Input::Unknown,
+        _ if !takes_prompts(window, focus) => Input::Other,
+        _ if dictating => Input::Dictating,
+        _ if mouse => Input::Other,
+        _ => Input::Typing,
     }
+}
+
+/// Whether an agent app other than Hindsight itself is in front.
+fn takes_prompts(window: &Window, focus: Focus) -> bool {
+    let own = matches!(window, Window::App { names, .. } if any_of(names, OWN_APP));
+    matches!(focus, Focus::Agent(_)) && !own
 }
 
 /// Whether the mouse pointer moved between two samples. Typing doesn't move it.
@@ -373,6 +380,7 @@ mod os {
 mod front;
 #[cfg(target_os = "macos")]
 mod macos;
+mod mic;
 #[cfg(target_os = "macos")]
 use macos as os;
 
@@ -519,7 +527,9 @@ fn write(
         let mut e = Event::new(at, Source::Daemon, kind).with_project(project.clone());
         e.meta.app = app.map(str::to_string);
         if kind == EventKind::UserActive {
-            e.meta.input_secs = writing::before_input(db, at, before);
+            if let Some(written) = writing::before_input(db, at, before) {
+                written.note(&mut e.meta);
+            }
         }
         db.insert_event(&e)?;
     }
@@ -604,20 +614,32 @@ async fn run_loop(db: Db, open: site::Open, preview: preview::Open) {
     let tests = testing::writer(db.clone());
     let mut probe = os::Probe::new().await;
     let mut pace = Pace::default();
+    let (mut microphones, mut dictation) = (Microphones::default(), Dictation::default());
+    let mut dictating = false;
     loop {
         // `now` is read right after the idle time, so `now - idle` is when the input was.
         let idle = probe.idle().await;
         let now = Utc::now();
         let mouse = probe.mouse().await;
-        let due = pace.step(Instant::now(), idle, testing.testing());
-        if !due.anything() {
+        let mics = microphones.in_use(idle, dictating).await;
+        let due = pace.step(Instant::now(), idle, testing.testing() || dictating);
+        if !due.anything() && !dictation.asks(&mics) {
             writing::sample(now, idle, None);
         } else {
             let window = probe.window().await;
             let focus = focus_of(&window, &apps);
-            writing::sample(now, idle, Some(input_in(&window, focus, mouse)));
+            dictating = dictation.step(now, mics, takes_prompts(&window, focus));
+            let input =
+                (due.anything() || dictating).then(|| input_in(&window, focus, mouse, dictating));
+            writing::sample(now, idle, input);
             if due.presence {
                 let before = sampler.last_recorded;
+                // Someone dictating is there, though they touch nothing.
+                let idle = if dictating {
+                    Some(Duration::ZERO)
+                } else {
+                    idle
+                };
                 let events = sampler.step(now, idle, focus);
                 if let Err(e) = write(&db, now, &events, before) {
                     tracing::warn!(error = %e, "recording presence failed");
@@ -634,6 +656,31 @@ async fn run_loop(db: Db, open: site::Open, preview: preview::Open) {
         }
         SAMPLES.fetch_add(1, Ordering::Relaxed);
         tokio::time::sleep(due.next).await;
+    }
+}
+
+/// Asks which microphones are in use, for [`Dictation`]. Turning one on to dictate takes a
+/// key or a click, so there's nothing new to ask while you're away from both.
+#[derive(Default)]
+struct Microphones {
+    last: Option<(Instant, mic::InUse)>,
+}
+
+impl Microphones {
+    /// macOS has to run a program to say.
+    const EVERY: Duration =
+        Duration::from_millis(if cfg!(target_os = "macos") { 2_900 } else { 0 });
+
+    async fn in_use(&mut self, idle: Option<Duration>, dictating: bool) -> mic::InUse {
+        let here = idle.is_some_and(|idle| idle < Duration::from_secs(BUSY_FOR_SECS));
+        match &self.last {
+            Some((at, last)) if !(here || dictating) || at.elapsed() < Self::EVERY => last.clone(),
+            _ => {
+                let now = mic::in_use().await;
+                self.last = Some((Instant::now(), now.clone()));
+                now
+            }
+        }
     }
 }
 
@@ -690,6 +737,8 @@ pub async fn check(db: Option<Db>) -> Result<()> {
     let apps = agent_apps();
     let mut own_apps = OwnApps::default();
     let mut probe = os::Probe::new().await;
+    let (mut microphones, mut dictation) = (Microphones::default(), Dictation::default());
+    let mut dictating = false;
     println!("Watching focus and input every second; Ctrl+C stops.");
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     loop {
@@ -697,6 +746,7 @@ pub async fn check(db: Option<Db>) -> Result<()> {
         let idle = probe.idle().await;
         // What the last second's input was, to check that typing is told from the mouse.
         let mouse = probe.mouse().await;
+        let mics = microphones.in_use(idle, dictating).await;
         let input = match idle {
             Some(d) if d >= Duration::from_secs(1) => "",
             _ if mouse => "mouse",
@@ -713,6 +763,8 @@ pub async fn check(db: Option<Db>) -> Result<()> {
             Window::Unknown => "unknown".into(),
         };
         let focus = focus_of(&window, &apps);
+        dictating = dictation.step(Utc::now(), mics, takes_prompts(&window, focus));
+        let input = if dictating { "dictating" } else { input };
         // The open page or preview is only known to the running daemon.
         let open = (&site::Open::default(), &preview::Open::default());
         let yours = db
@@ -729,7 +781,7 @@ pub async fn check(db: Option<Db>) -> Result<()> {
             },
             Focus::Unknown => "can't tell: any input counts".into(),
         };
-        println!("idle {idle:>8}  |  {input:<6}  |  {verdict}  |  {seen}");
+        println!("idle {idle:>8}  |  {input:<9}  |  {verdict}  |  {seen}");
     }
 }
 
@@ -878,16 +930,27 @@ mod tests {
             names: vec![name.into()],
             exe: None,
         };
-        assert_eq!(input_in(&app("code"), AGENT, false), Input::Typing);
-        assert_eq!(input_in(&app("code"), AGENT, true), Input::Other);
-        assert_eq!(input_in(&app("slack"), Other, false), Input::Other);
-        assert_eq!(input_in(&Window::Nothing, Other, false), Input::Other);
-        // An answer to Byte isn't a prompt.
+        assert_eq!(input_in(&app("code"), AGENT, false, false), Input::Typing);
+        assert_eq!(input_in(&app("code"), AGENT, true, false), Input::Other);
+        // Your voice, whatever the mouse does meanwhile.
+        for mouse in [false, true] {
+            let input = input_in(&app("code"), AGENT, mouse, true);
+            assert_eq!(input, Input::Dictating);
+        }
+        assert_eq!(input_in(&app("slack"), Other, false, false), Input::Other);
         assert_eq!(
-            input_in(&app("hindsight-desktop"), Focus::Agent(None), false),
+            input_in(&Window::Nothing, Other, false, false),
             Input::Other
         );
-        assert_eq!(input_in(&Window::Unknown, Unknown, false), Input::Unknown);
+        // An answer to Byte isn't a prompt.
+        assert_eq!(
+            input_in(&app("hindsight-desktop"), Focus::Agent(None), false, false),
+            Input::Other
+        );
+        assert_eq!(
+            input_in(&Window::Unknown, Unknown, false, false),
+            Input::Unknown
+        );
     }
 
     #[test]

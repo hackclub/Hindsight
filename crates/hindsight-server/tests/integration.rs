@@ -977,6 +977,8 @@ async fn a_prompt_from_another_computer_is_worth_the_typing_there() {
             let secs = i * 15 - 2;
             let mut e = at(secs, Source::Daemon, EventKind::UserActive);
             e.meta.input_secs = Some(if (555..600).contains(&secs) { 15 } else { 0 });
+            // Some of it dictated.
+            e.meta.dictated_secs = (secs == 583).then_some(9);
             e
         })
         .collect();

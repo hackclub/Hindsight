@@ -653,8 +653,8 @@ mod tests {
                 e.meta.input_secs = Some(secs);
             }
         };
-        assert_eq!(reason(&measured(EventKind::PromptSubmitted, 300)), None);
-        assert_eq!(reason(&measured(EventKind::PromptSubmitted, 301)), numbers);
+        assert_eq!(reason(&measured(EventKind::PromptSubmitted, 600)), None);
+        assert_eq!(reason(&measured(EventKind::PromptSubmitted, 601)), numbers);
         assert_eq!(reason(&measured(EventKind::UserActive, 15)), None);
         assert_eq!(reason(&measured(EventKind::UserActive, 61)), numbers);
         // Deletions belong on an edit, and are some of its keystrokes.

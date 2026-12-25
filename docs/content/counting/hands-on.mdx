@@ -79,19 +79,22 @@ The 5 minutes is also a default that the server sets.
 
 ## Writing a prompt counts
 
-Writing a long prompt takes time, and that time is hands-on even if another agent is busy while you write. Hindsight measures how long you typed in your agent apps before you sent it, since your last prompt. Two things limit it:
+Writing a long prompt takes time, and that time is hands-on even if another agent is busy while you write. Hindsight measures how long you typed or dictated in your agent apps before you sent it, since your last prompt. All of that counts, however short the prompt ended up, within two limits:
 
-- **How long the prompt is.** You get at most a second for every 3 characters, so a 300-character prompt is worth up to 100 seconds however long you typed.
-- **5 minutes.** Typing from before that doesn't count.
+- **10 minutes.** Writing from before that doesn't count.
+- **3 seconds for every character.** Nobody writes that slowly. It's there because scrolling with the mouse wheel can look like typing, and a "looks good, commit it" after minutes of scrolling wasn't minutes of writing.
 
 | A 300-character prompt | Writing time |
 |---|---|
 | You typed for 80 seconds | 80 seconds |
-| You typed for 3 minutes | 100 seconds, the most for its length |
+| You thought about it and typed for 4 minutes | 4 minutes |
+| You dictated it in 20 seconds | 20 seconds |
 | You pasted it | None, or a second or two for the keys you pressed |
 | Nothing was measured | 100 seconds |
 
-Pauses of up to 10 seconds while you type are part of writing. Moving the mouse isn't, and neither is typing in another app or answering Byte. If you wrote the prompt somewhere else and pasted it in, or dictated it, it looks like a paste.
+Pauses of up to 10 seconds while you type are part of writing. Moving the mouse isn't, and neither is typing in another app or answering Byte. If you wrote the prompt somewhere else and pasted it in, it's a paste.
+
+Dictation counts from when its microphone turns on until it turns off, up to 5 minutes in one go, as long as an agent app is in front. That works with any dictation tool that turns the microphone on when you start and off when you stop. A tool that keeps it on all the time can't be told from a noise filter, so its text looks like a paste. So does dictation into a Bluetooth microphone on Linux. A call doesn't count, because it starts in another app.
 
 Sometimes nothing can be measured: the daemon had only just started, your desktop can't say which app is in front, or the prompt is from before Hindsight could measure this. Then the length alone decides, at 3 characters a second.
 

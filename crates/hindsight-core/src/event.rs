@@ -335,12 +335,17 @@ pub struct EventMeta {
     pub test_kind: Option<TestKind>,
     /// A count of seconds with input, never what the input was. On a test's input: in how many
     /// of the seconds since the test's last event there was any. On a prompt: how many you
-    /// spent typing before you sent it, short pauses included, as the computer it was sent
-    /// from saw it. On input in an agent app: how many of those since the last such event, for
+    /// spent typing or dictating before you sent it, short pauses included, as the computer it
+    /// was sent from saw it. On input in an agent app: how many of those since the last such event, for
     /// prompts sent to an agent on another computer. Absent where it wasn't measured, which
     /// isn't the same as 0. See [`crate::attention`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input_secs: Option<u32>,
+    /// How many of a prompt's (or presence's) `input_secs` you were dictating: a microphone
+    /// was in use, which you turned on in the agent app. Never what was said, which Hindsight
+    /// can't hear. Absent if none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dictated_secs: Option<u32>,
     /// The start of a test of a program only: how many seconds before it the program's file
     /// was last written, which is when it was built.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -545,6 +550,9 @@ impl Event {
             if m.input_secs.is_some() && !measured {
                 return Err("only prompts, presence and tests may count seconds of input");
             }
+            if m.dictated_secs > m.input_secs {
+                return Err("dictation is part of the seconds of input");
+            }
             let none = m.test_kind.is_none() && m.build_age_s.is_none() && m.code_hash.is_none();
             return if none {
                 Ok(())
@@ -711,6 +719,23 @@ mod tests {
         assert!(with(Source::Editor, EventKind::UserActive).is_err());
         assert!(with(Source::Editor, EventKind::EditorActivity).is_err());
         assert!(with(Source::Daemon, EventKind::FocusLost).is_err());
+
+        // Dictation is some of a prompt's or presence's seconds, and nothing else's.
+        let dictated = |source, kind, secs, dictated| {
+            let mut e = Event::new(Utc::now(), source, kind);
+            e.meta.input_secs = secs;
+            e.meta.dictated_secs = Some(dictated);
+            e.check_text()
+        };
+        use EventKind::{PromptSubmitted, UserActive};
+        assert_eq!(
+            dictated(Source::codex(), PromptSubmitted, Some(9), 9),
+            Ok(())
+        );
+        assert_eq!(dictated(Source::Daemon, UserActive, Some(9), 5), Ok(()));
+        assert!(dictated(Source::codex(), PromptSubmitted, Some(9), 10).is_err());
+        assert!(dictated(Source::codex(), PromptSubmitted, None, 1).is_err());
+        assert!(dictated(Source::Editor, EventKind::EditorActivity, None, 1).is_err());
 
         // A measured zero is written down; no measurement leaves the field out.
         let mut e = Event::new(Utc::now(), Source::ClaudeCode, EventKind::PromptSubmitted);

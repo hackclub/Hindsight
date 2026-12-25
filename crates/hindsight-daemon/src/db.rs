@@ -565,7 +565,7 @@ impl Db {
     /// sent; `None` leaves it as it is.
     pub fn measure_prompts(
         &self,
-        typed: impl Fn(DateTime<Utc>, Option<DateTime<Utc>>) -> Option<u32>,
+        typed: impl Fn(DateTime<Utc>, Option<DateTime<Utc>>) -> Option<crate::writing::Written>,
     ) -> Result<()> {
         let conn = self.conn();
         let pending: Vec<(String, i64, String)> = conn
@@ -588,10 +588,10 @@ impl Db {
                     |r| r.get(0),
                 )
                 .optional()?;
-            let Some(secs) = typed(e.ts, previous.map(ms_to_dt)) else {
+            let Some(written) = typed(e.ts, previous.map(ms_to_dt)) else {
                 continue;
             };
-            e.meta.input_secs = Some(secs);
+            written.note(&mut e.meta);
             conn.execute(
                 "UPDATE events SET json = ?2 WHERE id = ?1 AND batch_seq IS NULL",
                 params![id, serde_json::to_string(&e)?],

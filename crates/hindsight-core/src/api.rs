@@ -115,8 +115,8 @@ pub struct CreditRules {
     /// it does, the daemon records none, for the same reason.
     #[serde(default)]
     pub previews: bool,
-    /// The server takes how long you typed ([`crate::EventMeta::input_secs`]) on prompts and
-    /// on input in agent apps. Until it does, the daemon leaves it off, for the same reason.
+    /// The server takes how long you typed ([`crate::EventMeta::input_secs`]) or dictated
+    /// ([`crate::EventMeta::dictated_secs`]) on prompts and on input in agent apps. Until it does, the daemon leaves it off, for the same reason.
     #[serde(default)]
     pub typing: bool,
 }

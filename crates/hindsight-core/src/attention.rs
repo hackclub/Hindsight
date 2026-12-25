@@ -66,12 +66,13 @@
 //!   way, so tapping a key now and then doesn't either. A prompt or an answer to Byte reaches back only as
 //!   long as writing it took, and that time is Hands-on even while an agent works. See
 //!   [`contribution_span`].
-//! * **Writing time**: a prompt's length at [`COMPOSE_CHARS_PER_SEC`], or how long you were
-//!   seen typing before it, if that's less: a pasted prompt is long, but took no writing.
-//!   The daemon measures it ([`EventMeta::input_secs`](crate::EventMeta::input_secs)). For a
-//!   prompt typed on another computer than the agent's, the typing is that computer's
-//!   ([`remote_typing`]). A prompt nobody measured (an old event, a desktop that can't say
-//!   what's in front) goes by its length alone; one measured at 0 took no time.
+//! * **Writing time**: how long you were seen typing or dictating before a prompt, up to
+//!   [`WRITING_LOOKBACK_SECS`]: a pasted prompt is long, but took no writing, and a short one
+//!   you thought about took longer than its length says. The daemon measures it
+//!   ([`EventMeta::input_secs`](crate::EventMeta::input_secs)). For a prompt typed on another
+//!   computer than the agent's, the typing is that computer's ([`remote_typing`]). A prompt
+//!   nobody measured (an old event, a desktop that can't say what's in front) goes by its
+//!   length, at [`COMPOSE_CHARS_PER_SEC`]; one measured at 0 took no time.
 //! * **Reading**: when an agent run finishes, reading its result counts for a while even
 //!   without a contribution, for as long as the result takes to read: the text it showed at
 //!   [`READ_CHARS_PER_SEC`] and the lines it changed at [`READ_LINES_PER_SEC`], at least
@@ -124,16 +125,22 @@ pub const LONG_PROMPT_CHARS: u64 = 200;
 /// How far a quick reply (shorter than [`SUBSTANTIAL_TEXT_CHARS`]) reaches, either side.
 pub const QUICK_REPLY_SECS: i64 = 60;
 
-/// How fast a prompt or an answer to Byte is assumed to be written, in characters per
-/// second: typing speed, with pauses. Its reach back is the time that takes, from
+/// How fast a prompt or an answer to Byte is assumed to be written if nobody measured it, in
+/// characters per second: typing speed, with pauses. Its reach back is the time that takes, from
 /// [`QUICK_REPLY_SECS`] up to the full contribution window: a 40 character prompt took a
 /// minute at most, not five. That time counts as Hands-on even while an agent is working.
-/// A prompt whose typing was measured took no longer than that (see [`writing_secs`]).
+/// A prompt whose writing was measured took as long as it took (see [`writing_secs`]).
 pub const COMPOSE_CHARS_PER_SEC: u64 = 3;
 
-/// How far before a prompt typing may still be for it, at most. Typing before the previous
-/// prompt was for that one.
-pub const WRITING_LOOKBACK_SECS: i64 = 5 * 60;
+/// The most seconds of measured writing a prompt is believed to have taken per character.
+/// Far slower than anyone writes, rewriting included. It's there because on most desktops a
+/// mouse wheel turned without moving the pointer can't be told from typing: minutes of
+/// scrolling through the agent's output don't become the writing of "looks good, commit it".
+pub const MAX_WRITING_SECS_PER_CHAR: u64 = 3;
+
+/// How far before a prompt writing may still be for it, at most: a long prompt, written with
+/// care. Anything before the previous prompt was for that one.
+pub const WRITING_LOOKBACK_SECS: i64 = 10 * 60;
 
 /// Presence writes your input down at most this long after the event before it, while you
 /// keep giving input (see [`PROMPT_INPUT_SECS`]), so the typing an event counts lies within
@@ -198,9 +205,9 @@ pub fn contribution_reach(e: &Event, full: Duration) -> Option<Duration> {
 /// How far before and after `e` credit may count, if `e` is a contribution. A quick reply,
 /// or a prompt you already sent (`repeat`, see [`Repeats`]), reaches [`QUICK_REPLY_SECS`]
 /// either side. Otherwise it reaches `full` after; before, a prompt or an answer to Byte
-/// reaches only as far as writing it took ([`writing_secs`]), and anything else (an edit, a
-/// review, a commit) reaches `full`. However little it took to write (a paste), it reaches
-/// back [`QUICK_REPLY_SECS`].
+/// reaches as far as writing it took ([`writing_secs`]), which is more than `full` if it was
+/// measured to be, and anything else (an edit, a review, a commit) reaches `full`. However
+/// little it took to write (a paste), it reaches back [`QUICK_REPLY_SECS`].
 pub fn contribution_span(e: &Event, full: Duration, repeat: bool) -> Option<(Duration, Duration)> {
     span_measured(e, full, repeat, e.meta.input_secs)
 }
@@ -221,20 +228,33 @@ fn span_measured(
     }
     let before = match writing_secs(e, typed) {
         Some(secs) => {
+            let most = longest_writing(typed, full);
             let secs = i64::try_from(secs).unwrap_or(i64::MAX);
-            Duration::seconds(secs.min(full.num_seconds())).clamp(quick, full)
+            Duration::seconds(secs.min(most.num_seconds())).clamp(quick, most)
         }
         None => full,
     };
     Some((before, full))
 }
 
-/// How long writing `e` took, if it's a prompt or an answer to Byte: its length at
-/// [`COMPOSE_CHARS_PER_SEC`], or how long you were `typed` before it, if that was measured
-/// and is less. `None` if its length isn't known.
+/// How long writing `e` took, if it's a prompt or an answer to Byte: how long you `typed` (or
+/// dictated) before it, if that was measured, within [`MAX_WRITING_SECS_PER_CHAR`]. Otherwise
+/// its length at [`COMPOSE_CHARS_PER_SEC`]. `None` if its length isn't known.
 fn writing_secs(e: &Event, typed: Option<u32>) -> Option<u64> {
-    let by_length = composed_len(e)? / COMPOSE_CHARS_PER_SEC;
-    Some(typed.map_or(by_length, |t| by_length.min(t.into())))
+    let len = composed_len(e)?;
+    Some(match typed {
+        Some(secs) => u64::from(secs).min(len.saturating_mul(MAX_WRITING_SECS_PER_CHAR)),
+        None => len / COMPOSE_CHARS_PER_SEC,
+    })
+}
+
+/// How much writing time a prompt can have at most: the contribution window `full` if its
+/// length is all there is to go by, and as far back as writing is measured if it was.
+fn longest_writing(typed: Option<u32>, full: Duration) -> Duration {
+    match typed {
+        Some(_) => full.max(Duration::seconds(WRITING_LOOKBACK_SECS)),
+        None => full,
+    }
 }
 
 /// How many seconds you typed on another computer in `(from, to]` (milliseconds): the
@@ -892,10 +912,12 @@ fn analyze(events: &[(Device, &Event)], cfg: &AttentionConfig, now: DateTime<Utc
             .iter()
             .filter(|&&(d, e)| typed(d, e) && !is_quick_reply(e) && !repeats.is_repeat(e))
             .filter_map(|&(d, e)| {
-                let secs = writing_secs(e, typed_before(d, e))?;
+                let typed = typed_before(d, e);
+                let secs = writing_secs(e, typed)?;
+                let most = longest_writing(typed, Duration::milliseconds(n_full));
                 let ms = i64::try_from(secs.saturating_mul(1000)).unwrap_or(i64::MAX);
                 let t = e.ts.timestamp_millis();
-                Some((t.saturating_sub(ms.min(n_full)), t))
+                Some((t.saturating_sub(ms.min(most.num_milliseconds())), t))
             })
             .collect(),
     );
@@ -2569,8 +2591,13 @@ mod tests {
         let long = || text(ev(PromptSubmitted, 0), 600);
         assert_eq!(before(&long()), 200);
         assert_eq!(before(&typed_for(long(), 150)), 150);
-        // Never longer than its length says.
-        assert_eq!(before(&typed_for(long(), 290)), 200);
+        // Longer than its length says, and than the contribution window.
+        assert_eq!(before(&typed_for(long(), 290)), 290);
+        assert_eq!(before(&typed_for(long(), 480)), 480);
+        assert_eq!(before(&typed_for(long(), 5_000)), 600);
+        // 40 characters after minutes of scrolling that looked like typing.
+        let short = text(ev(PromptSubmitted, 0), 40);
+        assert_eq!(before(&typed_for(short, 290)), 120);
         // Pasted: still a contribution, with the shortest reach back and the whole one ahead.
         for secs in [0, 2] {
             assert_eq!(
@@ -2620,8 +2647,9 @@ mod tests {
         assert_eq!(on_pc(prompt(3_000)), 300);
         // Typed in 80 seconds.
         assert_eq!(on_pc(typed_for(prompt(300), 80)), 80);
-        // Slowly: no more than before.
-        assert_eq!(on_pc(typed_for(prompt(300), 250)), 100);
+        // Slowly, with care: all of it, also past the five minutes a length can be worth.
+        assert_eq!(on_pc(typed_for(prompt(300), 250)), 250);
+        assert_eq!(on_pc(typed_for(prompt(1_500), 480)), 480);
         // Pasted: the moment it took. Measured at 0, none of it is writing: what's left is
         // the 2 seconds between your last input and the prompt.
         assert_eq!(on_pc(typed_for(prompt(3_000), 5)), 5);
