@@ -77,6 +77,7 @@ pub const RESERVED_USERNAMES: &[&str] = &[
     "hindsight",
     "byte",
     "settings",
+    "dashboard",
     "today",
     "projects",
     "leaderboard",
@@ -528,7 +529,7 @@ pub async fn login(
         .add(cookie(STATE_COOKIE, state, secure, ttl))
         .add(cookie(
             RETURN_COOKIE,
-            safe_return_to(q.return_to.as_deref().unwrap_or("/")),
+            safe_return_to(q.return_to.as_deref().unwrap_or("/dashboard")),
             secure,
             ttl,
         ));
@@ -608,7 +609,7 @@ pub async fn callback(
     let return_to = jar
         .get(RETURN_COOKIE)
         .map(|c| safe_return_to(c.value()))
-        .unwrap_or_else(|| "/".to_string());
+        .unwrap_or_else(|| "/dashboard".to_string());
 
     let token: TokenResponse = s
         .http

@@ -148,8 +148,9 @@ pub fn router(state: AppState) -> Router {
         .route("/api/review/v1/claims/{id}", get(claims::get))
         .route("/.well-known/hindsight-claims.pub", get(claims::public_key))
         .route("/ws", get(ws::ws))
-        // The dashboard, a page per tab; signed out, `/` is the landing page.
-        .route("/", get(dashboard::home))
+        .route("/", get(dashboard::front))
+        // The dashboard, a page per tab.
+        .route("/dashboard", get(dashboard::home))
         .route("/today", get(dashboard::today))
         .route("/projects", get(dashboard::projects))
         .route("/projects/{name}", get(dashboard::project))

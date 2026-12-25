@@ -3982,11 +3982,33 @@ async fn the_leaderboard_ranks_who_is_on_it_and_shows_you_your_place() {
     );
     assert!(page.contains("ds-lb__row") && !page.contains("@kim"));
 
+    // `/` is the landing page for everyone, and knows whether you're signed in. Home is at
+    // `/dashboard`, and its old addresses still find it.
+    let (st, page) = web("/", None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(page.contains(r#"<html lang="en">"#));
+    let (st, page) = web("/", Some(session(&state, me))).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(page.contains(r#"<html lang="en" data-in>"#));
+    assert!(page.contains(r#"href="/dashboard">Open dashboard</a>"#));
+    let (st, page) = web("/", Some(session(&state, Uuid::now_v7()))).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(page.contains(r#"<html lang="en">"#));
+    let (st, page) = web("/dashboard", Some(session(&state, me))).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(page.contains(r#"<a href="/dashboard" aria-current="page">"#));
+    let (st, _) = web("/dashboard", None).await;
+    assert_eq!(st, StatusCode::SEE_OTHER);
+    let (st, _) = web("/?range=all", Some(session(&state, me))).await;
+    assert_eq!(st, StatusCode::SEE_OTHER);
+    let (st, _) = web("/?range=all", None).await;
+    assert_eq!(st, StatusCode::OK);
+
     // A suspended account is told so on the website, on every page, and nobody else is. The
     // app isn't told.
     let suspended = "Your account has been suspended for fraud.";
     assert!(!page.contains(suspended));
-    for uri in ["/", "/leaderboard", "/settings"] {
+    for uri in ["/dashboard", "/leaderboard", "/settings"] {
         let (st, page) = web(uri, Some(session(&state, held))).await;
         assert_eq!(st, StatusCode::OK);
         assert!(page.contains(suspended), "{uri}: {page}");
