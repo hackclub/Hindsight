@@ -105,8 +105,8 @@ fn f(n: u64) -> f64 {
 
 pub fn home_url(range: Range) -> String {
     match range {
-        Range::Week => "/".into(),
-        r => format!("/?range={}", r.id()),
+        Range::Week => "/dashboard".into(),
+        r => format!("/dashboard?range={}", r.id()),
     }
 }
 
@@ -2464,8 +2464,8 @@ mod tests {
 
     #[test]
     fn addresses_keep_only_what_differs_from_the_default() {
-        assert_eq!(home_url(Range::Week), "/");
-        assert_eq!(home_url(Range::All), "/?range=all");
+        assert_eq!(home_url(Range::Week), "/dashboard");
+        assert_eq!(home_url(Range::All), "/dashboard?range=all");
         assert_eq!(projects_url(Sort::Recent, " "), "/projects");
         assert_eq!(
             projects_url(Sort::Time, "a b"),

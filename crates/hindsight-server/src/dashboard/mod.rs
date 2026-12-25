@@ -1,11 +1,12 @@
 //! The website's dashboard, drawn on the server: the desktop app's pages for whoever is signed
 //! in with Hack Club, each at its own address.
 //!
-//! - `/` Home (signed out, the landing page instead)
+//! - `/dashboard` Home
 //! - `/today`, `/projects`, `/projects/{name}`, `/usage`, `/leaderboard`, `/recaps`,
 //!   `/snapshots`, `/settings`
 //!
-//! Signed out, every page but `/` sends you to sign in and back. Days are the viewer's own:
+//! Signed out, every page sends you to sign in and back. `/` is the landing page for everyone; it
+//! links here when you're signed in. Days are the viewer's own:
 //! the page keeps their browser's time zone in the `hs_tz` cookie (a line of script in the page
 //! head sets it, and reloads once when it changes), and UTC stands in until it has.
 
@@ -17,7 +18,7 @@ mod usage;
 mod views;
 
 use axum::extract::{Path, Query, State};
-use axum::http::{header, HeaderMap, Method, StatusCode, Uri};
+use axum::http::{header, HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Redirect, Response};
 use chrono::Utc;
 use chrono_tz::Tz;
@@ -52,7 +53,7 @@ enum Tab {
 impl Tab {
     /// Each tab's path, name and icon, as the desktop app's sidebar draws them.
     const NAV: [(Tab, &'static str, &'static str, &'static str); 7] = [
-        (Tab::Home, "/", "Home", ICON_HOME),
+        (Tab::Home, "/dashboard", "Home", ICON_HOME),
         (Tab::Today, "/today", "Today", ICON_TODAY),
         (Tab::Projects, "/projects", "Projects", ICON_PROJECTS),
         (Tab::Usage, "/usage", "Usage", ICON_USAGE),
@@ -396,7 +397,7 @@ fn shell(tab: Tab, title: &str, v: &Viewer, body: &str) -> String {
 <div class="dash">
   <aside class="ds-side-col">
     <div class="ds-side">
-      <a class="ds-brand" href="/"><img src="/img/byte-wave.png" alt="" width="38" height="36"><span>Hindsight</span></a>
+      <a class="ds-brand" href="/dashboard"><img src="/img/byte-wave.png" alt="" width="38" height="36"><span>Hindsight</span></a>
       <nav class="ds-nav" aria-label="Dashboard">{nav}</nav>
       <div class="ds-profile">
         {}
@@ -575,12 +576,32 @@ pub const THEME_SCRIPT: &str = "try{var t=localStorage.getItem('hs-theme');if(t!
 
 // ---- routes -----------------------------------------------------------------------------------
 
-/// `GET /`: Home when signed in, the landing page otherwise.
+/// `GET /`: the landing page, which offers the dashboard instead of signing in when you're signed
+/// in. Home used to be here, so its old addresses (`/?range=all`) go on to it.
+pub async fn front(
+    State(s): State<AppState>,
+    OptionalSession(session): OptionalSession,
+    Query(q): Query<PageQuery>,
+) -> Response {
+    // The page needs no database, so it's shown even when that can't be reached.
+    let user = signed_in(&s, session)
+        .await
+        .inspect_err(|e| tracing::warn!("landing page session check failed: {e:?}"))
+        .unwrap_or_default();
+    if let (Some(_), Some(range)) = (user, Range::parse(q.range.as_deref())) {
+        return Redirect::to(&views::home_url(range)).into_response();
+    }
+    let mut res = crate::site::front_page(user.is_some()).await;
+    res.headers_mut()
+        .insert(header::VARY, header::HeaderValue::from_static("Cookie"));
+    res
+}
+
+/// `GET /dashboard`: Home.
 pub async fn home(
     State(s): State<AppState>,
     OptionalSession(session): OptionalSession,
     headers: HeaderMap,
-    method: Method,
     uri: Uri,
     Query(q): Query<PageQuery>,
 ) -> AppResult<Response> {
@@ -595,15 +616,7 @@ pub async fn home(
         |m, v| views::home(m, v, range),
     )
     .await?;
-    Ok(match page {
-        Some(p) => p,
-        None => {
-            let mut res = crate::site::serve(method, uri).await;
-            res.headers_mut()
-                .insert(header::VARY, header::HeaderValue::from_static("Cookie"));
-            res
-        }
-    })
+    Ok(page.unwrap_or_else(|| sign_in(&uri)))
 }
 
 pub async fn today(

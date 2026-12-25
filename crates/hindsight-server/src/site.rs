@@ -54,6 +54,27 @@ pub async fn serve(method: Method, uri: Uri) -> Response {
     }
 }
 
+/// The landing page. Signed in, `<html>` carries `data-in`, which turns its "Sign in" links into
+/// "Open dashboard" ones.
+pub async fn front_page(signed_in: bool) -> Response {
+    let page = match Site::get("index.html") {
+        Some(file) if signed_in => String::from_utf8_lossy(&file.data).replacen(
+            "<html lang=\"en\">",
+            "<html lang=\"en\" data-in>",
+            1,
+        ),
+        _ => return serve(Method::GET, Uri::from_static("/")).await,
+    };
+    (
+        [
+            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+            (header::CACHE_CONTROL, "private, no-store"),
+        ],
+        page,
+    )
+        .into_response()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

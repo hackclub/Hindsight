@@ -75,6 +75,9 @@ h2 { font-size: clamp(36px, 4.7vw, max(66px, 2.4 * var(--vw))); line-height: 1.0
 .btn--chalk { background: var(--chalk); color: #111; }
 .btn--chalk:hover { background: #fff; }
 
+/* the server puts data-in on <html> when you are signed in (site::front_page) */
+html[data-in] .if-out, html:not([data-in]) .if-in { display: none; }
+
 /* ---- top bar ---- */
 .top { position: absolute; inset: 0 0 auto; z-index: 3; }
 .top .wrap { display: flex; align-items: center; gap: 6px 28px; min-height: 80px; }
@@ -363,7 +366,7 @@ footer a { display: inline-flex; align-items: center; min-height: 32px; text-dec
   .faq details p { padding-right: 0; }
 }
 @media (max-width: 399px) { .visit__byte { width: 140px; } .visit__byte .say { top: auto; bottom: 14%; max-width: calc(100vw - 2 * var(--gut) - 138px); font-size: 15px; } .gate pre { font-size: 11.5px; } }
-@media (max-width: 359px) { .hd-bars li { grid-template-columns: 88px minmax(0, 1fr) 54px; gap: 8px; } .hd-bars .dur { font-size: 12px; } .top .wrap { gap: 12px; } .top .brand { font-size: 20px; } .top .brand img { width: 34px; } }
+@media (max-width: 359px) { .hd-bars li { grid-template-columns: 88px minmax(0, 1fr) 54px; gap: 8px; } .hd-bars .dur { font-size: 12px; } .top .wrap { gap: 12px; } html[data-in] .top a:not(.brand, .last) { display: none; } .top .brand { font-size: 20px; } .top .brand img { width: 34px; } }
 @media (min-width: 768px) and (max-width: 1240px) { .pitch .btn { padding-inline: 18px; font-size: 16px; } }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } *, *::before, *::after { transition: none !important; } }
 </style>
@@ -375,7 +378,7 @@ footer a { display: inline-flex; align-items: center; min-height: 32px; text-dec
   <a class="wide" href="#hour">How it works</a>
   <a class="wide" href="#faq">FAQ</a>
   <a href="/docs">Docs</a>
-  <a class="last" href="/auth/login?return_to=/">Sign in</a>
+  <a class="last if-out" href="/auth/login?return_to=/dashboard">Sign in</a><a class="last if-in" href="/dashboard">Open dashboard</a>
 </div></header>
 
 <main id="main">
@@ -391,7 +394,8 @@ footer a { display: inline-flex; align-items: center; min-height: 32px; text-dec
         <p>Hindsight counts you writing code and keeping an eye on your agent. Go grab a snack while it builds and the clock stops, just like the one up here.</p>
         <div class="go">
           <a class="btn btn--blue" href="https://github.com/hackclub/Hindsight/releases">Download the beta</a>
-          <a class="btn btn--line" href="/auth/login?return_to=/"><img src="assets/icons/hackclub.svg" alt="" width="22" height="22">Sign in<span class="sr"> with Hack Club</span></a>
+          <a class="btn btn--line if-out" href="/auth/login?return_to=/dashboard"><img src="assets/icons/hackclub.svg" alt="" width="22" height="22">Sign in<span class="sr"> with Hack Club</span></a>
+          <a class="btn btn--line if-in" href="/dashboard">Open dashboard</a>
         </div>
       </div>
     </div>
