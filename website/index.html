@@ -103,7 +103,7 @@ html[data-in] .if-out, html:not([data-in]) .if-in { display: none; }
 .pitch p { max-width: 46ch; font-size: 18px; color: #cfcfd3; }
 .go { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 22px; }
 
-main > section:not(.hero, .visit) { padding-top: var(--gap); }
+main > section:not(.hero, .end) { padding-top: var(--gap); }
 
 /* ---- an hour ---- */
 .hour__head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 40px; }
@@ -306,36 +306,17 @@ main > section:not(.hero, .visit) { padding-top: var(--gap); }
 .faq details[open] summary svg { transform: rotate(-45deg); }
 .faq details p { padding: 0 48px 24px 0; max-width: 62ch; color: #cfcfd3; }
 
-/* ---- the close: a receipt for your visit ---- */
-.visit { margin-top: var(--gap); background: var(--blue); color: #fff; overflow: hidden; overflow: clip; }
-.visit .wrap { display: grid; grid-template: "text paper" auto "byte paper" 1fr / minmax(0, 1fr) clamp(380px, 31vw, 540px); column-gap: clamp(32px, 7vw, 150px); padding-right: max(var(--gut), 6 * var(--vw)); }
-.visit__text { grid-area: text; padding-top: clamp(64px, 8vw, 120px); }
-.visit h2 { font-family: var(--marker); font-weight: 700; letter-spacing: -0.02em; font-size: clamp(36px, 4.5vw, 84px); line-height: 1.1; max-width: 17ch; font-variant-numeric: tabular-nums; }
-.visit__line { margin-top: 22px; font-size: 20px; max-width: 42ch; }
-.visit .go { margin-top: 32px; align-items: center; gap: 14px 24px; }
-.visit__byte { grid-area: byte; align-self: end; justify-self: end; position: relative; width: clamp(200px, 18vw, 320px); aspect-ratio: 270 / 250; margin-top: 36px; cursor: pointer; }
-.visit__byte canvas { width: 100%; height: 100%; }
-.visit__byte .say { position: absolute; right: calc(100% - 6px); top: 26%; width: max-content; max-width: 260px; font-size: 19px; text-wrap: balance; }
-/* the paper comes out from under the page above, so only its top is cut off */
-.till { grid-area: paper; position: relative; padding-bottom: clamp(56px, 6vw, 96px); clip-path: inset(0 -100vw -100vh -100vw); }
-.till::before { content: ""; position: absolute; inset: 0 -14px auto; height: 9px; border-radius: 0 0 9px 9px; background: var(--bg); z-index: 2; }
-.paper { --z: 9px; position: relative; padding: 44px 30px 40px; background: linear-gradient(rgb(0 0 0 / .16), transparent 26px), var(--chalk); color: #17171a; font: 400 clamp(13.5px, 1.02vw, 18px)/1.5 var(--mono); transform-origin: 50% 0; cursor: grab; touch-action: pan-y; user-select: none; -webkit-user-select: none; will-change: transform;
-  -webkit-mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% 100% / calc(2 * var(--z)) 51% repeat-x, linear-gradient(#000 0 0) top / 100% 51% no-repeat; mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% 100% / calc(2 * var(--z)) 51% repeat-x, linear-gradient(#000 0 0) top / 100% 51% no-repeat; }
-.paper.is-held { cursor: grabbing; }
-.paper__head { display: flex; align-items: center; gap: 12px; } .paper__head img { width: 44px; height: 44px; border-radius: 50%; } .paper__head b { display: block; font: 600 1.35em/1.15 var(--text); letter-spacing: -.03em; } .paper__head span { color: #66666d; font-size: .9em; }
-.paper dl { margin: 20px 0 0; padding: 14px 0; border-block: 2px dashed #b9b9bf; }
-.paper dl div { display: flex; justify-content: space-between; gap: 16px; padding: 2px 0; } .paper dd { white-space: nowrap; }
-.paper dl .is-now dt::after { content: ""; display: inline-block; width: .55em; height: .55em; margin-left: .6em; border-radius: 50%; background: var(--blue); }
-.paper dl .is-out { color: #77777e; } .paper dl .is-out dd { text-decoration: line-through; }
-.paper__sum { display: flex; justify-content: space-between; align-items: baseline; padding-top: 12px; font: 600 1.7em/1.2 var(--text); letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
-.could { margin-top: 22px; } .could p { font: 400 1.05em/1.35 var(--text); } .could b { display: block; font: 700 1.6em/1.2 var(--marker); color: var(--blue); }
-.could pre { min-height: calc(4lh + 24px); margin: 10px 0 0; padding: 12px 14px; border-radius: 10px; background: #dfe0e4; font: 400 .94em/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
-.could__run { display: flex; align-items: center; gap: 12px; min-height: 40px; margin-top: 10px; } .could__run button { flex: none; min-height: 40px; padding: 6px 16px; border: 0; border-radius: 9px; background: var(--blue); color: #fff; font: 500 15px/1.2 var(--text); cursor: pointer; transition: transform 120ms ease; } .could__run button:hover { background: #2f60f5; } .could__run button:active { transform: translateY(2px); } .could__run output { flex: 1; min-width: 0; line-height: 1.3; }
-.paper canvas { width: 100%; height: 54px; margin-top: 22px; } .paper__end { margin-top: 10px; text-align: center; color: #66666d; font-size: .9em; }
-.paper :focus-visible { outline-color: var(--blue); }
-.visit :focus-visible { outline-color: #fff; }
-.bigmark__wrap { padding-top: clamp(28px, 4vw, 64px); }
-.bigmark { width: 100%; aspect-ratio: 4.1; touch-action: pan-y; cursor: pointer; } .bigmark canvas { width: 100%; height: 100%; }
+/* ---- the end: one line that draws Byte and then the name, and what you did here ---- */
+.end { margin-top: var(--gap); }
+.end__stage { position: relative; height: clamp(340px, 62svh, 640px); }
+.end__text { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); align-items: start; gap: 28px clamp(40px, 6vw, 96px); padding-top: clamp(28px, 4vw, 56px); padding-bottom: clamp(40px, 6vw, 88px); }
+.end__text h2 { max-width: 30ch; min-height: 2lh; font-size: clamp(32px, 3.5vw, 64px); }   /* room for a second line, so a pull never moves the page */
+.end .go { align-items: center; gap: 14px 24px; margin-top: 0; } .end .go span { color: var(--muted); }
+.line-stage { position: relative; touch-action: pan-y pinch-zoom; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+.line-stage canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+.line-stage.line-near { cursor: grab; }
+.line-stage.line-held { cursor: grabbing; }
+.line-stage:focus-visible { outline: 2px solid #5b84ff; outline-offset: -6px; border-radius: 12px; }
 .legal { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 28px; padding-block: 28px 36px; font-size: 15px; color: var(--muted); }
 footer nav { display: flex; flex-wrap: wrap; gap: 4px 24px; }
 footer a { display: inline-flex; align-items: center; min-height: 32px; text-decoration: none; } footer a:hover { color: var(--chalk); text-decoration: underline; }
@@ -357,15 +338,13 @@ footer a { display: inline-flex; align-items: center; min-height: 32px; text-dec
   .gate pre { margin-left: 0; font-size: 13px; } .gate__dots { min-height: 84px; flex: none; height: 130px; }
 }
 @media (max-width: 860px) {
-  .visit .wrap { grid-template: "text" auto "paper" auto "byte" auto / minmax(0, 1fr); padding-right: var(--gut); } .till { margin-top: 48px; padding-bottom: 0; justify-self: center; width: min(100%, 440px); } .till::before { inset: 0 -8px auto; }
-  .visit__byte { width: 180px; margin-top: 28px; } .visit__byte .say { max-width: calc(100vw - 2 * var(--gut) - 178px); font-size: 16px; padding: 10px 14px 11px; } .paper { padding-inline: 22px; }
 }
 @media (max-width: 767px) {
   .hero { min-height: 100svh; }
   .top .wrap { min-height: 68px; gap: 18px; } .top .brand { margin-right: 0; } .top .wide { display: none; }
   .field { min-height: 400px; }
   .field .say { font-size: 16px; padding: 10px 14px 11px; }
-  .pitch, .secret__top, .faq { grid-template-columns: minmax(0, 1fr); }
+  .pitch, .secret__top, .faq, .end__text { grid-template-columns: minmax(0, 1fr); }
   .pitch { padding-block: 28px 32px; gap: 14px; } .pitch p { font-size: 17px; }
   .go .btn { flex: 1 1 auto; }
   .hour__stage { height: 196px; } .walker { width: 104px; margin-left: -52px; bottom: -11px; } .hour__stage .say { bottom: 106px; max-width: 230px; font-size: 16px; }
@@ -384,7 +363,7 @@ footer a { display: inline-flex; align-items: center; min-height: 32px; text-dec
   .pit.is-still .chips { padding-right: 0; padding-bottom: 190px; }
   .faq details p { padding-right: 0; }
 }
-@media (max-width: 399px) { .visit__byte { width: 140px; } .visit__byte .say { top: auto; bottom: 14%; max-width: calc(100vw - 2 * var(--gut) - 138px); font-size: 15px; } .gate pre { font-size: 11.5px; } }
+@media (max-width: 399px) { .gate pre { font-size: 11.5px; } }
 @media (max-width: 359px) { .hd-bars li { grid-template-columns: 88px minmax(0, 1fr) 54px; gap: 8px; } .hd-bars .dur { font-size: 12px; } .top .wrap { gap: 12px; } html[data-in] .top a:not(.brand, .last) { display: none; } .top .brand { font-size: 20px; } .top .brand img { width: 34px; } }
 @media (min-width: 768px) and (max-width: 1240px) { .pitch .btn { padding-inline: 18px; font-size: 16px; } }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } *, *::before, *::after { transition: none !important; } }
@@ -605,29 +584,17 @@ footer a { display: inline-flex; align-items: center; min-height: 32px; text-dec
     </div>
   </section>
 
-  <!-- THE CLOSE: a receipt for this very visit, printed by Byte. Every line is timed in this page and sent nowhere -->
-  <section class="visit" aria-labelledby="visit-h">
-    <div class="wrap">
-      <div class="visit__text">
-        <h2 id="visit-h">Let Byte keep your time</h2>
-        <p class="visit__line">Byte does this for your coding, too.</p>
-        <div class="go"><a class="btn btn--chalk" href="https://github.com/hackclub/Hindsight/releases">Download the beta</a><span>Free for Windows, macOS and Linux</span></div>
-      </div>
-      <div class="visit__byte" aria-hidden="true"><canvas></canvas><p class="say say--side">One receipt, coming up</p></div>
-      <div class="till"><div class="paper">
-        <div class="paper__head"><img src="img/byte-pfp.png" alt="" width="44" height="44" draggable="false"><div><b>Your visit</b><span class="paper__when">Served by Byte</span></div></div>
-        <dl></dl>
-        <p class="paper__sum"><span>Total</span><span class="paper__total">0s</span></p>
-        <div class="could"><p>In that time you could have coded <b>a console.log</b></p><pre>console.log("it works")</pre><div class="could__run"><button type="button">Run it</button><output></output></div></div>
-        <canvas aria-hidden="true"></canvas>
-        <p class="paper__end">No refunds on time</p>
-      </div></div>
+  <!-- THE END: one line draws Byte, then writes the name. Under it, what you did on this page -->
+  <section class="end" aria-labelledby="end-h">
+    <div class="end__stage"></div>
+    <div class="wrap end__text">
+      <h2 id="end-h">Let Byte keep your time</h2>
+      <div class="go"><a class="btn btn--blue" href="https://github.com/hackclub/Hindsight/releases">Download the beta</a><span>Free for Windows, macOS and Linux</span></div>
     </div>
   </section>
 </main>
 
 <footer>
-<div class="wrap bigmark__wrap"><div class="bigmark" role="img" aria-label="Hindsight"><canvas aria-hidden="true"></canvas></div></div>
 <div class="wrap legal">
   <span>&copy; 2026 Hindsight</span>
   <nav aria-label="Footer"><a href="/docs">Docs</a><a href="https://github.com/hackclub/Hindsight">GitHub</a><a href="https://github.com/hackclub/Hindsight/blob/main/LICENSE">AGPLv3 licence</a></nav>
@@ -667,17 +634,10 @@ document.addEventListener('visibilitychange', () => {
   document.title = document.hidden ? `Waiting at ${clock(Math.floor(visit.sum(true)))} · Hindsight` : 'Hindsight';
 });
 setInterval(() => { if (performance.now() - visit.last > visit.limit) visit.set(false); }, 200);
-/* where that time went: counted seconds for each part of the page, and what you did there, for the receipt at the end */
-const tally = { time: new Map(), now: null, thrown: 0, ow: 0, prompts: 0 };
-{
-  const parts = [...document.querySelectorAll('main > section')]; let had = 0;
-  setInterval(() => {
-    const sum = visit.sum(true), mid = innerHeight / 2, at = parts.find(p => { const r = p.getBoundingClientRect(); return r.top <= mid && r.bottom > mid; }) ?? tally.now ?? parts[0];
-    tally.now = at; tally.time.set(at, (tally.time.get(at) ?? 0) + sum - had); had = sum;
-  }, 200);
-}
+/* what you did here, for the end of the page */
+const tally = { thrown: 0, ow: 0, prompts: 0, pulled: '' };
 
-/* ---- Byte in dots, for the header and the footer ---- */
+/* ---- Byte in dots ---- */
 const SW = 270, SH = 258;
 // deep and lit blue, chalk, then the colours in Byte's own drawing
 const INKS = ['#25376f', '#5b84ff', '#f1f1f2', '#ffe52e', '#9fd3dc'], SIZES = 7;
@@ -1125,7 +1085,7 @@ hour.set(hour.was);
 })();
 
 /* A Byte in dots for anywhere else on the page: put his feet somewhere, give him something to look at. */
-const dotByte = (first, inks) => {
+const dotByte = first => {
   const me = { mood: first, until: 0, up: 0, vy: 0, busy: false }, at = { x: 0, y: 0, s: 1 }, lamp = { x: 0, y: 0 }, turn = { x: 0, y: 0 }, eyes = { next: 2000 }, bins = newBins();
   let dots = [], cell = 4, last = 0;
   me.stand = (x, y, s, c) => {   // the middle of his feet, his size, how far apart the dots are
@@ -1154,7 +1114,7 @@ const dotByte = (first, inks) => {
       }
       if (o.size > .06) bins[o.ink * SIZES + Math.min(SIZES - 1, Math.floor(o.size * SIZES))].push(o.x + o.ox, o.y + o.oy);
     }
-    ctx.lineCap = 'round'; drawBins(ctx, bins, cell, inks);
+    ctx.lineCap = 'round'; drawBins(ctx, bins, cell);
   };
   return me;
 };
@@ -1427,192 +1387,343 @@ const heap = () => {
   })();
 })();
 
-/* ---- the close: Byte prints a receipt for this visit. It hangs and sways, and you can tear it off ---- */
-(() => {
-  const box = $('.visit'), h = $('h2', box), line = $('.visit__line', box), till = $('.till'), paper = $('.paper'), list = $('dl', paper), total = $('.paper__total'), bars = $('canvas', paper), stand = $('.visit__byte'), canvas = $('canvas', stand), ctx = canvas.getContext('2d'), say = $('.say', stand);
-  const byte = dotByte('wave', ['#0f2f97', '#8fabff', '#ffffff', '#ffe52e', '#9fd3dc']);
-  let seen = false, printed = reduced, copies = 1, W = 0, H = 0;
-  const speak = l => { if (say.textContent !== l) { say.textContent = l; pop(say); } };
-  $('.paper__when').textContent = `${new Date().toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '')}, served by Byte`;
+/* ---- the end: one line draws Byte, lets go and writes the name. It's a heavy string: take hold of it and pull ---- */
+// Byte's line. One heavy string draws him, then writes the name. Only a real pull moves it; a click swaps the two.
+function drawLine(stage, { onplay } = {}) {
+const { PI, abs, atan2, ceil, cos, exp, hypot, max, min, random, round, sign, sin, sqrt } = Math, F = (n) => new Float32Array(n), on = (type, fn, o) => stage.addEventListener(type, fn, o);
+// Byte, traced: his 270x258 units, x10.
+const P = {
+  headL: [1204,516,1128,451,1091,416,1054,382,1015,349,979,314,942,281,902,250,855,256,820,291,794,335,769,378,744,422,720,466,677,557,645,652,619,749,600,848,589,948,590,1048,604,1148,633,1244,679,1334,739,1415,814,1471],
+  headR: [1496,511,1574,449,1613,417,1652,385,1693,356,1732,324,1771,293,1809,261,1856,246,1897,274,1921,318,1946,361,1965,407,1987,452,2023,546,2053,641,2080,738,2098,837,2111,936,2119,1035,2107,1135,2082,1231,2039,1322,1979,1402,1911,1476],
+  s1: [1251,546,1259,602,1269,657,1281,711],
+  s2: [1366,519,1374,578,1382,638,1394,696],
+  s3: [1494,541,1492,593,1496,645,1499,696],
+  mouth: [1211,1106,1219,1137,1236,1163,1259,1186,1286,1200,1314,1186,1342,1170,1356,1143,1372,1170,1397,1190,1427,1202,1455,1187,1476,1163,1490,1134,1506,1106]
+};
 
-  /* the lines */
-  const short = n => n < 60 ? `${n}s` : words(n);
-  const times = n => n > 1 ? ` ×${n}` : '';
-  const NAMES = [['.hero', () => 'Watching a cat count'], ['#hour', () => hour.changed ? 'Rearranging an hour' : 'Learning what counts'], ['.week', () => "Reading Byte's stats"], ['.tools', () => tally.thrown ? `Throwing editors${times(tally.thrown)}` : 'Not throwing editors'], ['.secret', () => tally.prompts ? `Telling Byte secrets${times(tally.prompts)}` : 'Keeping secrets'], ['#faq', () => 'Asking questions'], ['.visit', () => 'Reading this receipt']].map(([q, name]) => [$(`main > ${q}`), name]);
-  // what you did here, as the end of a sentence that starts "In hindsight, you"
-  const recap = () => {
-    const did = [], n = hour.changed, some = (n, one, many) => n === 1 ? one : many;
-    if (n) did.push(`changed your mind about ${n} ${some(n, 'minute', 'minutes')}`);
-    if (tally.ow) did.push(`hit me with ${some(tally.ow, 'an editor', `${tally.ow} editors`)}`); else if (tally.thrown) did.push(`threw ${some(tally.thrown, 'an editor', `${tally.thrown} editors`)}`);
-    if (tally.prompts) did.push(`told me ${some(tally.prompts, 'a secret', `${tally.prompts} secrets`)}`);
-    return `In hindsight, you ${did.length > 1 ? `${did.slice(0, -1).join(', ')} and ${did.at(-1)}` : did[0] ?? 'came to say hi'}`;
-  };
-  const rows = new Map(), row = key => { if (!rows.has(key)) { const d = document.createElement('div'); d.append(document.createElement('dt'), document.createElement('dd')); rows.set(key, d); } return rows.get(key); };
-  const put = (el, a, b, cls) => { if (el.firstChild.textContent !== a) el.firstChild.textContent = a; if (el.lastChild.textContent !== b) el.lastChild.textContent = b; if (el.className !== cls) el.className = cls; };
-  const write = () => {
-    const all = Math.floor(visit.sum(true)), away = Math.floor(visit.sum(false)), parts = NAMES.map(([el, name], i) => ({ el, name, i, t: tally.time.get(el) ?? 0 })).filter(p => p.t >= 1);
-    // whole seconds that still add up to the total: what rounding leaves over goes to the lines that lost most
-    let over = all - parts.reduce((n, p) => n + (p.n = Math.floor(p.t)), 0); for (const p of [...parts].sort((a, b) => b.t % 1 - a.t % 1)) if (over > 0) { p.n++; over--; } if (parts.length) parts[0].n += over;
-    const want = parts.map(p => { const el = row(p.i); put(el, p.name(), short(p.n), p.el === tally.now ? 'is-now' : ''); return el; });
-    if (away) { const el = row('away'); put(el, 'Snack break', short(away), 'is-out'); want.push(el); }
-    if (want.length !== list.children.length || want.some((el, i) => list.children[i] !== el)) list.replaceChildren(...want);
-    total.textContent = short(all); const said = recap(); if (h.textContent !== said) h.textContent = said;
-    line.textContent = `You were here for ${words(all)}${away ? `, and off for a snack for ${words(away)}` : ''}. Byte keeps track of your coding like this, too.`;
-    could(all); code(all);
-  };
-  // the barcode is the visit: bars while you were here, bare paper while you weren't
-  const code = () => {
-    const w = bars.clientWidth, d = dpr(), c = bars.getContext('2d'); if (!w) return; if (bars.width !== Math.round(w * d)) { bars.width = Math.round(w * d); bars.height = 54 * d; }
-    c.setTransform(d, 0, 0, d, 0, 0); c.clearRect(0, 0, w, 54); c.fillStyle = '#17171a'; const t0 = visit.runs[0].from, all = performance.now() - t0;
-    for (let x = 0, i = 0; x < w; i++) { const b = 1.5 + Math.floor(rand(i) * 4) * 1.5, t = t0 + x / w * all; if ((visit.runs.findLast(r => r.from <= t) ?? visit.runs[0]).here) c.fillRect(x, 0, Math.min(b, w - x), 54); else c.fillRect(x, 50, Math.min(b, w - x), 4); x += b + 1.5 + Math.floor(rand(i + 500) * 3) * 1.5; }
-  };
+const mix = (a, b, k) => a + (b - a) * k, clamp = (v, a = 0, b = 1) => (v < a ? a : v > b ? b : v);
+const span = (t, a, b) => clamp((t - a) / (b - a)), ease = (k) => k * k * (3 - 2 * k), back = (k, s = 1.3) => 1 + (s + 1) * (k - 1) ** 3 + s * (k - 1) ** 2;
+// LIFT: the pen travels and leaves nothing. SIDE: whiskers. FACE: mouth, or the t's bar. EYE: eye, or an i's dot.
+const LINE = 0, LIFT = 1, GREY = 2, EYE = 3, FACE = 4, SIDE = 5;
 
-  /* what that much time is good for, and what it does when you run it */
-  let count = 0; const any = a => a[Math.floor(Math.random() * a.length)];
-  const CODE = [
-    [0, 'a console.log', 'console.log("it works")', () => 'it works'], [20, 'a TODO nobody will ever do', '// TODO: fix this properly', () => any(['Maybe tomorrow', 'Nothing happened. As planned', 'Still a TODO'])],
-    [45, 'a centered div', '.box {\n  display: grid;\n  place-items: center;\n}', () => 'Centered. First try, even'], [90, 'a dice roller', 'const roll = () =>\n  1 + Math.floor(Math.random() * 6);', () => `You rolled a ${1 + Math.floor(Math.random() * 6)}`],
-    [180, 'a button that counts', 'button.onclick = () => {\n  count++;\n  button.textContent = count;\n};', () => String(++count)], [360, 'a page that meows', 'document.onclick = () => {\n  new Audio("meow.mp3").play();\n};', () => any(['Meow', 'Mrrp', 'Meow meow', 'Prrr'])],
-    [900, 'half a side project', 'git commit -m "final"\ngit commit -m "final final"\ngit commit -m "ok now it\'s final"', () => '1 file changed, 400 regrets(+)'],
-  ];
-  const what = $('.could b', box), src = $('.could pre', box), run = $('.could button', box), out = $('.could output', box); let coded = null;
-  const could = async s => {
-    const c = CODE.findLast(q => s >= q[0]); if (c === coded || !printed) return; coded = c; what.textContent = c[1]; out.textContent = '';
-    if (reduced) { src.textContent = c[2]; return; }
-    src.textContent = ''; src.classList.add('is-typing');
-    for (const ch of c[2]) { if (coded !== c) return; src.textContent += ch; await new Promise(r => setTimeout(r, 26 + Math.random() * 40)); }
-    src.classList.remove('is-typing');
-  };
-  run.addEventListener('click', () => { if (!coded) return; out.textContent = coded[3](); if (!reduced) { pop(out); byte.face('happy', 1400); byte.jump(5); } });
+const pts = (k, turn) => { const a = []; for (let i = 0; i < P[k].length; i += 2) a.push([P[k][i] / 10, P[k][i + 1] / 10]); return turn ? a.reverse() : a; };
+const lid = (x, y, w = 10.4) => [-1, -.6, -.2, .2, .6, 1].map((q) => [x + q * w, y + 3 - q * q * 5.5]);
 
-  /* the paper: a pendulum on the slot. Pull far enough and it's yours */
-  const a = { r: 0, v: 0, y: 0, x: 0 }; let hold = null, loose = null, busy = false, last = 0, feed = 0;
-  const LINES = ['That one\'s yours now', 'Keep it for your taxes', 'I have all day. You had some of it', 'Paper costs money, you know'];
-  const print = async () => {   // line by line, as a till does
-    printed = false; const tall = paper.offsetHeight + 20; feed = -tall; byte.face('nerd', 2600);
-    while (feed < 0) { feed = Math.min(0, feed + 22 + Math.random() * 16); a.v += (Math.random() - .5) * .0016; byte.up || byte.jump(1.4); await new Promise(r => setTimeout(r, 34 + (Math.random() < .12 ? 130 : 0))); }
-    printed = true; a.v += .006; byte.face('happy', 2200); write();
+function byte() {
+  const L = pts('headL', true), R = pts('headR'), high = L.filter(([, y]) => y <= 111), low = [...L.filter(([, y]) => y > 111), high[0]], rHigh = R.filter(([, y]) => y <= 108), rLow = [rHigh.at(-1), ...R.filter(([, y]) => y > 108)]; // one outline, whiskers or not
+  const run = [[LINE, low, 5], [SIDE, [[50.9, 115.6], [22.6, 117.6]], .8], [SIDE, [[20.1, 96.6], [49.6, 103.1]], .8], [LINE, high, 16], [GREY, pts('s1'), .6], [GREY, pts('s2', true), .6], [GREY, pts('s3'), .6],
+    [LINE, rHigh, 14], [SIDE, [[221.1, 103.1], [250.1, 96.4]], .8], [SIDE, [[247.6, 118.1], [219.6, 115.6]], .8], [LINE, rLow, 5]];
+  return {
+    main: run.flatMap((q, i) => (i ? [[LIFT, [run[i - 1][1].at(-1), q[1][0]], .4], q] : [q])),
+    mouth: pts('mouth'), eyes: [lid(94.9, 106.5), lid(175.8, 106.5)], end: [191.1, 147.6], neck: true,
   };
-  const remark = () => {
-    const s = visit.sum(true), away = visit.sum(false), l = [];
-    if (tally.ow) l.push(tally.ow > 1 ? `You hit me ${tally.ow} times. I kept count` : 'You threw an editor at my head. I remember'); if (tally.thrown > 9) l.push(`${tally.thrown} editors thrown. Feel better?`); if (away > 5) l.push("Snack's on the house. It doesn't count"); if (s < 25) l.push('That was quick. Did you just scroll?'); if (s > 300) l.push('Shouldn\'t you be coding?'); if (tally.prompts > 2) l.push('Your secrets aren\'t on there. Promise');
-    return l.length ? any(l) : 'Here you go. No refunds';
-  };
-  const tear = () => { loose = { x: a.x, y: a.y, r: a.r, vx: 0, vy: 0, vr: 0 }; copies++; byte.face('dumb', 1500); speak(LINES[(copies - 2) % LINES.length]); };
-  const renew = async () => { loose = null; hold = null; Object.assign(a, { r: 0, v: 0, x: 0, y: 0 }); feed = -9e3; $('.paper__end').textContent = `Copy ${copies}. No refunds on time`; paper.style.visibility = 'hidden'; await new Promise(r => setTimeout(r, 500)); paper.style.visibility = ''; print(); };
-  const at = e => { const r = till.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
-  if (!reduced) {
-    paper.addEventListener('pointerdown', e => {
-      if (e.button || !printed || loose || e.target.closest('button')) return; const q = at(e); hold = { sx: q.x, sy: q.y, x: q.x, y: q.y, px: q.x, py: q.y }; paper.setPointerCapture(e.pointerId); paper.classList.add('is-held');
-      const move = e => { const q = at(e); hold && Object.assign(hold, q); }, end = () => { for (const n of ['pointermove', 'pointerup', 'pointercancel']) paper.removeEventListener(n, n === 'pointermove' ? move : end); paper.classList.remove('is-held'); hold = null; };
-      paper.addEventListener('pointermove', move); paper.addEventListener('pointerup', end); paper.addEventListener('pointercancel', end);
-    });
-    paper.addEventListener('pointermove', e => { if (!hold && printed) a.v += clamp(e.movementX, -40, 40) * -.00007 * (at(e).y / (paper.offsetHeight || 1)); });
+}
+function name() {
+  let x = 0; const p = [], at = {}, put = (...q) => q.forEach(([a, b]) => p.push([x + a, b]));
+  const i = (k) => { put([0,1],[8,15],[12,31],[14,45],[14.5,28],[16.5,12],[22,3],[31,0]); at[k] = x + 13.5; x += 32; };
+  const arch = (...up) => { put([0,1],...up, [10,24],[10,0],[11,20],[17,36],[27,44],[36,38],[39.5,24],[41.5,11],[48,2],[57,0]); x += 58; };
+  const bowl = (...tail) => { put([0,0],[16,-.5],[30,1.5],[38,7],[30,1.5],[18,-1],[7,5],[2,21],[7,37],[19,44],[31,41],[38.5,33],...tail, [57,0]); x += 58; };
+  put([-26,0],[-13,1],[-4,9],[0,28],[1,60],[1,93],[1,70],[2,50],[12,46],[34,47],[47,50],[49,70],[49,93],[49,60],[49,28],[51,11],[57,2],[66,0]); x = 67;
+  i('one'); arch([7,16],[9,30],[10,45]); bowl([39.5,60],[39.5,93],[39.5,60],[39.5,28],[41.5,11],[48,2]);
+  put([0,0],[10,12],[17,30],[22,47],[25,35],[32,21],[30,7],[20,-1],[10,0],[5,5],[14,0],[28,-.5],[43,0]); x += 44;
+  i('two'); bowl([39.5,8],[38,-13],[29,-24],[17,-21],[18,-10],[33,-3],[46,0]); arch([7,20],[9,50],[10,93]);
+  put([0,1],[8,16],[12,44],[13.5,75],[14,44],[15.5,15],[21,3],[31,0]); const t = x + 13;
+  return { main: [[LINE, p, 1]], mouth: [-15, -7, 2, 10, 18].map((q, k) => [t + q, 46 + (k & 1) * .6]), eyes: [at.one, at.two].map((q) => lid(q, -66, 9).map(([u, v]) => [u, -v])), end: p.at(-1), wide: x + 30 };
+}
+
+function trace(list, n) {
+  const q = [], s = [0], out = [], at = (i) => list[clamp(i, 0, list.length - 1)];
+  for (let i = 0; i < list.length - 1; i++) for (let k = 0; k < 14; k++) { const t = k / 14, [a, b, c, d] = [at(i - 1), at(i), at(i + 1), at(i + 2)]; q.push([0, 1].map((j) => .5 * (2 * b[j] + (c[j] - a[j]) * t + (2 * a[j] - 5 * b[j] + 4 * c[j] - d[j]) * t * t + (3 * b[j] - a[j] - 3 * c[j] + d[j]) * t * t * t))); }
+  q.push(list.at(-1)); for (let i = 1; i < q.length; i++) s.push(s[i - 1] + hypot(q[i][0] - q[i - 1][0], q[i][1] - q[i - 1][1]));
+  for (let i = 0, k = 0; i < n; i++) { const to = s.at(-1) * i / (n - 1); while (k < s.length - 2 && s[k + 1] < to) k++; const f = (to - s[k]) / (s[k + 1] - s[k] || 1); out.push([mix(q[k][0], q[k + 1][0], f), mix(q[k][1], q[k + 1][1], f)]); }
+  return out;
+}
+
+// Same parts, same number of points: either drawing can become the other.
+const PARTS = { in: 260, main: 1500, l1: 60, mouth: 110, l2: 60, eyeR: 50, l3: 60, eyeL: 50, l4: 60, out: 260 }, FROM = {};
+let ALL = 0; for (const k in PARTS) { FROM[k] = ALL; ALL += PARTS[k]; }
+const STEP = 6, KNOTS = ceil(ALL / STEP) + 1; // one knot for every six points
+const loose = (i) => i >= FROM.l1 && i < FROM.out;  // mouth, eyes and the way between them
+
+function steady(X, Y, reach) {
+  const n = X.length, c = [0], ox = [], oy = []; for (let i = 1; i < n; i++) c.push(c[i - 1] + hypot(X[i] - X[i - 1], Y[i] - Y[i - 1]));
+  const all = c[n - 1], at = (v, j) => (j < 0 ? 2 * v[0] - v[-j] : j > n - 1 ? 2 * v[n - 1] - v[2 * (n - 1) - j] : v[j]);
+  for (let i = 0; i < n; i++) {
+    const s = reach(i); let x = 0, y = 0, w = 0;
+    for (const way of [1, -1]) for (let j = way > 0 ? i : i - 1; j > -n && j < 2 * n - 1; j += way) {
+      const d = at(c, j) - c[i]; if (abs(d) > 3 * s) break;
+      const m = j < 0 ? -j : j > n - 1 ? 2 * (n - 1) - j : j, k = exp(-d * d / (2 * s * s)) * (c[min(n - 1, m + 1)] - c[max(0, m - 1)] + 1e-6); x += k * at(X, j); y += k * at(Y, j); w += k;
+    }
+    ox.push(x / w); oy.push(y / w);
   }
-  const swing = dt => {
-    const tall = paper.offsetHeight || 1;
-    if (loose) {
-      if (hold) { const nx = loose.x + (hold.x - hold.px), ny = loose.y + (hold.y - hold.py); loose.vx = loose.vx * .6 + (nx - loose.x) * .4; loose.vy = loose.vy * .6 + (ny - loose.y) * .4; loose.x = nx; loose.y = ny; loose.vr = loose.vr * .9 - loose.vx * .00025; loose.r = (loose.r + loose.vr * dt) * .97; hold.px = hold.x; hold.py = hold.y; }
-      else { loose.vy += .55 * dt; loose.vx += Math.sin(performance.now() / 190) * .22; loose.vr += Math.cos(performance.now() / 230) * .0011; loose.vy *= .985; loose.x += loose.vx * dt; loose.y += loose.vy * dt; loose.r += loose.vr * dt; if (loose.y > box.offsetHeight + tall * .3) return renew(); }
-      paper.style.transform = `translate(${loose.x}px,${loose.y}px) rotate(${loose.r}rad)`; return;
-    }
-    if (hold) {
-      const dx = hold.x - hold.sx, dy = hold.y - hold.sy, arm = Math.max(160, hold.sy); a.v += (clamp(-dx / arm * .8, -.4, .4) - a.r) * .12 * dt; a.v *= .72 ** dt; a.y += (clamp(dy * .3, -6, 46) - a.y) * .3 * dt;
-      if (dy > 90 || Math.hypot(dx, dy) > 165) { hold.px = hold.x; hold.py = hold.y; tear(); return; }
-    } else { a.v += (-a.r * .012 + Math.sin(performance.now() / 1500) * .000045) * dt; a.v *= .975 ** dt; a.y += -a.y * .2 * dt; }
-    a.r += a.v * dt; paper.style.transform = `translateY(${(feed + a.y).toFixed(1)}px) rotate(${a.r.toFixed(5)}rad)`;
+  return [ox, oy];
+}
+const REACH = { [LINE]: 3, [GREY]: 5, [EYE]: 1.4, [FACE]: 2.1, [SIDE]: 7 }; // in drawing units
+
+function layDown(drawing, map, W, base) {
+  const d = { X: F(ALL), Y: F(ALL), kind: new Uint8Array(ALL), when: F(ALL), far: F(ALL), flat: F(ALL), pin: new Int32Array(ALL), ties: [] };
+  const m = (p) => p.map(map), main = drawing.main.map(([k, p, t]) => [k, m(p), t]), a = main[0][1][0], [b] = m([drawing.end]), M = m(drawing.mouth), [eL, eR] = drawing.eyes.map(m), u = map([1, 0])[0] - map([0, 0])[0]; let clock = 0;
+  const lay = (part, list) => {
+    const len = list.map(([, p]) => p.reduce((s, q, i) => s + (i ? hypot(q[0] - p[i - 1][0], q[1] - p[i - 1][1]) : 0), 0)), all = len.reduce((s, l) => s + l, 0), end = FROM[part] + PARTS[part]; let i = FROM[part];
+    list.forEach(([kind, p, time], j) => { const n = j === list.length - 1 ? end - i : max(3, round(PARTS[part] * len[j] / all)); trace(p, n).forEach(([x, y], k) => { d.X[i] = x; d.Y[i] = y; d.kind[i] = kind; d.when[i] = clock + time * k / n; i++; }); clock += time; });
   };
+  const hop = (p, q, lift) => [LIFT, [p, [mix(p[0], q[0], .5), lift], q], 1.4];
+  const room = (l) => l > 60 * u;
+  lay('in', [[LINE, room(a[0]) ? [[-60, base + 4 * u], [a[0] * .2, base + 1.2 * u], [a[0] * .5, base - u], [a[0] * .8, base + .6 * u], [a[0] - 9 * u, base + .8 * u], a] : [[-60, base + 1.5 * u], [a[0] / 2, base + .5 * u], a], 12]]);
+  lay('main', main);
+  lay('l1', [hop(b, M[0], base + 2 * u)]); lay('mouth', [[FACE, M, 3]]); lay('l2', [hop(M.at(-1), eR[0], eR[0][1] + 4 * u)]); lay('eyeR', [[EYE, eR, 1.6]]);
+  lay('l3', [hop(eR.at(-1), eL[0], eR[0][1] - 26 * u)]); lay('eyeL', [[EYE, eL, 1.6]]); lay('l4', [hop(eL.at(-1), b, base + 3 * u)]);
+  lay('out', [[LINE, room(W - b[0]) ? [b, [b[0] + 9 * u, base + .8 * u], [mix(b[0], W, .4), base + 1.6 * u], [mix(b[0], W, .75), base - .8 * u], [W + 60, base + 3 * u]] : [b, [mix(b[0], W, .6), base + .5 * u], [W + 60, base + 1.5 * u]], 7]]);
+  // The line proper is one stroke, edge to edge.
+  const line = []; d.strokes = [line]; for (let i = 0; i < ALL; i++) { if (d.kind[i] === LINE) line.push(i); else if (i && d.kind[i - 1] === d.kind[i]) d.strokes.at(-1).push(i); else d.strokes.push([i]); }
+  for (const ids of d.strokes) {
+    const kd = d.kind[ids[0]]; if (kd === LIFT) continue; let from = 0;
+    for (let k = 1; k <= ids.length; k++) if (k === ids.length || hypot(d.X[ids[k]] - d.X[ids[k - 1]], d.Y[ids[k]] - d.Y[ids[k - 1]]) > 15 * u) { // his forehead is open
+      const part = ids.slice(from, k), X = part.map((i) => d.X[i]), Y = part.map((i) => d.Y[i]), far = [0]; for (let i = 1; i < X.length; i++) far.push(far[i - 1] + hypot(X[i] - X[i - 1], Y[i] - Y[i - 1]));
+      const turns = drawing.neck && kd === LINE ? [FROM.main, FROM.out].map((q) => far[part.indexOf(q)]).filter((q) => q !== undefined) : [], near = (v) => turns.reduce((m, q) => max(m, 1 - abs(v - q) / (26 * u)), 0); // soft turns at the neck
+      const own = (i) => (drawing.neck && kd === LINE ? mix(2.4, 6, ease(clamp((Y[i] - base) / u / 60 + 2.02))) : REACH[kd]); // pointed ears, long cheeks
+      const [sx, sy] = steady(X, Y, (i) => u * mix(own(i), 6.4, ease(near(far[i])))); part.forEach((i, j) => { d.X[i] = sx[j]; d.Y[i] = sy[j]; }); from = k;
+    }
+  }
+  // Where each point lies when the line is pulled straight.
+  for (const ids of d.strokes) for (let k = 1; k < ids.length; k++) d.far[ids[k]] = d.far[ids[k - 1]] + hypot(d.X[ids[k]] - d.X[ids[k - 1]], d.Y[ids[k]] - d.Y[ids[k - 1]]);
+  let last = 0; for (let i = 0; i < ALL; i++) { if (d.kind[i] === LINE) { if (i && d.kind[i - 1] !== LINE) d.ties.push([last / STEP | 0, ceil(i / STEP)]); last = i; } d.flat[i] = d.far[last]; d.pin[i] = last; d.when[i] /= clock; }
+  const run = d.far[last];
+  for (let i = 0; i < ALL; i++) d.flat[i] = loose(i) ? d.X[i] : -60 + (W + 120) * d.flat[i] / run;
+  // The two knots a point hangs between.
+  d.lo = Int16Array.from({ length: ALL }, (_, i) => i / STEP | 0); d.hi = d.lo.map((c) => c + 1); for (const [a, b] of d.ties) for (let i = a * STEP; i < b * STEP; i++) if (d.kind[i] === LINE) { d.lo[i] = a; d.hi[i] = b; }
+  return d;
+}
 
-  /* Byte minds the till */
-  const p = { x: 0, y: 0, on: false };
-  const layout = () => { const r = stand.getBoundingClientRect(), d = dpr(); W = r.width; H = r.height; canvas.width = W * d; canvas.height = H * d; ctx.setTransform(d, 0, 0, d, 0, 0); byte.stand(W / 2, H, W / SW, clamp(4 * W / SW, 2.9, 5.6)); if (reduced) draw(performance.now()); };
-  const draw = now => { ctx.clearRect(0, 0, W, H); byte.draw(ctx, now, p.on ? p : null, p.on ? p : null); };
-  const frame = now => { busy = false; if (!seen) { last = 0; return; } const dt = Math.min(2.2, (now - (last || now)) / 16.7) || 1; last = now; if (now > byte.until) byte.face('wave'); swing(dt); draw(now); wake(); };
-  const wake = () => { if (!busy && seen && !reduced) { busy = true; requestAnimationFrame(frame); } };
-  box.addEventListener('pointermove', e => { const r = stand.getBoundingClientRect(); p.x = e.clientX - r.left; p.y = e.clientY - r.top; p.on = e.pointerType === 'mouse'; }); box.addEventListener('pointerleave', () => { p.on = false; });
-  stand.addEventListener('click', () => { byte.push(W / 2, H * .6, W * .7, 24); byte.face('happy', 1600); speak(remark()); });
+function string(n = KNOTS) {
+  const q = { x: F(n), y: F(n), vx: F(n), vy: F(n) }, before = Int32Array.from({ length: n }, (_, i) => i - 1), next = Int32Array.from({ length: n }, (_, i) => i + 1), H = 1 / 480, TIGHT = 105000, HOME = 190, DRAG = 12; let left = 0;
+  q.tie = (ties) => { for (let i = 0; i < n; i++) { before[i] = i - 1; next[i] = i + 1; } for (const [a, b] of ties) { next[a] = b; before[b] = a; } };
+  q.step = (dt, hold) => {
+    for (left = min(left + dt, .05); left > H; left -= H) {
+      for (const [u, v] of [[q.x, q.vx], [q.y, q.vy]]) {
+        for (let i = 1; i < n - 1; i++) v[i] += ((u[before[i]] + u[next[i]] - 2 * u[i]) * TIGHT - HOME * u[i] - (DRAG + max(0, 24 - min(i, n - 1 - i)) * 3) * v[i]) * H;
+        for (let i = 1; i < n - 1; i++) u[i] += v[i] * H;
+      }
+      if (hold) { // the hand is slow to move it, and has it exactly once it is there
+        const k = 1 - exp(-H * 26); hold.hx = mix(hold.hx ?? q.x[hold.at], hold.x, k); hold.hy = mix(hold.hy ?? q.y[hold.at], hold.y, k);
+        for (let j = -3; j <= 3; j++) { const i = clamp(hold.at + j, 1, n - 2), c = 1 - .0065 * j * j; q.vx[i] = q.vy[i] = 0; q.x[i] = hold.hx * c; q.y[i] = hold.hy * c; }
+      }
+    }
+  };
+  q.rest = (hold, gap) => { for (let i = 0; i < n; i++) { const k = hold ? exp(-gap(i) / 130) : 0; q.x[i] = hold ? hold.x * k : 0; q.y[i] = hold ? hold.y * k : 0; q.vx[i] = q.vy[i] = 0; } };
+  return q;
+}
 
-  let begun = reduced; if (!reduced) feed = -9e3;
-  Promise.all([facesRead, document.fonts.ready]).then(() => {
-    layout(); new ResizeObserver(() => { if (Math.abs(stand.clientWidth - W) > 1) layout(); }).observe(stand); onZoom(() => { layout(); code(); }); if (!reduced) paper.style.transform = 'translateY(-9000px)';
-    new IntersectionObserver(es => { seen = es.at(-1).isIntersecting; if (seen) { write(); wake(); } }).observe(box);
-    new IntersectionObserver(async (es, o) => { if (!es.at(-1).isIntersecting) return; o.disconnect(); if (reduced) { speak('Here you go. No refunds'); return; } if (begun) return; begun = true; write(); await print(); speak(remark()); setTimeout(() => { if (copies === 1) speak('Go on, tear it off'); }, 7000); }, { threshold: .3 }).observe(box);
-  });
-  setInterval(() => { if (seen) write(); }, 500);
-})();
+const CHEV = [[[82.6, 95.6], [104.5, 106], [83.1, 116.1]], [[188.6, 95.6], [166.7, 106], [188.1, 116.1]]]; // > and <
+const INK = '#f1f1f2', DULL = '#8f8f8f', TOUCH = '#5b84ff', still = matchMedia('(prefers-reduced-motion: reduce)');
+const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d'); if (!ctx) return;
+const x = F(ALL + 2), y = F(ALL + 2), w = F(ALL + 2), far = F(ALL + 2), peak = F(KNOTS), left = F(ALL * 2), right = F(ALL * 2), heat = F(KNOTS).fill(-.4), rope = string();
+const press = (v) => 1 + .03 * sin(v * .021 + 1) + .018 * sin(v * .053 + 4); // the hand presses unevenly, slowly
+const BYTE = 0;
+let W = 0, H = 0, base = 0, thick = 0, D = [], A; // D: both drawings. A: Byte. base: the ground.
 
-/* ---- the name at the very bottom, in the same dots: they part round your pointer, the letter you touch
-   lights up and hops, and a click blows the lot apart. Byte stands beside it as he does in the header:
-   lit by your pointer, turning to look at it, glad when you stroke him ---- */
+function layout() {
+  W = stage.clientWidth; H = stage.clientHeight; const dpr = min(2, devicePixelRatio || 1), n = name(), side = clamp(W * .05, 20, 72), k = min((W - 2 * side) / n.wide, (H - 24) / 128), x0 = (W - n.wide * k) / 2;
+  canvas.width = round(W * dpr); canvas.height = round(H * dpr); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.lineJoin = ctx.lineCap = 'round';
+  base = H - 30 * k - 6; const s = min((base - H * .1) / 132, (W - 16) / 238); // all of him fits, whiskers too
+  A = { ...layDown(byte(), ([a, b]) => [W / 2 + (a - 136.5) * s, base + (b - 153) * s], W, base), s, thick: 6.5 * s, eye: s, look: [7 * s, 4.5 * s] };
+  D = [A, { ...layDown(n, ([a, b]) => [x0 + (a + 2) * k, base - b * k], W, base), s: k, thick: min(8 * s, 9.6 * k), eye: k * .92, look: [3.4 * k, 2.4 * k] }];
+  rope.tie(D[mode].ties);
+}
+
+const DRAW = 3, STAY = [7, 5]; // seconds
+let t = -.35, mode = BYTE, change = null, last = 0, raf = 0, seen = false, begun = false, idle = 0, auto = true, again = false;
+let rise = 1, out = 1, wrote = 1, bar = 1; const dot = [1, 1]; // Byte: head up, whiskers out. The name: written so far, the bar, the dots.
+let blink = 4, wide = 1, laugh = 0, wince = -1; const open = [0, 0], tight = [0, 0], look = [0, .3], want = [0, 0];
+const waves = []; let hand = null, hold = null, grip = null; // the pointer; the knot it has; the pull
+
+const whole = () => { rise = out = wrote = bar = dot[0] = dot[1] = 1; };
+function swap() {
+  idle = 0; again = false; letGo(); if (still.matches) { mode = 1 - mode; rope.tie(D[mode].ties); draw(); } else change = { from: mode, t: 0, taut: false }; wake();
+}
+function next() { auto = false; if (change || (t < DRAW + .6 && !still.matches)) again = !again; else swap(); }
+// Down until the line is straight, then the other one comes out of it.
+function changing(dt) {
+  const c = change, gone = c.from === BYTE ? .72 : .86; c.t += dt; const k = c.t, j = k - gone;
+  if (k < gone) {
+    if (c.from === BYTE) { out = 1 - ease(span(k, .06, .3)); rise = 1 - span(k, .12, gone) ** 2; }
+    else { dot[1] = 1 - span(k, .06, .26) ** 2; dot[0] = 1 - span(k, .14, .34) ** 2; bar = 1 - span(k, .1, .3) ** 2; wrote = 1 - span(k, .2, gone - .02); }
+    return;
+  }
+  if (!c.taut) { c.taut = true; mode = 1 - c.from; whole(); rope.tie(D[mode].ties); rope.rest(null); const { flat } = D[mode]; for (let i = 0; i < KNOTS; i++) rope.vy[i] = -sin(flat[min(ALL - 1, i * STEP)] / W * PI * 3) * 24 * A.s; } // it twangs
+  if (mode === BYTE) { rise = back(ease(span(j, .02, .67)), 1.1); out = back(span(j, .5, .87), 2.2); }
+  else { wrote = span(j, 0, 1); bar = back(span(j, .86, 1.14)); dot[0] = back(span(j, .96, 1.3), 2); dot[1] = back(span(j, 1.1, 1.44), 2); }
+  c.awake = j > (mode === BYTE ? .92 : 1.4); if (j > 1.55) { change = null; idle = 0; whole(); }
+}
+function step(dt) {
+  t += dt; idle = grip ? 0 : idle + dt;
+  if (change) changing(dt); else if (t > DRAW + .6 && (again || (auto && t > DRAW + .5 + STAY[BYTE] && idle > STAY[mode]))) swap();
+  const awake = t > DRAW + .4 && (!change || change.awake);
+  blink -= dt; if (blink < 0) blink = 2.8 + random() * 4.6; laugh -= dt;
+  const pull = hold ? hypot(hold.x, hold.y) : 0; wide += ((grip && pull > 120 && wince < 0 ? 1.2 : 1) - wide) * (1 - exp(-dt * 16));
+  for (let i = 0; i < 2; i++) { // left, right
+    const squeeze = mode === BYTE && (laugh > 0 || (wince === i && pull > 22)); if (squeeze) tight[i] = 1; else if (open[i] > .3) tight[i] = 0;
+    open[i] = clamp(open[i] + (!awake || squeeze || blink < .13 ? -dt / .09 : dt / (t < DRAW + 1.2 ? .5 : .16)));
+    look[i] += (want[i] - look[i]) * (1 - exp(-dt * 2));
+  }
+  for (const v of waves) { // runs off both ends
+    const { flat, kind } = D[mode]; v.r += 1800 * dt; for (let i = 1; i < KNOTS - 1; i++) { const j = min(ALL - 2, i * STEP), d = v.r - abs(flat[j] - v.from); if (kind[j] === LINE && d > 0 && d < 200) { const dx = x[j + 1] - x[j - 1], dy = y[j + 1] - y[j - 1], f = v.f * dt * 9 * sin(d / 200 * PI) ** 2 * exp(-v.r / 2400) / (hypot(dx, dy) || 1); rope.vx[i] -= dy * f; rope.vy[i] += dx * f; } }
+  }
+  while (waves.length && waves[0].r > W * 1.2) waves.shift();
+  rope.step(dt, hold); for (let i = 0; i < KNOTS; i++) heat[i] = max(-.4, heat[i] - dt / 10);
+}
+
+let shown = ALL; const knot = (u, i) => { const { lo, hi } = D[mode]; return mix(u[lo[i]], u[hi[i]], i / STEP % 1); };
+function pose() {
+  const d = D[mode], u = d.s, drawing = t < DRAW + .4 && !still.matches, pen = t / DRAW, calm = still.matches ? 0 : 1; shown = drawing ? 0 : ALL;
+  const flat = mode === BYTE ? 1 - rise : 1 - wrote, thin = min(...D.map((q) => q.thick)), back_ = change && mode === change.from; thick = mix(d.thick, thin, ease(clamp(flat)));
+  const bob = laugh > 0 ? -abs(sin(laugh * 13)) * 3 * u * min(1, laugh * 2) : sin(t * 1.1) * .14 * u * calm;
+  for (let i = 0; i < ALL; i++) {
+    const kd = d.kind[i], ground = d.flat[i] * 2 / A.s; let own = d.far[i] * 2 / u, X = d.X[i], Y = d.Y[i], th = kd === LIFT ? 0 : 1, q = 1;
+    if (mode !== BYTE) {
+      if (loose(i)) { q = kd === FACE ? bar : i < FROM.l3 ? dot[1] : dot[0]; Y = mix(base, Y, q); th *= clamp(q * 4); }
+      else {
+        if (wrote < 1) { const o = d.flat[i] / W, go = back_ ? 1 - ease(clamp((1 - wrote) * 6 - (1 - o) * 5)) : back(clamp(wrote * 6 - o * 5), .8); q = go; X = mix(d.flat[i], X, q); Y = mix(base, Y, q); }
+      }
+    } else {
+      if (kd === LINE && rise !== 1) { q = rise; X = mix(d.flat[i], X, q); Y = mix(base, Y, q); }
+      else if (loose(i) || kd === GREY) { Y = mix(base, Y, rise); th *= clamp(rise * 2.5 - .5); }
+      if (kd === SIDE && out !== 1) { const p = d.pin[i]; X = mix(d.flat[p], d.X[p], rise) + (X - d.X[p]) * out; Y = mix(base, d.Y[p], rise) + (Y - d.Y[p]) * out; th *= clamp(out * 4); }
+      Y += bob * clamp((base - Y) / (60 * u));
+      if (kd === FACE) { X += look[0] * d.look[0] * .3; Y += look[1] * d.look[1] * .3; }
+    }
+    if (kd === EYE && mode === BYTE) { const L = i >= FROM.eyeL, k = tight[L ? 0 : 1]; if (k) { const f = (i - FROM[L ? 'eyeL' : 'eyeR']) / 49 * 2, z = CHEV[L ? 0 : 1], [p, r] = f < 1 ? [z[0], z[1]] : [z[1], z[2]], g = f % 1 || (f === 2 ? 1 : 0); X = W / 2 + (mix(p[0], r[0], g) - 136.5) * u; Y = base + (mix(p[1], r[1], g) - 153) * u + bob; } }
+    if (drawing) { // one loop on the way in, which pulls straight
+      const ago = pen * DRAW - d.when[i] * DRAW; if (ago >= 0) shown = i + 1; if (kd === LIFT) th = .34 * (1 - ease(clamp(ago / .2)));
+      const f = (i / PARTS.in - .06) / .6, R = min(H * .1, base * .15, W * .09) * (1 - ease(clamp((ago - .3) / .5))); if (f > 0 && f < 1 && R > .5) { X += sin(f * PI * 2) * R * 1.35; Y -= (1 - cos(f * PI * 2)) * R; }
+    }
+    w[i] = th; far[i] = mix(ground, own, clamp(q));
+    const low = max(Y, base + thick * .4); X += knot(rope.x, i); Y += knot(rope.y, i); x[i] = X; y[i] = Y > low ? low + (Y - low) * .18 : Y;
+  }
+}
+
+const seq = new Int32Array(ALL + 2);
+function ribbon(n, fat, more) {
+  if (n < 3) return; const half = (i) => thick / 2 * w[i] * press(far[i]) * fat(i) + more, a = seq[0], b = seq[n - 1]; let first = 0, last = 0;
+  for (let k = 0; k < n; k++) {
+    const i = seq[k], p = seq[max(0, k - 2)], q = seq[min(n - 1, k + 2)], dx = x[q] - x[p], dy = y[q] - y[p], l = hypot(dx, dy) || 1, h = half(i) / l; last = atan2(dy, dx); if (!k) first = last;
+    left[k * 2] = x[i] - dy * h; left[k * 2 + 1] = y[i] + dx * h; right[k * 2] = x[i] + dy * h; right[k * 2 + 1] = y[i] - dx * h;
+  }
+  ctx.moveTo(left[0], left[1]); for (let k = 1; k < n; k++) ctx.lineTo(left[k * 2], left[k * 2 + 1]);
+  ctx.arc(x[b], y[b], half(b), last + PI / 2, last - PI / 2, true); for (let k = n - 1; k >= 0; k--) ctx.lineTo(right[k * 2], right[k * 2 + 1]);
+  ctx.arc(x[a], y[a], half(a), first - PI / 2, first - PI * 1.5, true); ctx.closePath();
+  for (let k = 4; k < n - 4; k++) { const i = seq[k], p = seq[k - 4], q = seq[k + 4]; if ((x[i] - x[p]) * (x[q] - x[i]) + (y[i] - y[p]) * (y[q] - y[i]) < 0) { ctx.moveTo(x[i] + half(i), y[i]); ctx.arc(x[i], y[i], half(i), 0, PI * 2, true); } } // round where it doubles back
+}
+function ink(color, test, fat = () => 1, more = 0, warm = false) {
+  ctx.fillStyle = ctx.strokeStyle = color; ctx.lineWidth = thick * .95 + more * 2; const gap = max(thick, 14);
+  for (const solid of [false, true]) { // the band, and a line inside it so tight bends leave no hole
+    ctx.beginPath();
+    for (const ids of D[mode].strokes) {
+      let n = 0, was = -1; const flush = () => { if (!solid) ribbon(n, fat, more); n = 0; }, tip = (at, i, j) => { const a = knot(heat, i), f = clamp(a / (a - knot(heat, j) || 1)); for (const v of [x, y, w, far]) v[at] = mix(v[i], v[j], f); w[at] *= fat(i); };
+      for (const i of ids) {
+        const near = was < 0 || hypot(x[i] - x[was], y[i] - y[was]) < gap, ok = i < shown && test(i) && w[i] * fat(i) > (solid ? .985 : .02); if (!ok || (n && hypot(x[i] - x[seq[n - 1]], y[i] - y[seq[n - 1]]) > gap)) { if (warm && n && !ok && near && !solid && knot(heat, i) <= 0) { tip(ALL + 1, seq[n - 1], i); seq[n++] = ALL + 1; } flush(); }
+        if (ok) { if (warm && !n && near && !solid && was >= 0 && knot(heat, was) <= 0) { tip(ALL, i, was); seq[n++] = ALL; } if (solid) ctx[n ? 'lineTo' : 'moveTo'](x[i], y[i]); seq[n++] = i; } was = i;
+      }
+      flush();
+    }
+    ctx[solid ? 'stroke' : 'fill']();
+  }
+}
+function eye(L) {
+  const a = FROM[L ? 'eyeL' : 'eyeR'], n = PARTS.eyeL, d = D[mode], k = open[L ? 0 : 1]; if (k < .02 || tight[L ? 0 : 1] || shown < a + n) return;
+  const u = d.eye * mix(1, wide, k), cx = (x[a] + x[a + n - 1]) / 2 + look[0] * d.look[0] * k, cy = y[a + (n >> 1)] - 3 * u + look[1] * d.look[1] * k, N = 60, oval = clamp(k / .35), tall = clamp((k - .2) / .8), own = L ? .6 : 2.3; // round nearly all the way: a flat lid looks cross
+  ctx.beginPath();
+  for (let j = 0; j <= N * 2 + 1; j++) {
+    const under = j > N, q = -cos((under ? N * 2 + 1 - j : j) / N * PI), ex = q * mix(12.6, 8.4, oval), h = mix(3.25, 8.4, tall) * (1 - q * q) ** mix(.22, .5, oval) * (under ? 1 : -1), a = atan2(h, ex), hand = 1 + oval * (.009 * cos(2 * a + own) + .005 * cos(3 * a + own * 2));
+    ctx.lineTo(cx + ex * hand * u, cy + (mix(3 - (ex / 10.4) ** 2 * 5.5, 0, oval) + h * hand) * u);
+  }
+  ctx.fillStyle = INK; ctx.fill();
+}
+function draw() {
+  pose(); const d = D[mode]; ctx.clearRect(0, 0, W, H);
+  const eyed = (i) => d.kind[i] === EYE && (i < FROM.l3 ? open[1] > .02 && !tight[1] : open[0] > .02 && !tight[0]);
+  ink(INK, (i) => d.kind[i] !== GREY && !eyed(i)); ink(DULL, (i) => d.kind[i] === GREY); eye(true); eye(false);
+  for (let i = 0, from = 0, top = 0; i <= KNOTS; i++) { if (i < KNOTS && heat[i] > 0) top = max(top, heat[i]); else { peak.fill(top, from, i + 1); from = i + 1; top = 0; } }
+  ink(TOUCH, (i) => d.kind[i] !== EYE && d.kind[i] !== GREY && knot(heat, i) > 0, (i) => (i >= ALL ? 1 : sqrt(clamp((peak[i / STEP | 0] || peak[ceil(i / STEP)]) * 7))), .4, true); // shorter, then thinner
+}
+function frame(now) { raf = 0; const dt = clamp((now - last) / 1000 || 0, 0, .034); last = now; if (still.matches) for (let i = 0; i < KNOTS; i++) heat[i] = max(-.4, heat[i] - dt / 10); else step(dt); draw(); wake(); }
+const wake = () => { if (!raf && begun && seen && !document.hidden && (!still.matches || grip || heat.some((h) => h > 0))) raf = requestAnimationFrame(frame); };
+
+const spot = (e) => { const r = stage.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+// The knot nearest to the way from a to b, if one is in reach.
+function near(a, b, reach) {
+  let best = reach + thick / 2, at = -1; const d = D[mode], n = max(1, ceil(hypot(b[0] - a[0], b[1] - a[1]) / 16));
+  for (let i = STEP; i < shown - STEP; i += STEP) if (w[i] > .5 && d.kind[i] !== EYE && d.kind[i] !== GREY) for (let k = 1; k <= n; k++) { const l = hypot(x[i] - mix(a[0], b[0], k / n), y[i] - mix(a[1], b[1], k / n)); if (l < best) { best = l; at = i; } }
+  return at < 0 ? null : at / STEP;
+}
+const warm = (at, size) => { for (let j = -size; j <= size; j++) if (heat[at + j] !== undefined) heat[at + j] = max(heat[at + j], 1 - abs(j) / (size + 1)); };
+function what(at) {
+  const i = at * STEP; if (mode !== BYTE) return 'line'; if (A.kind[i] === SIDE) return 'whisker'; return i >= FROM.main && i < FROM.l1 && (base - A.Y[i]) / A.s > 88 && A.kind[i] === LINE ? 'ear' : 'line';
+}
+function grab(at, p) { hold = { at, x: rope.x[at], y: rope.y[at] }; grip = { p, x: hold.x, y: hold.y, most: 0, what: what(at) }; wince = grip.what !== 'line' ? +(x[at * STEP] > W / 2) : -1; stage.classList.add('line-held'); warm(at, 10); wake(); }
+function pullTo(p) {
+  const dx = p[0] - grip.p[0] + grip.x, dy = p[1] - grip.p[1] + grip.y, l = hypot(dx, dy), k = 1 / (1 + l / 700); hold.x = dx * k; hold.y = dy * k; grip.most = max(grip.most, l); idle = 0;
+  warm(hold.at, min(46, 10 + l * k / 7 | 0)); if (still.matches) { const { flat } = D[mode], home = flat[hold.at * STEP]; rope.rest(hold, (i) => loose(i * STEP) ? 1e4 : abs(flat[min(ALL - 1, i * STEP)] - home) * 1440 / W); }
+}
+function letGo() {
+  if (hold && !still.matches) { const j = clamp(hold.at * STEP, 1, ALL - 2), dx = x[j + 1] - x[j - 1], dy = y[j + 1] - y[j - 1], along = (hold.y * dx - hold.x * dy) / (hypot(dx, dy) || 1), l = hypot(hold.x, hold.y); if (l > 30) waves.push({ from: D[mode].flat[j], r: 0, f: -(sign(along) || 1) * min(420, l * 2.6) }); }
+  if (grip) {
+    if (grip.most > 40) onplay?.(grip.what);
+    if (grip.what !== 'line' && grip.most > 22) laugh = 1.25;
+  }
+  hold = grip = null; wince = -1; idle = 0; stage.classList.remove('line-held'); if (still.matches) rope.rest(null);
+}
+// A press that stays put is a click. One that moves on the line is a pull.
+let tap = null, long = 0; const warmTo = (at) => { if (at) { warm(at, 8); idle = 0; wake(); } };
+on('pointerdown', (e) => {
+  if (e.button || !e.isPrimary || !begun) return; const p = spot(e), mouse = e.pointerType === 'mouse'; hand = p;
+  tap = { p, at: change || t < DRAW ? null : near(p, p, mouse ? 10 : 24), far: false }; if (mouse) stage.setPointerCapture(e.pointerId);
+  else if (tap.at) long = setTimeout(() => { if (tap?.at && !grip) grab(tap.at, tap.p); }, 170);
+});
+on('pointermove', (e) => {
+  if (!e.isPrimary) return; const p = spot(e), was = hand ?? p; hand = p;
+  if (grip) return pullTo(p);
+  if (tap && hypot(p[0] - tap.p[0], p[1] - tap.p[1]) > 6) { tap.far = true; if (tap.at && e.pointerType === 'mouse') { grab(tap.at, tap.p); return pullTo(p); } }
+  if (!begun || change || t < DRAW) return; if (e.pointerType === 'mouse') stage.classList.toggle('line-near', near(p, p, 10) !== null);
+  if (!tap?.far) warmTo(near(was, p, 3)); // passing over only leaves color
+});
+// Up and down is the page's. Sideways on the line, or after resting on it, is a pull.
+on('touchmove', (e) => {
+  if (tap && !grip && e.touches.length === 1) { const p = spot(e.touches[0]), dx = abs(p[0] - tap.p[0]), dy = abs(p[1] - tap.p[1]); if (dx + dy > 6) { clearTimeout(long); tap.far = true; if (tap.at && dx > dy) grab(tap.at, tap.p); } }
+  if (grip && e.cancelable) e.preventDefault();
+}, { passive: false });
+const up = (e) => {
+  clearTimeout(long); const click = e.type === 'pointerup' && tap && !tap.far && (!grip || grip.most < 6); tap = null; letGo(); if (click) next();
+  if (e.pointerType !== 'mouse') { hand = null; want[0] = want[1] = 0; }
+};
+on('pointerup', up); on('pointercancel', up); on('pointerleave', () => { if (grip) return; hand = null; stage.classList.remove('line-near'); });
+on('mousedown', (e) => e.preventDefault()); // a pull selects no text
+on('contextmenu', (e) => { if (grip) e.preventDefault(); });
+on('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (begun && !e.repeat) next(); } });
+addEventListener('pointermove', (e) => { if (seen && e.pointerType === 'mouse' || grip) { const p = spot(e); want[0] = clamp((p[0] - W / 2) / (W * .4), -1, 1); want[1] = clamp((p[1] - base + 47 * A.s) / (H * .5), -1, 1); } }, { passive: true }); // he looks at it from anywhere
+
+const settle = () => { if (!begun) return; if (still.matches) { t = 99; open[0] = open[1] = 1; look[1] = 0; whole(); if (change) { mode = 1 - change.from; change = null; rope.tie(D[mode].ties); } rope.rest(null); } last = performance.now(); draw(); wake(); };
+new IntersectionObserver(([e]) => { seen = e.isIntersecting; if (!begun && e.intersectionRatio >= .4) { begun = true; settle(); } last = performance.now(); wake(); }, { threshold: [0, .4] }).observe(stage); // he waits to be seen
+document.addEventListener('visibilitychange', () => { last = performance.now(); wake(); }); still.addEventListener('change', settle);
+new ResizeObserver(() => { if (stage.clientWidth !== W || stage.clientHeight !== H) { layout(); if (begun) draw(); } }).observe(stage);
+stage.classList.add('line-stage'); stage.tabIndex = 0; stage.setAttribute('role', 'button'); stage.setAttribute('aria-label', 'Byte, a white cat, drawn in one thick line. Press to see it write the name Hindsight, and again for Byte.');
+layout(); stage.append(canvas);
+}
+
+/* what you did here, as the end of a sentence that starts "In hindsight, you" */
 (() => {
-  const box = $('.bigmark'), canvas = $('canvas', box), ctx = canvas.getContext('2d'), bins = newBins();
-  let W = 0, H = 0, cell = 4, dots = [], seen = false, busy = false, spans = [], hot = -1, first = true, last = 0;
-  let mood = 'wave', until = 0, idle = 0;
-  const p = { x: 0, y: 0, on: false, near: false }, at = { x: 0, y: 0, s: 1 }, lamp = { x: 0, y: 0 }, turn = { x: 0, y: 0 }, eyes = { next: 2000 };
-  const layout = () => {
-    const r = box.getBoundingClientRect(), d = dpr(); if (!r.width) return;
-    W = r.width; H = r.height; cell = clamp(W / 320, 1.8, 6); canvas.width = W * d; canvas.height = H * d; ctx.setTransform(d, 0, 0, d, 0, 0); ctx.lineCap = 'round';
-    const c = document.createElement('canvas'), cols = Math.floor(W / cell), rows = Math.floor(H / cell); c.width = cols * 3; c.height = rows * 3;
-    const x = c.getContext('2d', { willReadFrequently: true }), u = 3 / cell; x.setTransform(u, 0, 0, u, 0, 0); x.fillStyle = '#fff'; x.textBaseline = 'alphabetic';
-    const F = s => `600 ${s}px Geist, system-ui, sans-serif`; x.font = F(100); x.letterSpacing = '-4px';
-    const cat = 1.22, fs = 100 * W / (x.measureText('Hindsight').width + 100 * cat + 10), base = H - fs * .26;
-    at.s = fs * cat / SW; at.x = 0; at.y = base - 222 * at.s;   // his feet on the letters' line
-    x.font = F(fs); x.letterSpacing = `${-.04 * fs}px`; const x0 = fs * cat + fs * .05; x.fillText('Hindsight', x0, base);
-    spans = [[0, x0 - 2], ...[...'Hindsight'].map((_, i) => [x0 + x.measureText('Hindsight'.slice(0, i)).width, x0 + x.measureText('Hindsight'.slice(0, i + 1)).width])];
-    const px = x.getImageData(0, 0, c.width, c.height).data; dots = [];
-    for (let q = 0; q < rows; q++) for (let i = 0; i < cols; i++) {
-      const X = (i + .5) * cell, Y = (q + .5) * cell, cat = X < x0 - cell; let v = 0;
-      if (!cat) for (let b = 0; b < 3; b++) for (let a = 0; a < 3; a++) v += px[((q * 3 + b) * c.width + i * 3 + a) * 4 + 3] / 255;
-      if (cat ? Y > at.y && Y < at.y + SH * at.s : v / 9 > .5) dots.push({ x: X, y: Y, ox: 0, oy: first && !reduced ? -H * (.6 + Math.random()) : 0, vx: 0, vy: 0, s: cat ? 0 : Math.max(1, spans.findLastIndex(([a]) => X >= a)), lit: 0, r: Math.random(), cat, b: BAYER[(q % 8) * 8 + i % 8], size: 0, ink: 2 });
-    }
-    lamp.x = at.x - 40 * at.s; lamp.y = at.y; wake();
+  const end = $('.end'), h = $('h2', end), some = (n, one, many) => n === 1 ? one : `${n} ${many}`;
+  const write = () => {
+    const did = [], n = hour.changed;
+    if (n) did.push(`changed your mind about ${some(n, 'a minute', 'minutes')}`);
+    if (tally.ow) did.push(`hit Byte with ${some(tally.ow, 'an editor', 'editors')}`); else if (tally.thrown) did.push(`threw ${some(tally.thrown, 'an editor', 'editors')}`);
+    if (tally.prompts) did.push(`told Byte ${some(tally.prompts, 'a secret', 'secrets')}`);
+    if (tally.pulled) did.push(`pulled ${tally.pulled}`);
+    const said = `In hindsight, you ${did.length > 1 ? `${did[0]} and ${did.at(-1)}` : did[0] ?? 'met a cat'}`;   // the first thing and the last: all of it would run to five lines
+    if (h.textContent !== said) h.textContent = said;
   };
-  const face = (name, ms) => { if (mood !== name && !reduced) for (const o of dots) if (o.cat) { o.vx += (o.r - .5) * at.s * 7; o.vy -= o.r * at.s * 5; } mood = name; until = performance.now() + ms; };
-  const draw = now => {
-    busy = false; if (!seen) return;
-    const dt = Math.min(2.2, (now - (last || now)) / 16.7) || 1, R = Math.max(46, W * .055), f = faceFor(mood); last = now;
-    const was = hot; hot = p.on ? spans.findIndex(([a, b]) => p.x >= a && p.x < b) : -1; const hop = hot !== was && hot > 0;
-    // Byte: stroke him and he's happy; left alone he goes through his faces
-    if (!reduced) {
-      if (hot === 0 && mood !== 'dumb') face('happy', 900);
-      else if (now > until) { if (p.on || mood === 'happy' || mood === 'dumb') face('wave', 3200); else face(['wave', 'nerd', 'wave', 'agent'][idle = (idle + 1) % 4], 3600); }
-    }
-    const cx = at.x + SW / 2 * at.s, cy = at.y + 100 * at.s, free = !p.near || reduced;
-    const lx = reduced ? cx - 150 * at.s : free ? cx + Math.cos(now / 1700 - 2.4) * 210 * at.s : p.x, ly = reduced ? cy - 120 * at.s : free ? cy - 60 * at.s + Math.sin(now / 1300) * 90 * at.s : p.y, k = reduced ? 1 : 1 - .88 ** dt;
-    lamp.x += (lx - lamp.x) * k; lamp.y += (ly - lamp.y) * k;
-    turn.x += (clamp((lamp.x - cx) / (W * .3), -1, 1) - turn.x) * k; turn.y += (clamp((lamp.y - cy) / (H * .7), -1, 1) - turn.y) * k;
-    // far along the name the lamp would leave him in the dark, so it stays within reach of him
-    const far = Math.hypot(lamp.x - cx, lamp.y - cy) || 1, reach = Math.min(1, 230 * at.s / far);
-    const look = { x: turn.x, y: turn.y, open: mood === 'wave' && !reduced ? blink(eyes, now) : 1, breathe: reduced ? 0 : Math.sin(now / 900) * 1.6, lx: (cx + (lamp.x - cx) * reach - at.x) / at.s, ly: (cy + (lamp.y - cy) * reach - at.y) / at.s, dim: 1 };
-    bins.forEach(b => { b.length = 0; });
-    for (const o of dots) {
-      if (!reduced) {
-        if (hop && o.s === hot) o.vy -= 3.2 + o.r * 1.6;
-        if (p.on) { const dx = o.x + o.ox - p.x, dy = o.y + o.oy - p.y, d = Math.hypot(dx, dy) || 1, r = o.cat ? R * .5 : R; if (d < r) { const g = (1 - d / r) ** 2 * (o.cat ? 2 : 4) * dt; o.vx += dx / d * g; o.vy += dy / d * g; } }
-        o.vx = (o.vx - o.ox * .07 * dt) * .86 ** dt; o.vy = (o.vy - o.oy * .07 * dt) * .86 ** dt; o.ox += o.vx * dt; o.oy += o.vy * dt;
-      }
-      if (o.cat) {
-        if (!f) continue;
-        shade(f, (o.x - at.x) / at.s, (o.y - at.y) / at.s, o.b, look); if (dot.v) o.ink = dot.ink;
-        o.size += (Math.min(1, dot.v) - o.size) * (reduced ? 1 : Math.min(1, .24 * dt)); if (o.size < .06) continue;
-        bins[o.ink * SIZES + Math.min(SIZES - 1, Math.floor(o.size * SIZES))].push(o.x + o.ox, o.y + o.oy);
-      } else {
-        o.lit += ((o.s === hot ? 1 : 0) - o.lit) * (reduced ? 1 : .16);
-        bins[(o.lit > .15 + o.r * .7 ? 1 : 2) * SIZES + SIZES - 2].push(o.x + o.ox, o.y + o.oy);
-      }
-    }
-    ctx.clearRect(0, 0, W, H); drawBins(ctx, bins, cell);
-    if (!reduced) wake();
-  };
-  const wake = () => { if (!busy && seen) { busy = true; requestAnimationFrame(draw); } };
-  const track = e => { const r = canvas.getBoundingClientRect(); p.x = e.clientX - r.left; p.y = e.clientY - r.top; };
-  addEventListener('pointermove', e => { if (!seen) return; track(e); p.near = true; }, { passive: true });   // he watches you all over the page
-  document.documentElement.addEventListener('pointerleave', () => { p.near = false; });
-  addEventListener('pointerup', e => { if (e.pointerType !== 'mouse') setTimeout(() => { p.on = p.near = false; }, 900); });
-  box.addEventListener('pointermove', () => { p.on = true; wake(); }); box.addEventListener('pointerleave', () => { p.on = false; wake(); });
-  box.addEventListener('pointerdown', e => { track(e); p.on = p.near = true; wake(); if (reduced) return; face('dumb', 1500); for (const o of dots) { const dx = o.x - p.x, dy = o.y - p.y, d = Math.hypot(dx, dy) || 1, g = 58 * Math.exp(-d / (W * .16)) * (.5 + o.r); o.vx += dx / d * g; o.vy += dy / d * g; } });
-  new IntersectionObserver(es => { seen = es.at(-1).isIntersecting; last = 0; if (seen && dots.length) first = false; wake(); }, { threshold: .25 }).observe(box);
-  Promise.all([facesRead, document.fonts.load('600 100px Geist', 'Hindsight').catch(() => {})]).then(() => { layout(); new ResizeObserver(() => { if (Math.abs(box.clientWidth - W) > 1) layout(); }).observe(box); onZoom(layout); });
+  drawLine($('.end__stage'), { onplay: what => { tally.pulled = { ear: "Byte's ear", whisker: "Byte's whisker" }[what] ?? 'his line'; write(); } });
+  new IntersectionObserver(es => { if (es.at(-1).isIntersecting) write(); }).observe(end); write();
 })();
 </script>
 </body>
