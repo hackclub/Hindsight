@@ -6,6 +6,7 @@
     byteSubmit,
     getBytePrompt,
     inTauri,
+    onByteLeave,
     onBytePrompt,
     type BytePrompt
   } from '#lib/api.ts';
@@ -108,6 +109,17 @@
     prompt = null;
   }
 
+  /** The question stopped mattering. Leave, unless you've started an answer. */
+  async function leave(id: string | null) {
+    if (prompt?.mode !== 'question' || prompt.id !== id || busy || answer.trim()) return;
+    busy = true;
+    try {
+      await byteDismiss();
+    } finally {
+      await settle(); // a notice may have been waiting for the question to close
+    }
+  }
+
   function onKey(e: KeyboardEvent) {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
@@ -125,9 +137,11 @@
     document.body.style.background = 'transparent';
 
     let unlisten: (() => void) | undefined;
+    let unlistenLeave: (() => void) | undefined;
     if (inTauri()) {
       void getBytePrompt().then((p) => p && show(p));
       void onBytePrompt(show).then((u) => (unlisten = u));
+      void onByteLeave((id) => void leave(id)).then((u) => (unlistenLeave = u));
     } else {
       const mode = new URLSearchParams(location.search).get('mode') ?? 'question';
       show(demos[mode] ?? demos.question);
@@ -135,6 +149,7 @@
     }
     return () => {
       unlisten?.();
+      unlistenLeave?.();
       clearTimeout(dismissTimer);
     };
   });

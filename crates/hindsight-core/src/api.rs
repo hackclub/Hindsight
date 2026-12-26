@@ -355,6 +355,12 @@ pub struct ByteNextResponse {
     pub question: Option<ByteQuestion>,
 }
 
+/// Whether the question Byte last asked is still worth an answer.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ByteWaitingResponse {
+    pub waiting: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CheckinRequest {
     /// `None` when skipped.
