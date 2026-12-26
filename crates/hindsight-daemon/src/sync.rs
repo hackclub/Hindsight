@@ -53,6 +53,7 @@ pub fn stored_rules(db: &Db) -> CreditRules {
         .unwrap_or(CreditRules {
             testing: false,
             previews: false,
+            checks: false,
             ..CreditRules::default()
         })
 }

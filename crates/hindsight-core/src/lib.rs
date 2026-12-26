@@ -28,4 +28,6 @@ pub mod receipt;
 pub mod rollup;
 pub mod testing;
 
-pub use event::{Event, EventKind, EventMeta, Source, TestKind, SCHEMA_VERSION};
+pub use event::{
+    Check, CheckResult, CheckTool, Event, EventKind, EventMeta, Source, TestKind, SCHEMA_VERSION,
+};

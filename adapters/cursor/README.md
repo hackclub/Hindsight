@@ -53,8 +53,9 @@ hindsight-daemon status
 - Cursor counts cached input inside its input tokens. Hindsight stores them apart, as cache
   reads, the way it stores Claude's.
 
-Never read: the account email Cursor puts on every hook, a failure's error message, or tool
-output. The agent's replies are read only for their length (how long reading them takes
+Never read: the account email Cursor puts on every hook, or a failure's error message. A
+shell command is read only to see whether it ran a test, build or lint, and of its output only
+the exit code. The agent's replies are read only for their length (how long reading them takes
 counts after a run).
 
 The `cursor-agent` CLI (`agent`) runs the same hooks in its interactive mode, so it's

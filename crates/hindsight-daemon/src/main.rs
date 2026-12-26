@@ -22,6 +22,7 @@ mod antigravity;
 mod api;
 mod browser;
 mod byte;
+mod checks;
 mod codex;
 mod config;
 mod connect;

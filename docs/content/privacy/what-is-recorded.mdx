@@ -55,7 +55,7 @@ You changed 120 characters in `src/lib.rs`, and a quarter of them were typed by 
 
 ## The closed list of fields
 
-An event's `meta` is a closed struct. A field that isn't on this list is rejected when an event is read, so a buggy tool can't slip extra text in. Several fields are also fenced to certain kinds of event: tool outcomes only on tool calls, what was tested only on tests, tokens and the model only on a finished run, branches only on commits and snapshots, your words only on Byte answers and notes. Your computer and the server both check that.
+An event's `meta` is a closed struct. A field that isn't on this list is rejected when an event is read, so a buggy tool can't slip extra text in. Several fields are also fenced to certain kinds of event: tool outcomes and checks only on tool calls, what was tested only on tests, tokens and the model only on a finished run, branches only on commits and snapshots, your words only on Byte answers and notes. Your computer and the server both check that.
 
 | Field | What it holds | Found on |
 |---|---|---|
@@ -71,6 +71,7 @@ An event's `meta` is a closed struct. A field that isn't on this list is rejecte
 | `lines_added`, `lines_removed` | Line counts | Tool calls, commits |
 | `duration_ms` | How long a tool call took | Tool calls |
 | `tool_failed`, `interrupted` | Whether a call failed, and whether it was aborted. Never why | Tool calls |
+| `checks`                     | The tests, builds and lints a shell command ran: which tool from a fixed list, a keyed hash of what it ran on, and `passed`, `failed` or `unknown`. [More below](#tests-builds-and-lints) | Tool calls |
 | `interrupts` | How many times you stopped the agent to end this run | Finished agent runs |
 | `model` | The model's id, like `claude-opus-5-5`. Letters, digits and `-._[]` only, 64 characters at most | Finished agent runs |
 | `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens` | How many tokens the run used | Finished agent runs |
@@ -105,11 +106,11 @@ The extension sends the file's path to the daemon so it can name the project and
 
 ## Agents
 
-Each agent reaches Hindsight through its own hooks or log files. In every case the prompt, the files and the tool output are read for a length, a line count or a hash, and then dropped.
+Each agent reaches Hindsight through its own hooks or log files. In every case the prompt, the files and the tool output are read for a length, a line count or a hash, and then dropped. Shell commands are read for [tests, builds and lints](#tests-builds-and-lints), and dropped too.
 
 **Claude Code.** On each prompt: its length and hash. On each tool call: the tool's name, how long it took, whether it failed, the file's path inside the project and a hash of it, the language, and how many lines it added and removed. A failed call's error message is never read. When a run finishes, the daemon reads the session's transcript for the model id, the token counts and how many characters of reply you were shown, and for whether you stopped the run. It keeps nothing else from the transcript.
 
-**OpenCode.** The plugin sends the same payloads as Claude Code, with the run's token counts added, since OpenCode keeps no transcript.
+**OpenCode.** The plugin sends the same payloads as Claude Code, with the run's token counts added, since OpenCode keeps no transcript. For a shell command it sends the command, its folder and its exit code, never the output.
 
 **Codex.** The same hook payloads, plus the model and token usage. From the agent's last message only the length is kept. The first line of the session transcript is read for one thing: whether the session is a headless `codex exec`.
 
@@ -124,6 +125,27 @@ Each agent reaches Hindsight through its own hooks or log files. In every case t
 **Copilot's agent.** Its hooks, plus the session log its runtime keeps. [Exactly what is read is below](#copilot).
 
 Prompts that nobody typed don't count as prompts. That covers background-task notices Claude Code feeds itself, a Codex subagent's task, and anything sent to a headless `claude -p`, `codex exec` or `gemini -p`, and a Gemini CLI subagent's task. They start an agent run and nothing else.
+
+### Tests, builds and lints
+
+When an agent runs a shell command, the daemon reads the command on your computer to see whether it ran a test, a build or a lint, and then drops it. It never stores the command, its output or its error. What stays is:
+
+- **Which tool**, from this list and nothing else: `cargo test`, `cargo build`, `cargo clippy`, `pytest`, `go test`, `go build`, `jest`, `vitest`, the `test` and `build` scripts of npm, pnpm, yarn and bun, `tsc`, `eslint`, `ruff`, `make`, Gradle and Maven.
+- **A keyed hash of what it ran on**: the folder inside the project and the arguments. It tells `cargo test -p a` from `cargo test -p b`, and nobody can turn it back into either. A run of the whole suite has no hash.
+- **Whether it passed, failed, or nobody knows.**
+
+A command that only mentions a tool (`echo cargo test`, a commit message) isn't a check. When the command's exit status might not be the check's own, the result is `unknown`: behind a pipe or `|| true`, in a chain with `;`, in the background, or when the command was stopped. A chain with `&&` that worked means every check in it passed. If it failed, any of its commands could have been the one.
+
+What Hindsight can know depends on what the agent tells its hooks:
+
+| Agent | Result |
+|---|---|
+| Claude Code, OpenCode, Antigravity | Passed or failed |
+| Cursor | Failed, or unknown. It gives a command it sent to the background the same exit code as one that passed |
+| Codex, Zed | Always unknown. They don't say how a command ended |
+| Copilot, Gemini CLI | No checks are recorded |
+
+Checks are there for you and for reviewers to look at. They never add or remove time.
 
 ### Copilot
 

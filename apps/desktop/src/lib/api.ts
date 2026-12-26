@@ -96,6 +96,11 @@ export interface ProjectDay {
   rework_rounds: number;
   /** Failed tool calls you steered the agent through. Absent from older servers. */
   fix_loops?: number;
+  /** Tests, builds and lints the agents ran, how many failed, and how many of those passed
+   *  later that day. Never counted as time. Absent from older servers. */
+  checks?: number;
+  checks_failed?: number;
+  checks_fixed?: number;
   /** Lines this day's commits added to code files: written by the agent, and not. */
   agent_lines: number;
   own_lines: number;

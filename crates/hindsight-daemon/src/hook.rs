@@ -23,8 +23,10 @@
 //! `token_usage` (see `codex`). A subagent's events carry its `agent_id`.
 //!
 //! **Privacy:** the prompt, file paths, file contents and tool output are read only to
-//! compute a length, a line count or a keyed hash. None of them is stored. A failed call's
-//! `error` is never read. On `Stop` the session transcript (or the usage the agent reports)
+//! compute a length, a line count or a keyed hash. None of them is stored. A shell command is
+//! read only to see whether it ran a test, build or lint (see `checks`), and a call's
+//! response only for whether its exit status can be trusted. A failed call's `error` is never
+//! read. On `Stop` the session transcript (or the usage the agent reports)
 //! is read for its token counts and model id, and on `Stop` and each prompt for when you
 //! stopped the agent (Esc fires no hook); nothing else in it is kept.
 //!
@@ -42,6 +44,8 @@ use hindsight_core::{Event, EventKind, EventMeta, Source};
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::checks::{self, Exit};
+
 /// The subset of the hook payload we read. Unknown fields are ignored.
 #[derive(Debug, Default, Deserialize)]
 pub struct HookInput {
@@ -57,6 +61,15 @@ pub struct HookInput {
     pub duration_ms: Option<u64>,
     // PostToolUseFailure: the call was aborted rather than failing on its own.
     pub is_interrupt: Option<bool>,
+    // PostToolUse: only whether Claude Code vouches for the exit status, never the output.
+    #[serde(default, deserialize_with = "plain_success")]
+    pub tool_response: Option<bool>,
+    // PostToolUse, from the OpenCode plugin: a shell command's exit code.
+    pub exit_code: Option<i64>,
+    /// How a shell command ended, for agents whose own payloads say it (`cursor`,
+    /// `antigravity`). Otherwise see [`exit`].
+    #[serde(skip)]
+    pub exit: Option<Exit>,
     // Every hook: where Claude Code keeps the session transcript (read on Stop for tokens).
     pub transcript_path: Option<String>,
     // Stop, from agents with no transcript to read (the OpenCode plugin): the run's usage.
@@ -106,6 +119,62 @@ pub fn is_headless(attended: Option<&str>, entrypoint: Option<&str>) -> bool {
 fn char_count<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
     let text: Option<String> = Option::deserialize(d)?;
     Ok(text.map(|t| t.chars().count() as u64))
+}
+
+/// Whether Claude Code's response to a shell command is that of one that ran to its end and
+/// exited 0. It says otherwise with a field of its own: sent to the background (by you, by
+/// the agent or by a time limit), aborted, a non-zero exit it doesn't take for a failure
+/// (`grep` finding nothing), or a failure it noticed behind a pipe. The rest of the response,
+/// which holds the output, is dropped here.
+fn plain_success<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<bool>, D::Error> {
+    const DOUBTS: [&str; 6] = [
+        "backgroundTaskId",
+        "interrupted",
+        "timedOutAfterMs",
+        "returnCodeInterpretation",
+        "exitMeaning",
+        "hiddenRunFailure",
+    ];
+    let response = Value::deserialize(d)?;
+    let doubted = |k: &str| {
+        response
+            .get(k)
+            .is_some_and(|v| !matches!(v, Value::Null | Value::Bool(false)))
+    };
+    Ok(response
+        .is_object()
+        .then(|| !DOUBTS.iter().any(|k| doubted(k))))
+}
+
+/// How the shell command of a tool call ended, as far as its agent says (the table in
+/// [`checks`]).
+fn exit(input: &HookInput, source: &Source, failed: bool) -> Exit {
+    let flag = |k: &str| {
+        let v = input.tool_input.as_ref().and_then(|ti| ti.get(k));
+        v == Some(&Value::Bool(true))
+    };
+    if flag("run_in_background") || flag("background") || input.is_interrupt == Some(true) {
+        return Exit::Unknown;
+    }
+    if let Some(exit) = input.exit {
+        return exit;
+    }
+    if *source == Source::ClaudeCode {
+        return match (failed, input.tool_response) {
+            (true, _) => Exit::Failed,
+            (false, Some(true)) => Exit::Ok,
+            (false, _) => Exit::Unknown,
+        };
+    }
+    if *source == Source::opencode() && !failed {
+        return match input.exit_code {
+            Some(0) => Exit::Ok,
+            // -1, which Windows shows as the largest u32: killed, not finished.
+            Some(n) if n > 0 && n != i64::from(u32::MAX) => Exit::Failed,
+            _ => Exit::Unknown,
+        };
+    }
+    Exit::Unknown
 }
 
 /// Token use an agent counted itself over a run. Numbers and the model id only.
@@ -833,6 +902,16 @@ pub fn map_hook(
                 if !failed {
                     (meta.lines_added, meta.lines_removed) = edit_lines(&tool, ti);
                 }
+                if let Some(command) = str_field(ti, "command").filter(|_| checks::is_shell(&tool))
+                {
+                    meta.checks = checks::find(
+                        command,
+                        input.cwd.as_deref().map(Path::new),
+                        str_any(ti, &["cwd", "workdir"]),
+                        exit(input, &source, failed),
+                        hasher,
+                    );
+                }
             }
             vec![new_event(EventKind::ToolUsed, meta)]
         }
@@ -856,6 +935,7 @@ pub fn map_hook(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hindsight_core::{CheckResult, CheckTool};
     use serde_json::json;
 
     #[test]
@@ -886,6 +966,120 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(input.last_message_chars, Some(15));
+    }
+
+    /// The checks of the one event a payload makes, which holds nothing of the command, the
+    /// output or the error.
+    fn checks_of(source: Source, payload: Value) -> Vec<(CheckTool, CheckResult)> {
+        let input: HookInput = serde_json::from_value(payload).unwrap();
+        let events = map_hook(&input, source, Utc::now(), &Hasher::new([7; 32]));
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].check_text(), Ok(()));
+        let json = serde_json::to_string(&events).unwrap();
+        for text in ["secret", "cargo", "npm", "exited"] {
+            // The tool's own name is on the list, not taken from the command.
+            let json = json.replace("cargo_test", "").replace("npm_test", "");
+            assert!(!json.contains(text), "{text}: {json}");
+        }
+        let checks = events[0].meta.checks.iter();
+        checks.map(|c| (c.tool, c.result)).collect()
+    }
+
+    #[test]
+    fn claude_code_says_whether_a_check_passed() {
+        let ran = |event: &str, command: &str, extra: Value| {
+            let mut v = json!({"hook_event_name": event, "session_id": "s", "tool_name": "Bash",
+                "tool_input": {"command": command, "description": "secret plan"}});
+            for (k, val) in extra.as_object().unwrap() {
+                v[k] = val.clone();
+            }
+            checks_of(Source::ClaudeCode, v)
+        };
+        let test = "TOKEN=secret cargo test secret_test";
+        let plain = json!({"stdout": "secret", "stderr": "", "interrupted": false,
+            "isImage": false, "noOutputExpected": false});
+        let with = |k: &str, v: Value| {
+            let mut r = plain.clone();
+            r[k] = v;
+            json!({ "tool_response": r })
+        };
+        let passed = [(CheckTool::CargoTest, CheckResult::Passed)];
+        let failed = [(CheckTool::CargoTest, CheckResult::Failed)];
+        let unknown = [(CheckTool::CargoTest, CheckResult::Unknown)];
+
+        let ok = json!({ "tool_response": plain });
+        assert_eq!(ran("PostToolUse", test, ok.clone()), passed);
+        assert_eq!(
+            ran("PostToolUse", "cargo test secret | tail", ok.clone()),
+            unknown
+        );
+        assert_eq!(ran("PostToolUse", "echo cargo test", ok), []);
+        // Sent to the background, aborted, or a failure it noticed itself.
+        for (k, v) in [
+            ("backgroundTaskId", json!("b1")),
+            ("interrupted", json!(true)),
+            ("timedOutAfterMs", json!(120_000)),
+            ("returnCodeInterpretation", json!("secret")),
+            ("hiddenRunFailure", json!({"exitCode": 1})),
+        ] {
+            assert_eq!(ran("PostToolUse", test, with(k, v)), unknown, "{k}");
+        }
+        // A response of a shape it doesn't have, or none at all, vouches for nothing.
+        for extra in [
+            json!({"tool_response": "secret"}),
+            json!({"tool_response": [1]}),
+            json!({"tool_response": null}),
+            json!({}),
+        ] {
+            assert_eq!(ran("PostToolUse", test, extra), unknown);
+        }
+
+        let error = json!({"error": "Exit code 101\nsecret", "is_interrupt": false});
+        assert_eq!(ran("PostToolUseFailure", test, error), failed);
+        let stopped = json!({"error": "secret", "is_interrupt": true});
+        assert_eq!(ran("PostToolUseFailure", test, stopped), unknown);
+    }
+
+    #[test]
+    fn a_background_command_has_no_result() {
+        let v = json!({"hook_event_name": "PostToolUse", "tool_name": "Bash",
+            "tool_input": {"command": "npm test", "run_in_background": true},
+            "tool_response": {"stdout": "", "interrupted": false}});
+        let unknown = [(CheckTool::NpmTest, CheckResult::Unknown)];
+        assert_eq!(checks_of(Source::ClaudeCode, v), unknown);
+    }
+
+    #[test]
+    fn codex_and_zed_never_say_whether_a_check_passed() {
+        let codex = json!({"hook_event_name": "PostToolUse", "tool_name": "Bash",
+            "tool_input": {"command": "npm test"}, "tool_response": "secret output"});
+        let zed = json!({"hook_event_name": "PostToolUse", "tool_name": "terminal",
+            "tool_input": {"command": "npm test", "cd": "secret"}});
+        let unknown = [(CheckTool::NpmTest, CheckResult::Unknown)];
+        assert_eq!(checks_of(Source::codex(), codex), unknown);
+        assert_eq!(checks_of(Source::zed_agent(), zed), unknown);
+    }
+
+    #[test]
+    fn opencode_passes_on_the_exit_code() {
+        for (code, result) in [
+            (json!(0), CheckResult::Passed),
+            (json!(1), CheckResult::Failed),
+            (json!(101), CheckResult::Failed),
+            // Killed, still running, or an older plugin.
+            (json!(-1), CheckResult::Unknown),
+            (json!(4_294_967_295u32), CheckResult::Unknown),
+            (json!(null), CheckResult::Unknown),
+        ] {
+            let v = json!({"hook_event_name": "PostToolUse", "tool_name": "shell",
+                "tool_input": {"command": "npm test"}, "exit_code": code});
+            let found = checks_of(Source::opencode(), v);
+            assert_eq!(found, [(CheckTool::NpmTest, result)], "{code}");
+        }
+        let background = json!({"hook_event_name": "PostToolUse", "tool_name": "shell",
+            "tool_input": {"command": "npm test", "background": true}, "exit_code": 0});
+        let unknown = [(CheckTool::NpmTest, CheckResult::Unknown)];
+        assert_eq!(checks_of(Source::opencode(), background), unknown);
     }
 
     #[test]

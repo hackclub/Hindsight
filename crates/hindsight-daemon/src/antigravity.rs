@@ -30,7 +30,9 @@
 //!
 //! **Privacy:** the transcript holds the whole conversation. Only the step types, times,
 //! token counts and model are read from it, and your prompts only for a length and a keyed
-//! hash, as for Claude Code. A failed tool's `error` is read only for whether it's empty.
+//! hash, as for Claude Code. A failed tool's `error` is read only for whether it's empty, a
+//! command only to see whether it ran a test, build or lint (see `checks`), and of its
+//! `result` only the first line, for the exit code.
 
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -43,6 +45,7 @@ use hindsight_core::{Event, EventKind, EventMeta, Source};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::checks::Exit;
 use crate::db::Db;
 use crate::hook::{project_from_cwd, HookInput, ReportedUsage};
 
@@ -118,8 +121,8 @@ fn replacement(e: &Value) -> Value {
 }
 
 /// A tool call's arguments in the shapes `hook::map_hook` counts lines from: a file's path,
-/// a written file's `content`, an edit's `edits`. Nothing else is kept (a command line, a
-/// search, a message).
+/// a written file's `content`, an edit's `edits`, and the `command` it looks for checks in.
+/// Nothing else is kept (a search, a message).
 fn tool_input(name: &str, args: &Value) -> Value {
     let mut input = json!({});
     if let Some(path) = text_any(args, &PATH_KEYS) {
@@ -138,9 +141,27 @@ fn tool_input(name: &str, args: &Value) -> Value {
             };
             input["edits"] = Value::Array(edits);
         }
+        "run_command" => {
+            input["command"] = text(args, "CommandLine").unwrap_or("").into();
+        }
         _ => {}
     }
     input
+}
+
+/// How a command ended, from the line Antigravity opens its result with (`Command exited with
+/// code 0.`, then the output). One still running opens with something else, and so does one
+/// that never ran.
+fn exit(v: &Value) -> Exit {
+    let code = text(v, "result")
+        .and_then(|r| r.lines().next())
+        .and_then(|l| l.trim_end().strip_prefix("Command exited with code "))
+        .and_then(|l| l.strip_suffix('.')?.parse::<i64>().ok());
+    match code {
+        Some(0) => Exit::Ok,
+        Some(_) => Exit::Failed,
+        None => Exit::Unknown,
+    }
 }
 
 /// The payload as Claude Code would have sent it. A hook Hindsight doesn't use comes back
@@ -163,6 +184,9 @@ pub fn translate(v: &Value) -> HookInput {
             let args = call.and_then(|c| c.get("args")).unwrap_or(&Value::Null);
             input.tool_input = Some(tool_input(name, args));
             input.tool_name = Some(name.to_string());
+            if name == "run_command" {
+                input.exit = Some(exit(v));
+            }
             if text(v, "error").is_some() {
                 "PostToolUseFailure"
             } else {
@@ -483,6 +507,34 @@ mod tests {
         )
     }
 
+    #[test]
+    fn a_commands_result_opens_with_its_exit_code() {
+        use hindsight_core::CheckResult::*;
+        for (result, expected) in [
+            (
+                json!("Command exited with code 0.\nOutput:\nsecret"),
+                Passed,
+            ),
+            (
+                json!("Command exited with code 101.\nOutput:\nsecret"),
+                Failed,
+            ),
+            // Still running, never ran, or only the output says so.
+            (json!("Tool is running as a background task"), Unknown),
+            (json!("secret\nCommand exited with code 0."), Unknown),
+            (json!("Command exited with code 0. secret"), Unknown),
+            (json!(null), Unknown),
+        ] {
+            let args = json!({"CommandLine": "cargo test secret", "Cwd": CWD});
+            let mut v = tool("run_command", args, "");
+            v["result"] = result.clone();
+            let e = map(&v);
+            assert_eq!(e[0].meta.checks.len(), 1);
+            assert_eq!(e[0].meta.checks[0].result, expected, "{result}");
+            assert!(!serde_json::to_string(&e).unwrap().contains("secret"));
+        }
+    }
+
     fn map(v: &Value) -> Vec<Event> {
         map_hook(
             &translate(v),
@@ -593,7 +645,11 @@ mod tests {
             json!({"CommandLine": "python calc.py", "WaitMsBeforeAsync": 5000}),
             "",
         ));
-        assert_eq!(run.tool_input, Some(json!({})));
+        assert_eq!(
+            run.tool_input,
+            Some(json!({"command": "python calc.py"})),
+            "read for checks, and dropped"
+        );
     }
 
     #[test]

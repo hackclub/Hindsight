@@ -58,8 +58,9 @@ file when it changes.
 - **Tab completions.** Nothing goes on your timeline. The lines you accept are hashed and kept on your computer, so a
   later commit can tell which lines the AI wrote.
 
-Cursor puts your email on every payload. Hindsight never reads it, or failure messages, or tool output. The agent's
-reply is read only for its length.
+Cursor puts your email on every payload. Hindsight never reads it, or failure messages. Of a tool's output it reads
+only a shell command's exit code, for [tests, builds and lints](/privacy/what-is-recorded#tests-builds-and-lints). The
+agent's reply is read only for its length.
 
 ## Your typing: the extension
 

@@ -202,6 +202,8 @@ How many flags an account has, open and resolved, by kind.
 
 One UTC day of events, for the fraud team. Each event says what happened and how much (a prompt's length, lines added, the app in focus), without the text itself.
 
+A `tool_used` event for a shell command that ran tests, builds or lints has `checks`, a list with the `tool` (like `cargo_test`) and the `result` (`passed`, `failed` or `unknown`) of each. [What the results mean](/privacy/what-is-recorded#tests-builds-and-lints). They're context: no check adds or removes time.
+
 <ParamField query="date" type="string" required>
   The UTC day, as `YYYY-MM-DD`.
 </ParamField>
@@ -234,6 +236,17 @@ One UTC day of events, for the fraud team. Each event says what happened and how
       "app": "Terminal",
       "project": "hindsight",
       "text_len": 214
+    },
+    {
+      "id": "9b20…",
+      "time": "2026-11-30T14:05:42Z",
+      "type": "tool_used",
+      "tool": "claude_code",
+      "agent": true,
+      "project": "hindsight",
+      "tool_name": "Bash",
+      "duration_ms": 8120,
+      "checks": [{ "tool": "cargo_test", "result": "passed" }]
     }
   ]
 }

@@ -137,13 +137,17 @@ async fn opencode_events_upload_and_keep_their_source() {
     finished.meta.model = Some("claude-sonnet-5-5".into());
     finished.meta.input_tokens = Some(10);
     finished.meta.output_tokens = Some(20);
+    // A shell command that ran tests: checks upload and are stored like the rest.
+    let mut tested = at(20, EventKind::ToolUsed);
+    let check = json!({"tool": "cargo_test", "target": "ab".repeat(32), "result": "passed"});
+    tested.meta.checks = vec![serde_json::from_value(check.clone()).unwrap()];
     let batch = Batch::seal(
         1,
         GENESIS,
         vec![
             at(0, EventKind::PromptSubmitted),
             at(0, EventKind::AgentRunStarted),
-            at(20, EventKind::ToolUsed),
+            tested,
             at(30, EventKind::Commit),
             finished,
         ],
@@ -162,6 +166,15 @@ async fn opencode_events_upload_and_keep_their_source() {
     .await
     .unwrap();
     assert_eq!(sources, vec![r#"{"other": "opencode"}"#.to_string()]);
+    let (stored,): (Value,) = sqlx::query_as(
+        "SELECT body->'meta'->'checks' FROM events
+         WHERE user_id = $1 AND body->'meta' ? 'checks'",
+    )
+    .bind(user_id)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(stored, json!([check]));
     db.drop().await;
 }
 
@@ -368,7 +381,7 @@ async fn migrations_device_flow_uploads_and_stats() {
     assert!(head["hash"].is_null());
     assert_eq!(
         head["rules"],
-        json!({"window_s": 35, "confirm_s": 20, "contribution_s": 300, "testing": true, "previews": true})
+        json!({"window_s": 35, "confirm_s": 20, "contribution_s": 300, "testing": true, "previews": true, "checks": true})
     );
 
     let (st, resp) = call(
