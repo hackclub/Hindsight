@@ -285,7 +285,10 @@ pub async fn sync_extras(db: &Db, device: &Device, client: &reqwest::Client) -> 
 /// signed in.
 pub async fn through_daemon(cfg: &Config) -> Result<Option<crate::account::Synced>> {
     let token = crate::config::load_or_create_token(cfg)?;
-    let sent = client_with_timeout(StdDuration::from_secs(10 * 60))?
+    // Not by way of a proxy you may have set: it's this computer, and the token is only for it.
+    let sent = client_builder(StdDuration::from_secs(10 * 60))
+        .no_proxy()
+        .build()?
         .post(format!("http://127.0.0.1:{}/v1/sync", cfg.port))
         .bearer_auth(token)
         .send()
@@ -303,16 +306,19 @@ pub fn client() -> Result<reqwest::Client> {
 }
 
 pub fn client_with_timeout(timeout: StdDuration) -> Result<reqwest::Client> {
+    Ok(client_builder(timeout).build()?)
+}
+
+fn client_builder(timeout: StdDuration) -> reqwest::ClientBuilder {
     let mut headers = reqwest::header::HeaderMap::new();
     headers.insert(
         hindsight_core::api::APP_VERSION_HEADER,
         reqwest::header::HeaderValue::from_static(env!("CARGO_PKG_VERSION")),
     );
-    Ok(reqwest::Client::builder()
+    reqwest::Client::builder()
         .timeout(timeout)
         .user_agent(concat!("hindsight-daemon/", env!("CARGO_PKG_VERSION")))
         .default_headers(headers)
-        .build()?)
 }
 
 /// Background loop: sync every [`SYNC_INTERVAL`], logging (not crashing) on failure.

@@ -467,6 +467,11 @@ pub fn read_turn(
         }
         return Ok(turn);
     }
+    // A tool call can do without: the next hook reads what this one would have, and its own
+    // event has to be recorded either way.
+    if at_tool {
+        return Ok(Turn::default());
+    }
     anyhow::bail!("other hooks kept reading the transcript first")
 }
 

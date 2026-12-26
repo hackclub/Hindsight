@@ -142,6 +142,10 @@ pub const MAX_WRITING_SECS_PER_CHAR: u64 = 3;
 /// care. Anything before the previous prompt was for that one.
 pub const WRITING_LOOKBACK_SECS: i64 = 10 * 60;
 
+/// Your editor says what you typed into files this often, so what it says covers at most this
+/// long before it. That typing was code, not the next prompt.
+pub const EDIT_BATCH_SECS: i64 = 15;
+
 /// Presence writes your input down at most this long after the event before it, while you
 /// keep giving input (see [`PROMPT_INPUT_SECS`]), so the typing an event counts lies within
 /// this long before it.
@@ -260,9 +264,10 @@ fn longest_writing(typed: Option<u32>, full: Duration) -> Duration {
 /// How many seconds you typed on another computer in `(from, to]` (milliseconds): the
 /// `input` is that computer's presence, in time order, as `(when, seconds typed since the
 /// one before)`. Each counts for at most the part of its time inside the span, so typing
-/// after the prompt isn't added to it. `None` if any input around the span wasn't measured
+/// after the prompt isn't added to it, and only the part outside `edits`, when you typed into
+/// a file there ([`EDIT_BATCH_SECS`]). `None` if any input around the span wasn't measured
 /// (that computer's Hindsight is older, or its desktop can't say what's in front).
-fn remote_typing(input: &[(i64, Option<u32>)], from: i64, to: i64) -> Option<u32> {
+fn remote_typing(input: &[(i64, Option<u32>)], edits: &[Span], from: i64, to: i64) -> Option<u32> {
     let near = to.saturating_add(PROMPT_INPUT_SECS * 1000);
     let mut typed = 0;
     for (i, &(t, secs)) in input.iter().enumerate() {
@@ -274,7 +279,12 @@ fn remote_typing(input: &[(i64, Option<u32>)], from: i64, to: i64) -> Option<u32
         let began = i
             .checked_sub(1)
             .map_or(block, |before| input[before].0.max(block));
-        let inside = t.min(to) - began.max(from);
+        let (start, end) = (began.max(from), t.min(to));
+        let coded: i64 = edits
+            .iter()
+            .map(|&(s, e)| (e.min(end) - s.max(start)).max(0))
+            .sum();
+        let inside = end - start - coded;
         typed += secs.min((inside.max(0) + 999) / 1000);
     }
     u32::try_from(typed).ok()
@@ -814,6 +824,17 @@ fn analyze(events: &[(Device, &Event)], cfg: &AttentionConfig, now: DateTime<Utc
             .or_default()
             .push((e.ts.timestamp_millis(), e.meta.input_secs));
     }
+    let mut edits: HashMap<Device, Vec<Span>> = HashMap::new();
+    for &(device, e) in &tagged {
+        if e.kind == EventKind::EditorActivity && e.meta.typed_permille.is_some_and(|p| p > 0) {
+            let t = e.ts.timestamp_millis();
+            let span = (t.saturating_sub(EDIT_BATCH_SECS * 1000), t);
+            edits.entry(device).or_default().push(span);
+        }
+    }
+    for spans in edits.values_mut() {
+        *spans = merge(std::mem::take(spans));
+    }
     let prompt_times: Vec<i64> = sorted
         .iter()
         .filter(|e| e.kind == EventKind::PromptSubmitted)
@@ -829,7 +850,8 @@ fn analyze(events: &[(Device, &Event)], cfg: &AttentionConfig, now: DateTime<Utc
                 let earlier = prompt_times.partition_point(|&p| p < t);
                 let previous = earlier.checked_sub(1).map_or(i64::MIN, |i| prompt_times[i]);
                 let from = previous.max(t.saturating_sub(WRITING_LOOKBACK_SECS * 1000));
-                remote_typing(typing.get(&on)?, from, t)
+                let edits = edits.get(&on).map_or(&[][..], Vec::as_slice);
+                remote_typing(typing.get(&on)?, edits, from, t)
             }
             _ => e.meta.input_secs,
         }
@@ -2683,16 +2705,21 @@ mod tests {
             (s(130), Some(12)),
             (s(200), Some(5)),
         ];
-        assert_eq!(remote_typing(&input, s(0), s(130)), Some(37));
+        assert_eq!(remote_typing(&input, &[], s(0), s(130)), Some(37));
+        // The typing until 115 went into a file.
+        assert_eq!(
+            remote_typing(&input, &[(s(80), s(115))], s(0), s(130)),
+            Some(12)
+        );
         // Only what's after the prompt before it, and nothing after the prompt itself.
-        assert_eq!(remote_typing(&input, s(110), s(130)), Some(17));
-        assert_eq!(remote_typing(&input, s(0), s(120)), Some(30));
+        assert_eq!(remote_typing(&input, &[], s(110), s(130)), Some(17));
+        assert_eq!(remote_typing(&input, &[], s(0), s(120)), Some(30));
         // Input long after another: it can only have been in the 20 seconds before it.
-        assert_eq!(remote_typing(&input, s(140), s(178)), Some(0));
+        assert_eq!(remote_typing(&input, &[], s(140), s(178)), Some(0));
         // One that wasn't measured near the prompt: nothing can be said.
         let gap = [(s(100), Some(10)), (s(115), None)];
-        assert_eq!(remote_typing(&gap, s(0), s(100)), None);
-        assert_eq!(remote_typing(&gap, s(0), s(80)), Some(0));
+        assert_eq!(remote_typing(&gap, &[], s(0), s(100)), None);
+        assert_eq!(remote_typing(&gap, &[], s(0), s(80)), Some(0));
     }
 
     #[test]

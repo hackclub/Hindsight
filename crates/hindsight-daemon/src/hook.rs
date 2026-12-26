@@ -735,15 +735,19 @@ pub fn queued_at(
         .filter(|l| l.windows(marker.len()).any(|w| w == marker))
         .filter_map(|l| serde_json::from_slice::<Entry>(l).ok())
         .filter(|e| e.kind == "queue-operation");
-    let mut waiting: Vec<(DateTime<Utc>, Option<String>)> = Vec::new();
-    // What a `dequeue` took out last, and when it did.
-    let mut left = None;
+    // When you sent a message, and its text.
+    type Sent = (DateTime<Utc>, Option<String>);
+    let mut waiting: Vec<Sent> = Vec::new();
+    // What the last `dequeue`s in a row took out, and when they did.
+    let mut left: Vec<(DateTime<Utc>, Sent)> = Vec::new();
     for e in entries {
-        left = None;
+        if e.operation != "dequeue" {
+            left.clear();
+        }
         match e.operation.as_str() {
             "enqueue" => waiting.push((e.timestamp, e.content)),
             "dequeue" if !waiting.is_empty() => {
-                left = Some((e.timestamp, waiting.remove(0)));
+                left.push((e.timestamp, waiting.remove(0)));
             }
             "remove" => {
                 let i = waiting
@@ -763,10 +767,12 @@ pub fn queued_at(
     let believed = |at: DateTime<Utc>| {
         at <= now && now - at <= crate::writing::MAX_LATE && after.is_none_or(|a| at > a)
     };
-    if let Some((when, (at, text))) = &left {
-        if now - *when <= chrono::Duration::seconds(LEFT_QUEUE_SECS) && is_it(text) {
-            return Ok(Some(*at).filter(|&at| believed(at)));
-        }
+    // Two can leave before the first one's hook gets here.
+    left.retain(|(when, (_, text))| {
+        now - *when <= chrono::Duration::seconds(LEFT_QUEUE_SECS) && is_it(text)
+    });
+    if !left.is_empty() {
+        return Ok(left.iter().map(|(_, (at, _))| *at).find(|&at| believed(at)));
     }
     waiting.retain(|(at, text)| believed(*at) && is_it(text));
     let with_text = waiting.iter().find(|(_, text)| text.is_some());
@@ -1115,6 +1121,15 @@ mod tests {
         let two = [(40, "enqueue", None), (70, "enqueue", None)];
         assert_eq!(queued(&two, "first", None), Some(40));
         assert_eq!(queued(&two, "second", Some(40)), Some(70));
+        // Both had left by the time the first one's hook ran.
+        let gone = [
+            (40, "enqueue", None),
+            (70, "enqueue", None),
+            (99, "dequeue", None),
+            (99, "dequeue", None),
+        ];
+        assert_eq!(queued(&gone, "first", None), Some(40));
+        assert_eq!(queued(&gone, "second", Some(40)), Some(70));
         // Notices Claude Code queues for itself carry their text.
         let notice = [
             (30, "enqueue", Some("<task-notification>")),

@@ -561,23 +561,27 @@ impl Db {
     }
 
     /// Add how long you typed to the prompts that don't say and aren't sealed yet.
-    /// `typed(at, previous)` is asked for each, with when it and the prompt before it were
-    /// sent; `None` leaves it as it is.
+    /// `typed` is asked for each; `None` leaves it as it is. A prompt found late (it waited in
+    /// a queue) takes its typing back from the next one, unless that one is sealed already:
+    /// then it only gets what's left ([`Prompt::taken_from`](crate::writing::Prompt)).
     pub fn measure_prompts(
         &self,
-        typed: impl Fn(DateTime<Utc>, Option<DateTime<Utc>>) -> Option<crate::writing::Written>,
+        typed: impl Fn(&crate::writing::Prompt) -> Option<crate::writing::Written>,
     ) -> Result<()> {
+        use hindsight_core::attention::{EDIT_BATCH_SECS, WRITING_LOOKBACK_SECS};
         let conn = self.conn();
         let pending: Vec<(String, i64, String)> = conn
             .prepare_cached(
                 "SELECT id, ts, json FROM events
-                 WHERE batch_seq IS NULL AND kind = 'prompt_submitted'",
+                 WHERE batch_seq IS NULL AND kind = 'prompt_submitted' ORDER BY ts",
             )?
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
             .collect::<rusqlite::Result<_>>()?;
+        // The last prompt measured just now: the one after it was measured without it.
+        let mut found: Option<i64> = None;
         for (id, ts, json) in pending {
             let mut e: Event = serde_json::from_str(&json)?;
-            if e.meta.input_secs.is_some() {
+            if e.meta.input_secs.is_some() && found.is_none() {
                 continue;
             }
             let previous: Option<i64> = conn
@@ -588,9 +592,41 @@ impl Db {
                     |r| r.get(0),
                 )
                 .optional()?;
-            let Some(written) = typed(e.ts, previous.map(ms_to_dt)) else {
+            if e.meta.input_secs.is_some() && previous != found {
+                continue;
+            }
+            let next: Option<(i64, bool)> = conn
+                .query_row(
+                    "SELECT ts, batch_seq IS NOT NULL
+                         AND json_extract(json, '$.meta.input_secs') IS NOT NULL
+                     FROM events WHERE kind = 'prompt_submitted' AND ts > ?1
+                     ORDER BY ts LIMIT 1",
+                    [ts],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            let lookback = WRITING_LOOKBACK_SECS * 1000;
+            let edits = conn
+                .prepare_cached(
+                    "SELECT ts FROM events
+                     WHERE kind = 'editor_activity' AND ts > ?1 AND ts < ?2
+                       AND json_extract(json, '$.meta.typed_permille') > 0",
+                )?
+                .query_map(params![ts - lookback, ts + EDIT_BATCH_SECS * 1000], |r| {
+                    r.get(0)
+                })?
+                .collect::<rusqlite::Result<Vec<i64>>>()?;
+            let Some(written) = typed(&crate::writing::Prompt {
+                at: ts,
+                previous,
+                taken_from: next.and_then(|(at, taken)| taken.then_some(at - lookback)),
+                edits,
+            }) else {
                 continue;
             };
+            if e.meta.input_secs.is_none() {
+                found = Some(ts);
+            }
             written.note(&mut e.meta);
             conn.execute(
                 "UPDATE events SET json = ?2 WHERE id = ?1 AND batch_seq IS NULL",

@@ -7,7 +7,7 @@
 //! ([`hindsight_core::EventMeta::input_secs`]):
 //!
 //! * on a prompt, how many seconds you typed (or dictated, see [`Dictation`]) before it,
-//!   since the prompt before;
+//!   since the prompt before, leaving out what you typed into a file ([`Prompt::edits`]);
 //! * on input in an agent app, how many since the last such event. Only used for prompts sent
 //!   to an agent on another computer, which can't see this one's typing.
 //!
@@ -31,7 +31,7 @@ use std::time::Duration as StdDuration;
 
 use anyhow::Result;
 use chrono::{DateTime, Duration, Utc};
-use hindsight_core::attention::WRITING_LOOKBACK_SECS;
+use hindsight_core::attention::{EDIT_BATCH_SECS, WRITING_LOOKBACK_SECS};
 
 use crate::db::Db;
 
@@ -61,6 +61,10 @@ const SAMPLE_LAG_SECS: i64 = 6;
 /// Typing an input event may count, at most: presence writes one down this often while you
 /// keep at it.
 const BLOCK_SECS: i64 = 20;
+
+/// A prompt is measured once it's this old, unless it's about to be sealed: your editor says
+/// what you typed into files a little later ([`EDIT_BATCH_SECS`]).
+const SETTLED_SECS: i64 = EDIT_BATCH_SECS + 5;
 
 /// Dictation in one go counts for at most this long, in case a microphone is left on.
 const MAX_DICTATION_SECS: i64 = 5 * 60;
@@ -135,6 +139,29 @@ impl Dictation {
     }
 }
 
+/// A prompt to measure, in unix milliseconds.
+#[derive(Debug, Default)]
+pub struct Prompt {
+    pub at: i64,
+    /// When the prompt before it was sent.
+    pub previous: Option<i64>,
+    /// Typing after this went to a later prompt that can't change any more. This one was found
+    /// after that one was sealed.
+    pub taken_from: Option<i64>,
+    /// When your editor said you typed into a file: each says so of the [`EDIT_BATCH_SECS`]
+    /// before it. That was writing code, not the prompt.
+    pub edits: Vec<i64>,
+}
+
+impl Prompt {
+    /// Whether what you typed at `t` can have been this prompt.
+    fn may_have(&self, t: i64) -> bool {
+        // The two clocks round differently.
+        let edited = |&e: &i64| t > e - EDIT_BATCH_SECS * 1000 && t <= e + 500;
+        self.taken_from.is_none_or(|taken| t <= taken) && !self.edits.iter().any(edited)
+    }
+}
+
 /// When you were writing. Times are in unix milliseconds.
 #[derive(Debug, Default)]
 pub struct Samples {
@@ -196,10 +223,16 @@ impl Samples {
             .is_some_and(|&(t, _)| self.until - t < 120_000)
     }
 
-    /// The writing in `(from, to]`, pauses up to [`PAUSE_SECS`] included. With
+    /// The writing in `(from, to]` that `counts`, pauses up to [`PAUSE_SECS`] included. With
     /// `carry_on`, a pause that began before `from` counts from there. `None` if any of that
     /// time isn't known.
-    fn written(&self, from: i64, to: i64, carry_on: bool) -> Option<Written> {
+    fn written(
+        &self,
+        from: i64,
+        to: i64,
+        carry_on: bool,
+        counts: impl Fn(i64) -> bool,
+    ) -> Option<Written> {
         if self.since? > from || to - self.until > SAMPLE_LAG_SECS * 1000 {
             return None;
         }
@@ -210,6 +243,10 @@ impl Samples {
             .map(|i| self.typed[i].0);
         let (mut ms, mut dictated) = (0, 0);
         for &(t, voice) in self.typed.range(first..).take_while(|&&(t, _)| t <= to) {
+            if !counts(t) {
+                last = None;
+                continue;
+            }
             let took = match last {
                 Some(l) if t - l <= PAUSE_SECS * 1000 => t - l.max(from),
                 // A key on its own: the second it was pressed in.
@@ -228,19 +265,21 @@ impl Samples {
         })
     }
 
-    /// The writing before a prompt sent at `at`, since the one sent at `previous`.
-    fn before_prompt(&self, at: i64, previous: Option<i64>) -> Option<Written> {
+    /// The writing before `prompt`, since the one before it.
+    fn before_prompt(&self, prompt: &Prompt) -> Option<Written> {
+        let at = prompt.at;
         let from = at - WRITING_LOOKBACK_SECS * 1000;
-        let from = previous.map_or(from, |p| p.max(from));
+        let from = prompt.previous.map_or(from, |p| p.max(from));
         // What's known since, if that's long enough.
         let since = self.since.filter(|&s| s <= at - KNOWN_SECS * 1000);
-        self.written(since.map_or(from, |s| s.max(from)), at, false)
+        let from = since.map_or(from, |s| s.max(from));
+        self.written(from, at, false, |t| prompt.may_have(t))
     }
 
     /// The writing up to the input at `at`, since the one recorded at `previous`.
     fn before_input(&self, at: i64, previous: Option<i64>) -> Option<Written> {
         let from = at - BLOCK_SECS * 1000;
-        self.written(previous.map_or(from, |p| p.max(from)), at, true)
+        self.written(previous.map_or(from, |p| p.max(from)), at, true, |_| true)
     }
 }
 
@@ -286,18 +325,17 @@ pub fn fill(db: &Db) -> Result<()> {
     fill_from(db, &samples(), true)
 }
 
-/// `sealing`: there's no later. Otherwise a prompt newer than the last sample waits for the
-/// next one, which has the key that sent it.
+/// `sealing`: there's no later. Otherwise a prompt waits [`SETTLED_SECS`], for the key that sent
+/// it and for what your editor has to say.
 fn fill_from(db: &Db, samples: &Samples, sealing: bool) -> Result<()> {
     if samples.since.is_none() || !crate::sync::stored_rules(db).typing {
         return Ok(());
     }
-    db.measure_prompts(|at: DateTime<Utc>, previous: Option<DateTime<Utc>>| {
-        let at = at.timestamp_millis();
-        if !sealing && at > samples.until {
+    db.measure_prompts(|prompt| {
+        if !sealing && prompt.at > samples.until - SETTLED_SECS * 1000 {
             return None;
         }
-        samples.before_prompt(at, previous.map(|p| p.timestamp_millis()))
+        samples.before_prompt(prompt)
     })
 }
 
@@ -334,7 +372,12 @@ mod tests {
     }
 
     fn typed(s: &Samples, at: i64, previous: Option<i64>) -> Option<u32> {
-        s.before_prompt(at, previous).map(|w| w.secs)
+        let prompt = Prompt {
+            at,
+            previous,
+            ..Prompt::default()
+        };
+        s.before_prompt(&prompt).map(|w| w.secs)
     }
 
     fn typing(on: bool) -> Option<Input> {
@@ -446,7 +489,11 @@ mod tests {
             463..=470 => Some(Input::Typing),
             _ => None,
         });
-        let w = s.before_prompt(ms(471), None).unwrap();
+        let prompt = Prompt {
+            at: ms(471),
+            ..Prompt::default()
+        };
+        let w = s.before_prompt(&prompt).unwrap();
         assert_eq!((w.secs, w.dictated), (71, 60));
         // On a prompt only typed there's nothing to say about it.
         let mut meta = hindsight_core::EventMeta::default();
@@ -509,14 +556,81 @@ mod tests {
             .collect()
     }
 
+    /// Your editor's report that you typed in a file, `permille` of it.
+    fn edit(at: DateTime<Utc>, permille: u16) -> Event {
+        let mut e = Event::new(at, Source::Editor, EventKind::EditorActivity);
+        (e.meta.text_len, e.meta.typed_permille) = (Some(60), Some(permille));
+        e
+    }
+
+    #[test]
+    fn typing_code_is_not_writing_the_next_prompt() {
+        let db = Db::open_in_memory().unwrap();
+        crate::sync::save_rules(&db, Default::default()).unwrap();
+        db.insert_event(&prompt(ts(0))).unwrap();
+        // Five minutes of code, then watching the agent, then a paste and Enter.
+        let s = sampled(700, |t| match t {
+            31..=330 | 599 | 600 => Some(Input::Typing),
+            331..=598 => Some(Input::Other),
+            _ => None,
+        });
+        for at in (45..=330).step_by(15) {
+            db.insert_event(&edit(ts(at), 1000)).unwrap();
+        }
+        db.insert_event(&prompt(ts(600))).unwrap();
+        fill_from(&db, &s, true).unwrap();
+        assert_eq!(measured(&db)[1], Some(2));
+    }
+
+    #[test]
+    fn a_prompt_begun_before_a_fix_in_the_code_keeps_its_writing() {
+        let db = Db::open_in_memory().unwrap();
+        crate::sync::save_rules(&db, Default::default()).unwrap();
+        // A minute of the prompt, a word fixed in a file, the rest of the prompt.
+        let s = sampled(700, |t| {
+            typing((400..460).contains(&t) || (480..485).contains(&t) || (500..520).contains(&t))
+        });
+        db.insert_event(&edit(ts(484), 1000)).unwrap();
+        // The agent's own edit of an open file isn't yours.
+        db.insert_event(&edit(ts(450), 0)).unwrap();
+        db.insert_event(&prompt(ts(520))).unwrap();
+        fill_from(&db, &s, true).unwrap();
+        assert_eq!(measured(&db), [Some(80)]);
+    }
+
+    #[test]
+    fn a_prompt_found_late_shares_no_typing_with_the_next() {
+        // A long prompt that waits in a queue, and a short one to another session.
+        let s = sampled(700, |t| {
+            typing((400..600).contains(&t) || (640..655).contains(&t))
+        });
+        for sealed in [false, true] {
+            let db = Db::open_in_memory().unwrap();
+            crate::sync::save_rules(&db, Default::default()).unwrap();
+            db.insert_event(&prompt(ts(655))).unwrap();
+            fill_from(&db, &s, false).unwrap();
+            assert_eq!(measured(&db), [Some(215)], "it's all there is so far");
+            if sealed {
+                db.seal_pending().unwrap();
+            }
+            db.insert_event(&prompt(ts(600))).unwrap();
+            fill_from(&db, &s, false).unwrap();
+            let shared = if sealed { [0, 215] } else { [200, 15] };
+            assert_eq!(measured(&db), shared.map(Some), "sealed: {sealed}");
+            // And that's how it stays.
+            fill_from(&db, &s, true).unwrap();
+            assert_eq!(measured(&db), shared.map(Some));
+        }
+    }
+
     #[test]
     fn prompts_get_the_typing_before_them_until_they_are_sealed() {
         let db = Db::open_in_memory().unwrap();
-        let s = sampled(500, |t| typing((400..=430).contains(&t) || t == 480));
+        let s = sampled(500, |t| typing((400..=430).contains(&t) || t == 470));
         db.insert_event(&prompt(ts(200))).unwrap();
         db.seal_pending().unwrap();
         // One stored by `emit`, one found in a transcript, and one sent this very second.
-        for at in [431, 481, 501] {
+        for at in [431, 471, 501] {
             db.insert_event(&prompt(ts(at))).unwrap();
         }
 
