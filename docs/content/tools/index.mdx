@@ -120,7 +120,7 @@ Run by hand, `connect` prints one line per tool, like these:
 
 ```text
 Claude Code       already connected
-Codex             connected: hooks added to C:\Users\you\.codex\hooks.json; trust them in Codex (Settings > Hooks, or /hooks)
+Codex             needs you: hooks added to C:\Users\you\.codex\hooks.json; trust them in Codex (Settings > Hooks, or /hooks)
 Copilot           connected: hooks added to C:\Users\you\.copilot\hooks\hindsight.json
 OpenCode          not installed
 VS Code           already connected
@@ -132,8 +132,8 @@ Antigravity agent not installed
 Zed               not installed
 ```
 
-`not installed` means Hindsight didn't find the tool. `skipped` comes with a reason, and `failed` with an error. The
-same output goes to `connect.log` in Hindsight's data folder every time the app runs it.
+`not installed` means Hindsight didn't find the tool. `needs you` names a step only you can take, `skipped` comes with
+a reason, and `failed` with an error. Editors get a `connecting` line first, since they take a few seconds. The same output goes to `connect.log` in Hindsight's data folder every time the app runs it.
 
 ## Check that it's working
 
@@ -142,9 +142,9 @@ on your [Today page](/dashboard/today).
 
 Two other places say more:
 
-- **The tools step of setup.** Settings, then the Setup tab, then **Run setup again**. The "Here's what I found" step
-  runs `connect` and shows a tick next to each tool it connected. Tools it didn't find are listed as "Not installed on
-  this computer". A tool that failed is tried three times, two seconds apart, before it's marked as needing a hand.
+- **The tools step of setup.** Settings, then the Setup tab, then **Run setup again**. The tools step runs
+  `connect`, and each tool it finds drops in grey and gets its colour and a tick once it's connected. Tools it didn't
+  find are listed as "Not on this computer". A tool that failed is tried three times, two seconds apart, before it's marked as needing a hand.
 - **The daemon.** `hindsight-daemon status` prints how many events it has stored. Run it, send a prompt, run it again.
   The number should go up. The installer doesn't put the daemon on your `PATH`, so use its full path. On Windows
   that's `%LOCALAPPDATA%\Hindsight\hindsight-daemon.exe`.

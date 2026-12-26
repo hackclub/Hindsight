@@ -848,7 +848,9 @@ async fn sync_now(state: State<'_, AppState>) -> Result<serde_json::Value, Strin
 struct ToolSetup {
     /// As `connect` names it: `Claude Code`, `Cursor agent`, `VS Code`, ...
     tool: String,
-    /// `connected`, `missing` (not installed), `skipped` (left alone, says why) or `failed`.
+    /// `connecting` (another line follows), `connected`, `missing` (not installed),
+    /// `needs_you` (says the step only you can take), `skipped` (left alone, says why) or
+    /// `failed`.
     state: &'static str,
     detail: Option<String>,
 }
@@ -881,46 +883,54 @@ const CONNECT_TOOLS: [&str; 23] = [
 ];
 
 /// `connect` prints `{tool:<17} {outcome}` per tool (`report` in the daemon's connect.rs).
-fn parse_connect(out: &str) -> Vec<ToolSetup> {
-    out.lines()
-        .filter_map(|line| {
-            let tool = CONNECT_TOOLS.iter().find(|t| {
-                line.strip_prefix(**t)
-                    .is_some_and(|rest| rest.starts_with(' '))
-            })?;
-            let outcome = line[tool.len()..].trim();
-            let (state, detail) =
-                if outcome == "already connected" || outcome.starts_with("connected") {
-                    ("connected", None)
-                } else if outcome == "not installed" {
-                    ("missing", None)
-                } else if let Some(why) = outcome.strip_prefix("skipped: ") {
-                    ("skipped", Some(why.to_string()))
-                } else {
-                    let why = outcome.strip_prefix("failed: ").unwrap_or(outcome);
-                    ("failed", Some(why.to_string()))
-                };
-            Some(ToolSetup {
-                tool: (*tool).to_string(),
-                state,
-                detail,
-            })
-        })
-        .collect()
+fn parse_connect(line: &str) -> Option<ToolSetup> {
+    let tool = CONNECT_TOOLS.iter().find(|t| {
+        line.strip_prefix(**t)
+            .is_some_and(|rest| rest.starts_with(' '))
+    })?;
+    let outcome = line[tool.len()..].trim();
+    let (state, detail) = if outcome == "connecting" {
+        ("connecting", None)
+    } else if outcome == "already connected" || outcome.starts_with("connected") {
+        ("connected", None)
+    } else if outcome == "not installed" {
+        ("missing", None)
+    } else if let Some(what) = outcome.strip_prefix("needs you: ") {
+        ("needs_you", Some(what.to_string()))
+    } else if let Some(why) = outcome.strip_prefix("skipped: ") {
+        ("skipped", Some(why.to_string()))
+    } else {
+        let why = outcome.strip_prefix("failed: ").unwrap_or(outcome);
+        ("failed", Some(why.to_string()))
+    };
+    Some(ToolSetup {
+        tool: (*tool).to_string(),
+        state,
+        detail,
+    })
 }
 
-/// Connect every installed tool now (setup's tools step) and say how each went. None in a
-/// development build on a computer without the app installed.
+/// Connect every installed tool now (setup's tools step), saying how each goes through
+/// `on_tool` as it happens. False in a development build on a computer without the app
+/// installed, which has nothing to connect with.
 #[tauri::command]
-async fn connect_tools(app: AppHandle) -> Result<Option<Vec<ToolSetup>>, String> {
+async fn connect_tools(
+    app: AppHandle,
+    on_tool: tauri::ipc::Channel<ToolSetup>,
+) -> Result<bool, String> {
     let resources = app.path().resource_dir().ok();
     let handle = app.clone();
     let out = tauri::async_runtime::spawn_blocking(move || {
-        handle.state::<AppState>().supervisor.connect_now(resources)
+        let supervisor = &handle.state::<AppState>().supervisor;
+        supervisor.connect_now(resources, |line| {
+            if let Some(tool) = parse_connect(line) {
+                let _ = on_tool.send(tool);
+            }
+        })
     })
     .await
     .map_err(|e| e.to_string())??;
-    Ok(out.map(|o| parse_connect(&o)))
+    Ok(out.is_some())
 }
 
 #[tauri::command]
@@ -1420,11 +1430,11 @@ mod tests {
             "Pi                already connected",
             "Kilo Code         not installed",
             "JetBrains IDEs    skipped: close the IDE to update the plugin",
+            "Devin             connecting",
+            "Zed               needs you: add the Hindsight extension in Zed",
             "something else",
-        ]
-        .join("\n");
-        let out = out.as_str();
-        let got = parse_connect(out);
+        ];
+        let got: Vec<_> = out.iter().filter_map(|line| parse_connect(line)).collect();
         let states: Vec<_> = got.iter().map(|t| (t.tool.as_str(), t.state)).collect();
         assert_eq!(
             states,
@@ -1441,6 +1451,8 @@ mod tests {
                 ("Pi", "connected"),
                 ("Kilo Code", "missing"),
                 ("JetBrains IDEs", "skipped"),
+                ("Devin", "connecting"),
+                ("Zed", "needs_you"),
             ]
         );
         assert_eq!(got[6].detail.as_deref(), Some("permission denied"));

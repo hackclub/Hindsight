@@ -12,6 +12,7 @@
 //! ([`Supervisor::connect_now`]).
 
 use std::fs::{File, OpenOptions};
+use std::io::{BufRead, BufReader, Read};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -165,6 +166,9 @@ pub struct Supervisor {
     exe: Option<PathBuf>,
     data_dir: Option<PathBuf>,
     last_start: Mutex<Option<Instant>>,
+    /// Held while `connect` runs, so setup's run and the one at start never write a tool's
+    /// config, or install into an editor, at the same time.
+    connecting: Arc<Mutex<()>>,
     /// Why the daemon last failed to start or stopped, in words, for setup and the dashboard.
     problem: Arc<Mutex<Option<String>>>,
 }
@@ -175,6 +179,7 @@ impl Supervisor {
             exe: installed_daemon(data_dir.as_deref()),
             data_dir,
             last_start: Mutex::new(None),
+            connecting: Arc::default(),
             problem: Arc::new(Mutex::new(None)),
         }
     }
@@ -241,11 +246,15 @@ impl Supervisor {
             .clone()
     }
 
-    /// `hindsight-daemon connect`, in the background; what it did goes to `connect.log`.
     /// Run `hindsight-daemon connect` now and wait for it: what it printed, one line per tool
-    /// (also kept in `connect.log`). Setup's tools step shows each line as it comes back. None
-    /// in a development build, which has no daemon of its own to point the tools at.
-    pub fn connect_now(&self, resources: Option<PathBuf>) -> Result<Option<String>, String> {
+    /// (also kept in `connect.log`). Setup's tools step shows each line as it comes in, through
+    /// `on_line`. None in a development build, which has no daemon of its own to point the
+    /// tools at.
+    pub fn connect_now(
+        &self,
+        resources: Option<PathBuf>,
+        on_line: impl Fn(&str),
+    ) -> Result<Option<String>, String> {
         // A development build borrows the installed daemon, so the hooks point at that and
         // never at `target/debug`; with no app installed there's nothing to connect with.
         let Some(exe) = self
@@ -256,32 +265,56 @@ impl Supervisor {
             return Ok(None);
         };
         let mut cmd = Command::new(&exe);
-        cmd.arg("connect").stdin(Stdio::null());
+        cmd.arg("connect")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
         // The packages ship next to the daemon in an install; a development build has none of
         // its own.
         add_packages(&mut cmd, &[resources.as_deref(), exe.parent()]);
         in_background(&mut cmd);
-        let out = cmd
-            .output()
-            .map_err(|e| format!("could not run the daemon: {e}"))?;
-        let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
-        let stderr = String::from_utf8_lossy(&out.stderr);
+        let failed = |e: std::io::Error| format!("could not run the daemon: {e}");
+        let _one_at_a_time = self.connecting.lock().unwrap_or_else(|e| e.into_inner());
+        let mut child = cmd.spawn().map_err(failed)?;
+        // Read apart, so a full pipe never holds the other one up.
+        let errors = child.stderr.take().map(|mut pipe| {
+            std::thread::spawn(move || {
+                let mut out = Vec::new();
+                let _ = pipe.read_to_end(&mut out);
+                String::from_utf8_lossy(&out).into_owned()
+            })
+        });
+        let mut stdout = String::new();
+        if let Some(pipe) = child.stdout.take() {
+            for line in BufReader::new(pipe).split(b'\n') {
+                let line = line.map_err(failed)?;
+                let line = String::from_utf8_lossy(&line);
+                on_line(&line);
+                stdout.push_str(&line);
+                stdout.push('\n');
+            }
+        }
+        let status = child.wait().map_err(failed)?;
+        let stderr = errors.and_then(|t| t.join().ok()).unwrap_or_default();
         if let Some(dir) = &self.data_dir {
             let _ = std::fs::create_dir_all(dir);
             let _ = std::fs::write(dir.join("connect.log"), format!("{stdout}{stderr}"));
         }
         // A tool that failed still prints its line; only a run that printed nothing failed.
-        if stdout.trim().is_empty() && !out.status.success() {
+        if stdout.trim().is_empty() && !status.success() {
             return Err(stderr.trim().to_string());
         }
         Ok(Some(stdout))
     }
 
+    /// `hindsight-daemon connect`, in the background; what it did goes to `connect.log`.
     pub fn connect_tools(&self, resources: Option<PathBuf>) {
         let (Some(exe), Some(dir)) = (self.exe.clone(), self.data_dir.clone()) else {
             return;
         };
+        let connecting = self.connecting.clone();
         std::thread::spawn(move || {
+            let _one_at_a_time = connecting.lock().unwrap_or_else(|e| e.into_inner());
             let _ = std::fs::create_dir_all(&dir);
             let Ok(log) = File::create(dir.join("connect.log")) else {
                 return;

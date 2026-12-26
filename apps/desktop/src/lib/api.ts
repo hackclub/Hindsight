@@ -1,7 +1,7 @@
 // Thin wrappers over the Tauri commands in src-tauri/src/lib.rs.
 // The webview never talks to the daemon directly: the Rust side holds the local API token.
 
-import { invoke } from '@tauri-apps/api/core';
+import { Channel, invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 
 export type ByteMode = 'question' | 'note' | 'info';
@@ -419,12 +419,14 @@ export const syncNow = () => invoke<SyncResult>('sync_now');
 export interface ToolSetup {
   /** As `connect` names it: `Claude Code`, `Codex`, `Cursor agent`, `Cursor`, `VS Code`, ... */
   tool: string;
-  state: 'connected' | 'missing' | 'skipped' | 'failed';
+  state: 'connecting' | 'connected' | 'missing' | 'needs_you' | 'skipped' | 'failed';
   detail: string | null;
 }
 
-/** Connect every installed tool now and say how each went; null in a development build. */
-export const connectTools = () => invoke<ToolSetup[] | null>('connect_tools');
+/** Connect every installed tool now, saying how each goes as it happens. False when this is a
+ * development build with nothing to connect with. */
+export const connectTools = (onTool: (t: ToolSetup) => void) =>
+  invoke<boolean>('connect_tools', { onTool: new Channel<ToolSetup>(onTool) });
 
 /** Null when this build can't start at login (a development build). */
 export const getStartAtLogin = () => invoke<boolean | null>('get_start_at_login');
