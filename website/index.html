@@ -90,7 +90,7 @@ html[data-in] .if-out, html:not([data-in]) .if-in { display: none; }
 /* ---- hero: Byte and his counting in dots, then what it means ---- */
 .hero { display: flex; flex-direction: column; min-height: max(680px, min(100svh, 1400px)); }
 .field { position: relative; flex: 1; width: 100%; max-width: var(--most); margin-inline: auto; min-height: 400px; cursor: pointer; }
-.field canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.field canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .field__say { position: absolute; inset: 72px 0 auto; pointer-events: none; }
 .say { position: relative; padding: 12px 16px 13px; background: var(--chalk); color: #111; font: 600 17px/1.3 var(--marker); border-radius: var(--wobble); }
 .say::after { content: ""; position: absolute; top: calc(100% - 1px); left: 50%; width: 20px; height: 13px; background: var(--chalk); clip-path: polygon(0 0, 100% 0, 30% 100%); }
@@ -101,6 +101,7 @@ html[data-in] .if-out, html:not([data-in]) .if-in { display: none; }
 .pitch { position: relative; z-index: 2; display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); align-items: end; gap: 24px 64px; padding-block: 36px clamp(32px, 6vh, 64px); }
 .pitch h1 { font-size: clamp(42px, 5.4vw, max(80px, 3 * var(--vw))); line-height: 1; letter-spacing: -0.05em; }
 .pitch p { max-width: 46ch; font-size: 18px; color: #cfcfd3; }
+.pitch .pitch__free { margin-top: 14px; font-size: 15px; color: var(--muted); }
 .go { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 22px; }
 
 main > section:not(.hero, .visit) { padding-top: var(--gap); }
@@ -395,10 +396,11 @@ footer a { display: inline-flex; align-items: center; min-height: 32px; text-dec
       <div>
         <p>Hindsight counts the time you write code, and the time you work with your agent. Go grab a snack while it builds and the clock waits for you, just like the one up here.</p>
         <div class="go">
-          <a class="btn btn--blue" href="https://github.com/hackclub/Hindsight/releases">Download the beta</a>
-          <a class="btn btn--line if-out" href="/auth/login?return_to=/dashboard"><img src="assets/icons/hackclub.svg" alt="" width="22" height="22">Sign in<span class="sr"> with Hack Club</span></a>
+          <a class="btn btn--blue" href="https://github.com/hackclub/Hindsight/releases" target="_blank" rel="noopener">Download the beta<span class="sr"> (opens in a new tab)</span></a>
+          <a class="btn btn--line if-out" href="/auth/login?return_to=/dashboard"><img src="assets/icons/hackclub.svg" alt="" width="24" height="24">Sign in with Hack Club</a>
           <a class="btn btn--line if-in" href="/dashboard">Open dashboard</a>
         </div>
+        <p class="pitch__free">Free for Windows, macOS and Linux</p>
       </div>
     </div>
   </section>
@@ -587,7 +589,7 @@ footer a { display: inline-flex; align-items: center; min-height: 32px; text-dec
       </ol>
       <div class="visit__end">
         <p class="visit__line">You could have coded <b>a console.log</b>. Byte would have counted that, too.</p>
-        <div class="go"><a class="btn btn--chalk" href="https://github.com/hackclub/Hindsight/releases">Download the beta</a><span>Free for Windows, macOS and Linux</span></div>
+        <div class="go"><a class="btn btn--chalk" href="https://github.com/hackclub/Hindsight/releases" target="_blank" rel="noopener">Download the beta<span class="sr"> (opens in a new tab)</span></a><span>Free for Windows, macOS and Linux</span></div>
       </div>
     </div>
   </section>
@@ -732,7 +734,7 @@ const drawBins = (ctx, bins, cell, inks = INKS) => bins.forEach((b, j) => {
 (() => {
   const box = $('.field'), canvas = $('canvas', box), ctx = canvas.getContext('2d'), say = $('.field .say'), wrap = $('.pitch');
   const mask = document.createElement('canvas'), mx = mask.getContext('2d', { willReadFrequently: true });
-  const FONT = '"Shantell Sans", "Comic Sans MS", sans-serif';
+  const FONT = '"Shantell Sans", "Comic Sans MS", sans-serif', SPILL = 200;   // room below the box, so a dot you kick down isn't cut off at his feet
 
   let W = 0, H = 0, cell = 8, cols = 0, n = 0, X, Y, B, want, tint, size, inkOf, ox, oy, vx, vy, fell, wide = true;
   let mood = 'wave', scene = '', started = false, onscreen = true, t0 = 0, grow = 0, clockText = '';
@@ -750,7 +752,7 @@ const drawBins = (ctx, bins, cell, inks = INKS) => bins.forEach((b, j) => {
   const layout = () => {
     const r = box.getBoundingClientRect(), d = dpr();
     W = r.width; H = r.height; wide = W > 767 && W / H > 1.25; box.classList.toggle('is-tall', !wide); cell = clamp(W / 190, 3.7, Math.max(8.6, W / 310));
-    canvas.width = W * d; canvas.height = H * d; ctx.setTransform(d, 0, 0, d, 0, 0); ctx.lineCap = 'round';
+    canvas.width = W * d; canvas.height = (H + SPILL) * d; canvas.style.height = `${H + SPILL}px`; ctx.setTransform(d, 0, 0, d, 0, 0); ctx.lineCap = 'round';
     cols = Math.ceil(W / cell); const rows = Math.ceil(H / cell); n = cols * rows;
     [X, Y, B, want, size, ox, oy, vx, vy] = Array.from({ length: 9 }, () => new Float32Array(n));
     [tint, inkOf, fell] = Array.from({ length: 3 }, () => new Uint8Array(n));
@@ -825,7 +827,7 @@ const drawBins = (ctx, bins, cell, inks = INKS) => bins.forEach((b, j) => {
         ink = tint[i] === 2 ? (lit > .42 ? 2 : 1) : lit > .3 ? 1 : 0; v = Math.max(.56, Math.min(.92, lit + .1));
       } else if (!v && !solid && ptr.on && here && !reduced) {
         // the grid shows itself around you
-        const d2 = (X[i] - ptr.x) ** 2 + (Y[i] - ptr.y) ** 2, g = .52 * Math.exp(-d2 / (R * R * 2.2)); if (g > .05 && g > B[i] * .5) { v = g; ink = g > .4 ? 1 : 0; }
+        const d2 = (X[i] - ptr.x) ** 2 + (Y[i] - ptr.y) ** 2, g = .52 * Math.exp(-d2 / (R * R * 2.2)) * clamp((H - Y[i]) / 90, 0, 1); if (g > .05 && g > B[i] * .5) { v = g; ink = g > .4 ? 1 : 0; }
       }
       const grown = Math.min(1, v); if (v) inkOf[i] = ink;
       size[i] += (grown - size[i]) * (reduced ? 1 : .24 * dt);
@@ -847,7 +849,7 @@ const drawBins = (ctx, bins, cell, inks = INKS) => bins.forEach((b, j) => {
       }
       bins[inkOf[i] * SIZES + Math.min(SIZES - 1, Math.floor(size[i] * SIZES))].push(X[i] + ox[i], Y[i] + oy[i]);
     }
-    ctx.clearRect(0, 0, W, H);
+    ctx.clearRect(0, 0, W, H + SPILL);
     drawBins(ctx, bins, cell);
   };
 
@@ -1673,7 +1675,7 @@ function string(n = KNOTS) {
 const CHEV = [[[82.6, 95.6], [104.5, 106], [83.1, 116.1]], [[188.6, 95.6], [166.7, 106], [188.1, 116.1]]]; // > and <
 const INK = '#f00', DULL = '#0f0', TOUCH = '#00f', still = matchMedia('(prefers-reduced-motion: reduce)');
 const blue = document.createElement('canvas'), canvas = document.createElement('canvas'), screen = canvas.getContext('2d'), mask = document.createElement('canvas'), ctx = mask.getContext('2d', { willReadFrequently: true }); if (!screen || !ctx) return;
-const bins = newBins(), lamp = { x: 0, y: 0, to: null }; let cell = 4, cols = 0, rows = 0, cov = F(0), dull = F(0), lit = F(0);
+const bins = newBins(), lamp = { x: 0, y: 0, to: null }; let cell = 4, cols = 0, rows = 0, cov = F(0), dull = F(0), lit = F(0), tube = F(0), tmp = F(0), warmth = F(0), hot = false;
 const x = F(ALL + 2), y = F(ALL + 2), w = F(ALL + 2), far = F(ALL + 2), peak = F(KNOTS), left = F(ALL * 2), right = F(ALL * 2), heat = F(KNOTS).fill(-.4), rope = string();
 const press = (v) => 1 + .03 * sin(v * .021 + 1) + .018 * sin(v * .053 + 4); // the hand presses unevenly, slowly
 const BYTE = 0;
@@ -1686,7 +1688,7 @@ function layout() {
   D = [A, { ...layDown(n, ([a, b]) => [x0 + (a + 2) * k, base - b * k], W, base), s: k, thick: min(8 * s, 9.6 * k), eye: k * .92, look: [3.4 * k, 2.4 * k] }];
   rope.tie(D[mode].ties);
   // about four dots across the line. A pixel of the small painting is a dot, and its smoothed edge says how much of it is covered
-  const d = dpr(); cell = clamp(A.thick / 4.4, 2.2, 6); cols = ceil(W / cell); rows = ceil(H / cell); [cov, dull, lit] = [0, 0, 0].map(() => F(cols * rows));
+  const d = dpr(); cell = clamp(A.thick / 4.4, 2.2, 6); cols = ceil(W / cell); rows = ceil(H / cell); [cov, dull, lit, tube, tmp, warmth] = Array.from({ length: 6 }, () => F(cols * rows));
   mask.width = cols; mask.height = rows; ctx.setTransform(1 / cell, 0, 0, 1 / cell, 0, 0); ctx.lineJoin = ctx.lineCap = 'round';
   for (const c of [blue, canvas]) { c.width = round(W * d); c.height = round(H * d); }
   screen.setTransform(d, 0, 0, d, 0, 0); screen.lineCap = 'round'; if (!lamp.x) [lamp.x, lamp.y] = rest();
@@ -1768,7 +1770,7 @@ function pose() {
       const f = (i / PARTS.in - .06) / .6, R = min(H * .1, base * .15, W * .09) * (1 - ease(clamp((ago - .3) / .5))); if (f > 0 && f < 1 && R > .5) { X += sin(f * PI * 2) * R * 1.35; Y -= (1 - cos(f * PI * 2)) * R; }
     }
     w[i] = th; far[i] = mix(ground, own, clamp(q));
-    const low = max(Y, base + thick * .4); X += knot(rope.x, i); Y += knot(rope.y, i); x[i] = X; y[i] = Y > low ? low + (Y - low) * .18 : Y;
+    const low = max(Y, base + thick * .4), high = min(Y, H * .09), room = high - thick * .6; X += knot(rope.x, i); Y += knot(rope.y, i); x[i] = X; y[i] = Y > low ? low + (Y - low) * .18 : Y < high && room > 0 ? high - room * (1 - exp((Y - high) / room / 2)) : Y; // the ground gives a little, and so does the ceiling
   }
 }
 
@@ -1817,33 +1819,43 @@ function draw() {
   ink(TOUCH, (i) => d.kind[i] !== EYE && d.kind[i] !== GREY && knot(heat, i) > 0, (i) => (i >= ALL ? 1 : sqrt(clamp((peak[i / STEP | 0] || peak[ceil(i / STEP)]) * 7))), .4, true); // shorter, then thinner
   dots();
 }
+// a box blur, there and back: it turns a flat shape into a rounded one
+function soften(a, r) {
+  const n = 2 * r + 1, run = (from, to, len, step) => { let sum = 0; for (let j = -r; j < len; j++) { if (j + r < len) sum += from[(j + r) * step]; if (j - r > 0) sum -= from[(j - r - 1) * step]; if (j >= 0) to[j * step] = sum / n; } };
+  for (let q = 0; q < rows; q++) run(a.subarray(q * cols), tmp.subarray(q * cols), cols, 1);
+  for (let i = 0; i < cols; i++) run(tmp.subarray(i), a.subarray(i), rows, cols);
+}
+/* The line is a round cord: it gets a height, and the slope of that says which way a dot faces.
+   The light comes from above and leans to your pointer. Around the pointer it's blue */
 function dots() {
-  const px = ctx.getImageData(0, 0, cols, rows).data, far2 = max(330 * A.s, W * .5) ** 2; bins.forEach((b) => { b.length = 0; });
+  const px = ctx.getImageData(0, 0, cols, rows).data, reach = 66 * A.s, at = (h, k) => h[k] || 0; bins.forEach((b) => { b.length = 0; });
   for (let k = 0, p = 0; k < cov.length; k++, p += 4) {
-    const a = px[p + 3] / 255; if (!a) { cov[k] = dull[k] = lit[k] = 0; continue; }
-    dull[k] = px[p + 1] / 255 * a; lit[k] = px[p + 2] / 255 * a; cov[k] = a;
+    const a = px[p + 3] / 255; if (!a) { cov[k] = tube[k] = dull[k] = lit[k] = 0; continue; }
+    dull[k] = px[p + 1] / 255 * a; lit[k] = px[p + 2] / 255 * a; cov[k] = tube[k] = a;
   }
-  screen.clearRect(0, 0, W, H); screen.fillStyle = '#0e0e0f';
+  soften(tube, 1); soften(tube, 1);
+  hot = false; screen.clearRect(0, 0, W, H); screen.fillStyle = '#0e0e0f';
   for (let q = 0, k = 0; q < rows; q++) for (let i = 0, from = -1; i < cols; i++, k++) {
-    const c = cov[k], in_ = c > .3; if (in_ && from < 0) from = i; if (from >= 0 && (!in_ || i === cols - 1)) { screen.fillRect(from * cell, q * cell, (i - from + (in_ ? 1 : 0)) * cell, cell); from = -1; } // no blue shows between the line's own dots
+    const X = (i + .5) * cell, Y = (q + .5) * cell; if (hand) warmth[k] = max(warmth[k], 1.5 - 1.5 * hypot(hand[0] - X, hand[1] - Y) / reach); if (warmth[k] > 0) hot = true;
+    const c = cov[k], in_ = c > .3; if (in_ && from < 0) from = i; if (from >= 0 && (!in_ || i === cols - 1)) { screen.fillRect(from * cell, q * cell, (i - from + (in_ ? 1 : 0)) * cell, cell); from = -1; } // no blue shows between the dots
     if (!in_) continue;
-    const X = (i + .5) * cell, Y = (q + .5) * cell, bay = BAYER[(q & 7) * 8 + (i & 7)] - .5, dx = lamp.x - X, dy = lamp.y - Y, l2 = dx * dx + dy * dy; let n = 0, v = 0;
-    const nx = ((cov[k - 1] || 0) - (cov[k + 1] || 0)) * 1.1, ny = ((cov[k - cols] || 0) - (cov[k + cols] || 0)) * 1.1, dz = 105 * A.s;
-    const light = max(0, (nx * dx + ny * dy + dz) / sqrt(l2 + dz * dz) / hypot(nx, ny, 1)), g = (dull[k] > c / 2 ? .3 : 1) * (.42 + .95 * light / (1 + l2 / far2)) + bay * .36;
-    if (lit[k] > c / 2) { n = 1; v = 1; } else if (g > .5) { n = 2; v = .8 + (g - .5) * .4; } else { n = 1; v = .58 + max(0, g) * .5; }
+    const bay = BAYER[(q & 7) * 8 + (i & 7)] - .5, dx = lamp.x - X, dy = lamp.y - Y, l = hypot(dx, dy) + 90 * A.s, lx = dx / l * .8, ly = dy / l * .6 - .55;
+    const nx = (at(tube, k - 1) - at(tube, k + 1)) * 2.4, ny = (at(tube, k - cols) - at(tube, k + cols)) * 2.4, g = (nx * lx + ny * ly + .8) / hypot(lx, ly, .8) / hypot(nx, ny, 1);
+    const f = g * (dull[k] > c / 2 ? .5 : 1) + bay * .2; let n = f > .48 ? 2 : f > .2 ? 1 : 0, v = n === 2 ? .8 + (f - .48) * .4 : .86;
+    if (lit[k] > c / 2 || warmth[k] + bay * .8 > .5) n = f > .36 ? 1 : 0;
     v *= min(1, c * 1.3);
     const z = min(SIZES, round(v * SIZES)); if (z > 0) bins[n * SIZES + z - 1].push(X, Y);
   }
   drawBins(screen, bins, cell);
 }
-function frame(now) { raf = 0; const dt = clamp((now - last) / 1000 || 0, 0, .034); last = now; if (still.matches) for (let i = 0; i < KNOTS; i++) heat[i] = max(-.4, heat[i] - dt / 10); else step(dt); draw(); wake(); }
-const wake = () => { if (!raf && begun && seen && !document.hidden && (!still.matches || grip || heat.some((h) => h > 0))) raf = requestAnimationFrame(frame); };
+function frame(now) { raf = 0; const dt = clamp((now - last) / 1000 || 0, 0, .034); last = now; if (still.matches) for (let i = 0; i < KNOTS; i++) heat[i] = max(-.4, heat[i] - dt / 10); else step(dt); if (hot) for (let k = 0; k < warmth.length; k++) warmth[k] -= dt; draw(); wake(); }
+const wake = () => { if (!raf && begun && seen && !document.hidden && (!still.matches || grip || hand || hot || heat.some((h) => h > 0))) raf = requestAnimationFrame(frame); };
 
 const spot = (e) => { const r = stage.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
-// The knot nearest to the way from a to b, if one is in reach.
-function near(a, b, reach) {
-  let best = reach + thick / 2, at = -1; const d = D[mode], n = max(1, ceil(hypot(b[0] - a[0], b[1] - a[1]) / 16));
-  for (let i = STEP; i < shown - STEP; i += STEP) if (w[i] > .5 && d.kind[i] !== EYE && d.kind[i] !== GREY) for (let k = 1; k <= n; k++) { const l = hypot(x[i] - mix(a[0], b[0], k / n), y[i] - mix(a[1], b[1], k / n)); if (l < best) { best = l; at = i; } }
+// The knot nearest to p, if one is in reach.
+function near(p, reach) {
+  let best = reach + thick / 2, at = -1; const d = D[mode];
+  for (let i = STEP; i < shown - STEP; i += STEP) if (w[i] > .5 && d.kind[i] !== EYE && d.kind[i] !== GREY) { const l = hypot(x[i] - p[0], y[i] - p[1]); if (l < best) { best = l; at = i; } }
   return at < 0 ? null : at / STEP;
 }
 const warm = (at, size) => { for (let j = -size; j <= size; j++) if (heat[at + j] !== undefined) heat[at + j] = max(heat[at + j], 1 - abs(j) / (size + 1)); };
@@ -1863,18 +1875,18 @@ function letGo() {
   hold = grip = null; wince = -1; idle = 0; stage.classList.remove('line-held'); if (still.matches) rope.rest(null);
 }
 // A press that stays put is a click. One that moves on the line is a pull.
-let tap = null, long = 0; const warmTo = (at) => { if (at) { warm(at, 8); idle = 0; wake(); } };
+let tap = null, long = 0;
 on('pointerdown', (e) => {
   if (e.button || !e.isPrimary || !begun) return; const p = spot(e), mouse = e.pointerType === 'mouse'; hand = p;
-  tap = { p, at: change || t < DRAW ? null : near(p, p, mouse ? 10 : 24), far: false }; if (mouse) stage.setPointerCapture(e.pointerId);
+  tap = { p, at: change || t < DRAW ? null : near(p, mouse ? 10 : 24), far: false }; if (mouse) stage.setPointerCapture(e.pointerId);
   else if (tap.at) long = setTimeout(() => { if (tap?.at && !grip) grab(tap.at, tap.p); }, 170);
 });
 on('pointermove', (e) => {
-  if (!e.isPrimary) return; const p = spot(e), was = hand ?? p; hand = p;
+  if (!e.isPrimary) return; const p = hand = spot(e);
   if (grip) return pullTo(p);
   if (tap && hypot(p[0] - tap.p[0], p[1] - tap.p[1]) > 6) { tap.far = true; if (tap.at && e.pointerType === 'mouse') { grab(tap.at, tap.p); return pullTo(p); } }
-  if (!begun || change || t < DRAW) return; if (e.pointerType === 'mouse') stage.classList.toggle('line-near', near(p, p, 10) !== null);
-  if (!tap?.far) warmTo(near(was, p, 3)); // passing over only leaves color
+  if (!begun || change || t < DRAW) return; if (e.pointerType === 'mouse') stage.classList.toggle('line-near', near(p, 10) !== null);
+  idle = 0; wake();
 });
 // Up and down is the page's. Sideways on the line, or after resting on it, is a pull.
 on('touchmove', (e) => {
