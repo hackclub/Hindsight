@@ -64,8 +64,15 @@
 //!   answer you had already written within [`REPEAT_PROMPT_SECS`] ([`Repeats`]). An edit
 //!   that says how much was typed (from the Hindsight editor extension) is judged the same
 //!   way, so tapping a key now and then doesn't either. A prompt or an answer to Byte reaches back only as
-//!   long as writing it takes ([`COMPOSE_CHARS_PER_SEC`]), and that time is Hands-on even
-//!   while an agent works. See [`contribution_span`].
+//!   long as writing it took, and that time is Hands-on even while an agent works. See
+//!   [`contribution_span`].
+//! * **Writing time**: how long you were seen typing or dictating before a prompt, up to
+//!   [`WRITING_LOOKBACK_SECS`]: a pasted prompt is long, but took no writing, and a short one
+//!   you thought about took longer than its length says. The daemon measures it
+//!   ([`EventMeta::input_secs`](crate::EventMeta::input_secs)). For a prompt typed on another
+//!   computer than the agent's, the typing is that computer's ([`remote_typing`]). A prompt
+//!   nobody measured (an old event, a desktop that can't say what's in front) goes by its
+//!   length, at [`COMPOSE_CHARS_PER_SEC`]; one measured at 0 took no time.
 //! * **Reading**: when an agent run finishes, reading its result counts for a while even
 //!   without a contribution, for as long as the result takes to read: the text it showed at
 //!   [`READ_CHARS_PER_SEC`] and the lines it changed at [`READ_LINES_PER_SEC`], at least
@@ -118,11 +125,31 @@ pub const LONG_PROMPT_CHARS: u64 = 200;
 /// How far a quick reply (shorter than [`SUBSTANTIAL_TEXT_CHARS`]) reaches, either side.
 pub const QUICK_REPLY_SECS: i64 = 60;
 
-/// How fast a prompt or an answer to Byte is assumed to be written, in characters per
-/// second: typing speed, with pauses. Its reach back is the time that takes, from
+/// How fast a prompt or an answer to Byte is assumed to be written if nobody measured it, in
+/// characters per second: typing speed, with pauses. Its reach back is the time that takes, from
 /// [`QUICK_REPLY_SECS`] up to the full contribution window: a 40 character prompt took a
 /// minute at most, not five. That time counts as Hands-on even while an agent is working.
+/// A prompt whose writing was measured took as long as it took (see [`writing_secs`]).
 pub const COMPOSE_CHARS_PER_SEC: u64 = 3;
+
+/// The most seconds of measured writing a prompt is believed to have taken per character.
+/// Far slower than anyone writes, rewriting included. It's there because on most desktops a
+/// mouse wheel turned without moving the pointer can't be told from typing: minutes of
+/// scrolling through the agent's output don't become the writing of "looks good, commit it".
+pub const MAX_WRITING_SECS_PER_CHAR: u64 = 3;
+
+/// How far before a prompt writing may still be for it, at most: a long prompt, written with
+/// care. Anything before the previous prompt was for that one.
+pub const WRITING_LOOKBACK_SECS: i64 = 10 * 60;
+
+/// Your editor says what you typed into files this often, so what it says covers at most this
+/// long before it. That typing was code, not the next prompt.
+pub const EDIT_BATCH_SECS: i64 = 15;
+
+/// Presence writes your input down at most this long after the event before it, while you
+/// keep giving input (see [`PROMPT_INPUT_SECS`]), so the typing an event counts lies within
+/// this long before it.
+const PRESENCE_BLOCK_SECS: i64 = 20;
 
 /// A prompt or an answer to Byte you already wrote (the same text, by its keyed hash)
 /// within this long counts as a quick reply: pasting the same request or the same answer
@@ -170,7 +197,7 @@ pub const GLANCE_SECS: i64 = 15;
 /// credit the same events differently.** The server stores the version (with its configured
 /// windows) and recomputes everyone's stored time when it changes, so no minute stays
 /// credited under rules that no longer apply.
-pub const RULES_VERSION: u32 = 14;
+pub const RULES_VERSION: u32 = 15;
 
 /// How far after `e` credit may count, if `e` is a contribution: `full` (the configured
 /// contribution window), or at most [`QUICK_REPLY_SECS`] for a quick reply. See
@@ -182,9 +209,20 @@ pub fn contribution_reach(e: &Event, full: Duration) -> Option<Duration> {
 /// How far before and after `e` credit may count, if `e` is a contribution. A quick reply,
 /// or a prompt you already sent (`repeat`, see [`Repeats`]), reaches [`QUICK_REPLY_SECS`]
 /// either side. Otherwise it reaches `full` after; before, a prompt or an answer to Byte
-/// reaches only as far as writing it takes ([`COMPOSE_CHARS_PER_SEC`]), and anything else
-/// (an edit, a review, a commit) reaches `full`.
+/// reaches as far as writing it took ([`writing_secs`]), which is more than `full` if it was
+/// measured to be, and anything else (an edit, a review, a commit) reaches `full`. However
+/// little it took to write (a paste), it reaches back [`QUICK_REPLY_SECS`].
 pub fn contribution_span(e: &Event, full: Duration, repeat: bool) -> Option<(Duration, Duration)> {
+    span_measured(e, full, repeat, e.meta.input_secs)
+}
+
+/// [`contribution_span`], with the typing before `e` as `typed` says.
+fn span_measured(
+    e: &Event,
+    full: Duration,
+    repeat: bool,
+    typed: Option<u32>,
+) -> Option<(Duration, Duration)> {
     if !e.is_contribution() {
         return None;
     }
@@ -192,14 +230,64 @@ pub fn contribution_span(e: &Event, full: Duration, repeat: bool) -> Option<(Dur
     if repeat || is_quick_reply(e) {
         return Some((quick, quick));
     }
-    let before = match composed_len(e) {
-        Some(len) => {
-            let secs = i64::try_from(len / COMPOSE_CHARS_PER_SEC).unwrap_or(i64::MAX);
-            Duration::seconds(secs.min(full.num_seconds())).clamp(quick, full)
+    let before = match writing_secs(e, typed) {
+        Some(secs) => {
+            let most = longest_writing(typed, full);
+            let secs = i64::try_from(secs).unwrap_or(i64::MAX);
+            Duration::seconds(secs.min(most.num_seconds())).clamp(quick, most)
         }
         None => full,
     };
     Some((before, full))
+}
+
+/// How long writing `e` took, if it's a prompt or an answer to Byte: how long you `typed` (or
+/// dictated) before it, if that was measured, within [`MAX_WRITING_SECS_PER_CHAR`]. Otherwise
+/// its length at [`COMPOSE_CHARS_PER_SEC`]. `None` if its length isn't known.
+fn writing_secs(e: &Event, typed: Option<u32>) -> Option<u64> {
+    let len = composed_len(e)?;
+    Some(match typed {
+        Some(secs) => u64::from(secs).min(len.saturating_mul(MAX_WRITING_SECS_PER_CHAR)),
+        None => len / COMPOSE_CHARS_PER_SEC,
+    })
+}
+
+/// How much writing time a prompt can have at most: the contribution window `full` if its
+/// length is all there is to go by, and as far back as writing is measured if it was.
+fn longest_writing(typed: Option<u32>, full: Duration) -> Duration {
+    match typed {
+        Some(_) => full.max(Duration::seconds(WRITING_LOOKBACK_SECS)),
+        None => full,
+    }
+}
+
+/// How many seconds you typed on another computer in `(from, to]` (milliseconds): the
+/// `input` is that computer's presence, in time order, as `(when, seconds typed since the
+/// one before)`. Each counts for at most the part of its time inside the span, so typing
+/// after the prompt isn't added to it, and only the part outside `edits`, when you typed into
+/// a file there ([`EDIT_BATCH_SECS`]). `None` if any input around the span wasn't measured
+/// (that computer's Hindsight is older, or its desktop can't say what's in front).
+fn remote_typing(input: &[(i64, Option<u32>)], edits: &[Span], from: i64, to: i64) -> Option<u32> {
+    let near = to.saturating_add(PROMPT_INPUT_SECS * 1000);
+    let mut typed = 0;
+    for (i, &(t, secs)) in input.iter().enumerate() {
+        if t <= from || t > near {
+            continue;
+        }
+        let secs = i64::from(secs?);
+        let block = t - PRESENCE_BLOCK_SECS * 1000;
+        let began = i
+            .checked_sub(1)
+            .map_or(block, |before| input[before].0.max(block));
+        let (start, end) = (began.max(from), t.min(to));
+        let coded: i64 = edits
+            .iter()
+            .map(|&(s, e)| (e.min(end) - s.max(start)).max(0))
+            .sum();
+        let inside = end - start - coded;
+        typed += secs.min((inside.max(0) + 999) / 1000);
+    }
+    u32::try_from(typed).ok()
 }
 
 /// Whether `e` is something you wrote: a prompt, or an answer or a note to Byte. A snapshot
@@ -726,6 +814,49 @@ fn analyze(events: &[(Device, &Event)], cfg: &AttentionConfig, now: DateTime<Utc
     };
     let typed = |device: Device, e: &Event| typed_on(device, e).is_some();
 
+    // --- how long you typed before each prompt ------------------------------------------
+    // The computer that recorded a prompt measured its own typing. For one typed on another
+    // of your computers that says nothing: the typing is in that one's presence.
+    let mut typing: HashMap<Device, Vec<(i64, Option<u32>)>> = HashMap::new();
+    for &(device, e) in tagged.iter().filter(|(_, e)| is_os_input(e)) {
+        typing
+            .entry(device)
+            .or_default()
+            .push((e.ts.timestamp_millis(), e.meta.input_secs));
+    }
+    let mut edits: HashMap<Device, Vec<Span>> = HashMap::new();
+    for &(device, e) in &tagged {
+        if e.kind == EventKind::EditorActivity && e.meta.typed_permille.is_some_and(|p| p > 0) {
+            let t = e.ts.timestamp_millis();
+            let span = (t.saturating_sub(EDIT_BATCH_SECS * 1000), t);
+            edits.entry(device).or_default().push(span);
+        }
+    }
+    for spans in edits.values_mut() {
+        *spans = merge(std::mem::take(spans));
+    }
+    let prompt_times: Vec<i64> = sorted
+        .iter()
+        .filter(|e| e.kind == EventKind::PromptSubmitted)
+        .map(|e| e.ts.timestamp_millis())
+        .collect();
+    let typed_before = |device: Device, e: &Event| -> Option<u32> {
+        if e.kind != EventKind::PromptSubmitted {
+            return None;
+        }
+        match typed_on(device, e) {
+            Some(on) if on != device => {
+                let t = e.ts.timestamp_millis();
+                let earlier = prompt_times.partition_point(|&p| p < t);
+                let previous = earlier.checked_sub(1).map_or(i64::MIN, |i| prompt_times[i]);
+                let from = previous.max(t.saturating_sub(WRITING_LOOKBACK_SECS * 1000));
+                let edits = edits.get(&on).map_or(&[][..], Vec::as_slice);
+                remote_typing(typing.get(&on)?, edits, from, t)
+            }
+            _ => e.meta.input_secs,
+        }
+    };
+
     // --- human signals -> H and W -------------------------------------------------
     let signals: Vec<Signal> = tagged
         .iter()
@@ -755,7 +886,7 @@ fn analyze(events: &[(Device, &Event)], cfg: &AttentionConfig, now: DateTime<Utc
                     + u64::from(e.meta.lines_removed.unwrap_or(0));
             }
             let span = typed(d, e)
-                .then(|| contribution_span(e, full, repeats.is_repeat(e)))
+                .then(|| span_measured(e, full, repeats.is_repeat(e), typed_before(d, e)))
                 .flatten();
             if let Some((before, after)) = span {
                 let before = before.num_milliseconds().max(1);
@@ -791,8 +922,8 @@ fn analyze(events: &[(Device, &Event)], cfg: &AttentionConfig, now: DateTime<Utc
     // never interrupts a stretch at your desktop. While an agent works, a gap with only
     // keyboard or mouse input at both ends isn't Hands-on: you were there, watching it, and
     // it can count as Watching below. Unless you were writing your next prompt (or an answer
-    // to Byte) then: the time it takes to write ([`COMPOSE_CHARS_PER_SEC`]) before you sent
-    // it is Hands-on.
+    // to Byte) then: the time it took to write ([`writing_secs`]) before you sent it is
+    // Hands-on.
     let runs = collect_runs(&sorted, now_ms);
     let n_full = cfg
         .contribution_within
@@ -802,11 +933,13 @@ fn analyze(events: &[(Device, &Event)], cfg: &AttentionConfig, now: DateTime<Utc
         tagged
             .iter()
             .filter(|&&(d, e)| typed(d, e) && !is_quick_reply(e) && !repeats.is_repeat(e))
-            .filter_map(|&(_, e)| {
-                let secs = composed_len(e)? / COMPOSE_CHARS_PER_SEC;
+            .filter_map(|&(d, e)| {
+                let typed = typed_before(d, e);
+                let secs = writing_secs(e, typed)?;
+                let most = longest_writing(typed, Duration::milliseconds(n_full));
                 let ms = i64::try_from(secs.saturating_mul(1000)).unwrap_or(i64::MAX);
                 let t = e.ts.timestamp_millis();
-                Some((t.saturating_sub(ms.min(n_full)), t))
+                Some((t.saturating_sub(ms.min(most.num_milliseconds())), t))
             })
             .collect(),
     );
@@ -2466,6 +2599,127 @@ mod tests {
             Some((60, 60))
         );
         assert_eq!(span(&ev(UserActive, 0), false), None);
+    }
+
+    fn typed_for(mut e: Event, secs: u32) -> Event {
+        e.meta.input_secs = Some(secs);
+        e
+    }
+
+    #[test]
+    fn a_measured_prompt_reaches_back_as_long_as_it_was_typed() {
+        let full = Duration::seconds(300);
+        let before = |e: &Event| contribution_span(e, full, false).unwrap().0.num_seconds();
+        let long = || text(ev(PromptSubmitted, 0), 600);
+        assert_eq!(before(&long()), 200);
+        assert_eq!(before(&typed_for(long(), 150)), 150);
+        // Longer than its length says, and than the contribution window.
+        assert_eq!(before(&typed_for(long(), 290)), 290);
+        assert_eq!(before(&typed_for(long(), 480)), 480);
+        assert_eq!(before(&typed_for(long(), 5_000)), 600);
+        // 40 characters after minutes of scrolling that looked like typing.
+        let short = text(ev(PromptSubmitted, 0), 40);
+        assert_eq!(before(&typed_for(short, 290)), 120);
+        // Pasted: still a contribution, with the shortest reach back and the whole one ahead.
+        for secs in [0, 2] {
+            assert_eq!(
+                contribution_span(&typed_for(long(), secs), full, false),
+                Some((Duration::seconds(60), full))
+            );
+        }
+    }
+
+    /// Hands-on seconds in the ten minutes before `prompt`, which `on` recorded at 1000. An
+    /// agent works the whole time, and `input` is what your computers' presence recorded.
+    fn hands_on_before(on: Device, prompt: Event, input: Vec<(Device, Event)>) -> i64 {
+        let mut events = vec![
+            (on, text(ev(PromptSubmitted, 100), 900)),
+            (on, ev(AgentRunStarted, 100)),
+            (on, prompt),
+            (on, ev(AgentRunFinished, 1_400)),
+        ];
+        events.extend((160..1_400).step_by(60).map(|t| (on, ev(ToolUsed, t))));
+        events.extend(input);
+        breakdown_tagged(&events, &typed_rules())
+            .into_iter()
+            .filter(|&(k, _, _)| k == H)
+            .map(|(_, s, e)| e.min(1_000) - s.clamp(400, 1_000))
+            .filter(|&s| s > 0)
+            .sum()
+    }
+
+    /// Presence every 15 seconds until 998, with `secs(t)` of typing up to `t`.
+    fn input_on(d: Device, secs: impl Fn(i64) -> Option<u32>) -> Vec<(Device, Event)> {
+        (98..=998)
+            .step_by(15)
+            .map(|t| {
+                let mut e = ev(UserActive, t);
+                e.meta.input_secs = secs(t);
+                (d, e)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn writing_time_is_the_typing_that_was_measured() {
+        let prompt = |len| text(ev(PromptSubmitted, 1_000), len);
+        let on_pc = |p| hands_on_before(PC, p, input_on(PC, |_| None));
+        // An old event, or a desktop that can't measure: 3 characters a second, as before.
+        assert_eq!(on_pc(prompt(300)), 100);
+        assert_eq!(on_pc(prompt(3_000)), 300);
+        // Typed in 80 seconds.
+        assert_eq!(on_pc(typed_for(prompt(300), 80)), 80);
+        // Slowly, with care: all of it, also past the five minutes a length can be worth.
+        assert_eq!(on_pc(typed_for(prompt(300), 250)), 250);
+        assert_eq!(on_pc(typed_for(prompt(1_500), 480)), 480);
+        // Pasted: the moment it took. Measured at 0, none of it is writing: what's left is
+        // the 2 seconds between your last input and the prompt.
+        assert_eq!(on_pc(typed_for(prompt(3_000), 5)), 5);
+        assert_eq!(on_pc(typed_for(prompt(3_000), 0)), 2);
+    }
+
+    #[test]
+    fn typing_on_another_computer_is_that_computers_to_measure() {
+        // The agent runs on the PC, where nobody types: it measures 0, or nothing at all if
+        // it has no desktop. The laptop's presence knows.
+        let prompt = |len| text(ev(PromptSubmitted, 1_000), len);
+        let from_laptop =
+            |p, secs: &dyn Fn(i64) -> Option<u32>| hands_on_before(PC, p, input_on(LAPTOP, secs));
+        // Typed over the last 80 seconds or so.
+        let typed = |t| Some(if t > 920 { 15 } else { 0 });
+        assert_eq!(from_laptop(typed_for(prompt(300), 0), &typed), 90);
+        assert_eq!(from_laptop(prompt(300), &typed), 90);
+        // Pasted, after scrolling for minutes.
+        let pasted = |t| Some(if t > 990 { 2 } else { 0 });
+        assert_eq!(from_laptop(typed_for(prompt(3_000), 0), &pasted), 2);
+        // An older Hindsight on the laptop doesn't measure: as before.
+        assert_eq!(from_laptop(typed_for(prompt(300), 0), &|_| None), 100);
+    }
+
+    #[test]
+    fn typing_on_another_computer_counts_for_one_prompt_only() {
+        let s = |t: i64| t * 1000;
+        let input = [
+            (s(100), Some(10)),
+            (s(115), Some(15)),
+            (s(130), Some(12)),
+            (s(200), Some(5)),
+        ];
+        assert_eq!(remote_typing(&input, &[], s(0), s(130)), Some(37));
+        // The typing until 115 went into a file.
+        assert_eq!(
+            remote_typing(&input, &[(s(80), s(115))], s(0), s(130)),
+            Some(12)
+        );
+        // Only what's after the prompt before it, and nothing after the prompt itself.
+        assert_eq!(remote_typing(&input, &[], s(110), s(130)), Some(17));
+        assert_eq!(remote_typing(&input, &[], s(0), s(120)), Some(30));
+        // Input long after another: it can only have been in the 20 seconds before it.
+        assert_eq!(remote_typing(&input, &[], s(140), s(178)), Some(0));
+        // One that wasn't measured near the prompt: nothing can be said.
+        let gap = [(s(100), Some(10)), (s(115), None)];
+        assert_eq!(remote_typing(&gap, &[], s(0), s(100)), None);
+        assert_eq!(remote_typing(&gap, &[], s(0), s(80)), Some(0));
     }
 
     #[test]

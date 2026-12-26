@@ -53,8 +53,10 @@ const MAX_RUN_TOKENS: u64 = 10_000_000_000;
 const MAX_LINES: u32 = 100_000_000;
 const MAX_TEXT_LEN: u32 = 10_000_000;
 const MAX_DURATION_MS: u64 = 7 * 24 * 3_600_000;
-/// A test's input is recorded every 15 seconds, give or take a sample.
-const MAX_TEST_INPUT_SECS: u32 = 60;
+/// Input, in a test or in an agent app, is recorded every 15 seconds, give or take a sample.
+const MAX_INPUT_SECS: u32 = 60;
+/// Typing before a prompt is looked for at most this far back.
+const MAX_PROMPT_INPUT_SECS: u32 = hindsight_core::attention::WRITING_LOOKBACK_SECS as u32;
 /// A hundred years: a program's file can carry any date, but not one that old.
 const MAX_BUILD_AGE_S: u64 = 100 * 366 * 86_400;
 /// Interrupts on one finished run. Stopping the agent ends its run, so a run is stopped at
@@ -94,8 +96,12 @@ fn check_numbers(e: &Event) -> Result<(), &'static str> {
     if lines.into_iter().flatten().any(|n| n > MAX_LINES) {
         return Err("a line or file count is out of range");
     }
-    if m.input_secs.is_some_and(|n| n > MAX_TEST_INPUT_SECS) {
-        return Err("a test can't have input in that many seconds");
+    let most = match e.kind {
+        EventKind::PromptSubmitted => MAX_PROMPT_INPUT_SECS,
+        _ => MAX_INPUT_SECS,
+    };
+    if m.input_secs.is_some_and(|n| n > most) {
+        return Err("there can't have been input in that many seconds");
     }
     if m.build_age_s.is_some_and(|n| n > MAX_BUILD_AGE_S) {
         return Err("build_age_s is out of range");
@@ -657,6 +663,18 @@ mod tests {
             }),
             numbers
         );
+        // No more typing than there was time for.
+        let measured = |kind, secs| {
+            move |e: &mut Event| {
+                e.kind = kind;
+                e.source = Source::Daemon;
+                e.meta.input_secs = Some(secs);
+            }
+        };
+        assert_eq!(reason(&measured(EventKind::PromptSubmitted, 600)), None);
+        assert_eq!(reason(&measured(EventKind::PromptSubmitted, 601)), numbers);
+        assert_eq!(reason(&measured(EventKind::UserActive, 15)), None);
+        assert_eq!(reason(&measured(EventKind::UserActive, 61)), numbers);
         // Deletions belong on an edit, and are some of its keystrokes.
         let edit = |e: &mut Event| {
             e.kind = EventKind::EditorActivity;

@@ -21,13 +21,14 @@ This is the shape of a prompt you sent to Claude Code. The prompt itself is nowh
   "project": "hindsight",
   "meta": {
     "text_len": 142,
+    "input_secs": 38,
     "content_hash": "9f3a…c41e",
     "session_hash": "b07d…52a9"
   }
 }
 ```
 
-`ts` is unix milliseconds. `text_len` is the prompt's length in characters. The two hashes are 64 hex characters each (shortened here). Claude Code can't tell Hindsight whether you typed or pasted a prompt, so `typed_permille` stays empty for it.
+`ts` is unix milliseconds. `text_len` is the prompt's length in characters, and `input_secs` is how many seconds you typed or dictated before sending it ([how that's measured](#how-long-you-typed)). The two hashes are 64 hex characters each (shortened here). Claude Code can't tell Hindsight whether you typed or pasted a prompt, so `typed_permille` stays empty for it.
 
 An edit in VS Code looks like this:
 
@@ -55,7 +56,7 @@ You changed 120 characters in `src/lib.rs`, and a quarter of them were typed by 
 
 ## The closed list of fields
 
-An event's `meta` is a closed struct. A field that isn't on this list is rejected when an event is read, so a buggy tool can't slip extra text in. Several fields are also fenced to certain kinds of event: tool outcomes and checks only on tool calls, what was tested only on tests, tokens and the model only on a finished run, branches only on commits and snapshots, your words only on Byte answers and notes. Your computer and the server both check that.
+An event's `meta` is a closed struct. A field that isn't on this list is rejected when an event is read, so a buggy tool can't slip extra text in. Several fields are also fenced to certain kinds of event: tool outcomes and checks only on tool calls, what was tested only on tests, seconds of input only on prompts, presence and tests, tokens and the model only on a finished run, branches only on commits and snapshots, your words only on Byte answers and notes. Your computer and the server both check that.
 
 | Field | What it holds | Found on |
 |---|---|---|
@@ -84,7 +85,8 @@ An event's `meta` is a closed struct. A field that isn't on this list is rejecte
 | `checkin_text` | What you wrote to Byte, 4,000 characters at most | Byte answers and notes only |
 | `evidence_hash` | A salted hash that commits to a snapshot's picture | Snapshots |
 | `test_kind` | `app`, `site` or `preview`: what you were testing | Tests |
-| `input_secs` | In how many seconds there was input since the test's last event. A count, never what the input was | Input in a test |
+| `input_secs` | On a prompt, how many seconds you typed or dictated before it. On presence, how many since the last such event. On a test, in how many seconds there was input since its last event. A count, never what you typed | Prompts, input in an agent app, input in a test |
+| `dictated_secs` | How many of those seconds you were dictating. Never what you said | Prompts and input in an agent app, if you dictated |
 | `build_age_s` | How many seconds before the test the program was built | The start of an app's test |
 | `code_hash` | Keyed hash of all the project's files together. It says whether two tests were of the same code, and nothing about the code | The start and end of a test |
 | `receipt` | The server's upload receipt | Receipt events, which carry nothing else |
@@ -108,7 +110,7 @@ The extension sends the file's path to the daemon so it can name the project and
 
 Each agent reaches Hindsight through its own hooks or log files. In every case the prompt, the files and the tool output are read for a length, a line count or a hash, and then dropped. Shell commands are read for [tests, builds and lints](#tests-builds-and-lints), and dropped too.
 
-**Claude Code.** On each prompt: its length and hash. On each tool call: the tool's name, how long it took, whether it failed, the file's path inside the project and a hash of it, the language, and how many lines it added and removed. A failed call's error message is never read. When a run finishes, the daemon reads the session's transcript for the model id, the token counts and how many characters of reply you were shown, and for whether you stopped the run. It keeps nothing else from the transcript.
+**Claude Code.** On each prompt: its length and hash. On each tool call: the tool's name, how long it took, whether it failed, the file's path inside the project and a hash of it, the language, and how many lines it added and removed. A failed call's error message is never read. When a run finishes, the daemon reads the session's transcript for the model id, the token counts and how many characters of reply you were shown, and for whether you stopped the run. On each prompt it also looks in the transcript for when the prompt went into Claude Code's queue, because one you send while Claude is busy only reaches the hook later. It keeps nothing else from the transcript.
 
 **OpenCode.** The plugin sends the same payloads as Claude Code, with the run's token counts added, since OpenCode keeps no transcript. For a shell command it sends the command, its folder and its exit code, never the output.
 
@@ -188,11 +190,21 @@ To work out who wrote the added lines, the daemon reads the commit's diff on you
 
 The daemon asks your operating system two questions every 5 seconds, and every second while you're using the computer: which app owns the focused window, and how long ago the last keyboard or mouse input was.
 
-If the focused app is on the list of agent apps (terminals, editors, and the Claude, OpenCode and Codex desktop apps) and you've given input recently, it records a `user_active` event, at most one every 15 seconds. It carries the app's name from the fixed list and nothing more. When you leave the agent app it records `focus_lost`. Input in any other app is ignored, and that app's name is thrown away without being stored (unless it's [an app of your own](#testing)). Input older than 20 seconds is never recorded, so time the daemon wasn't running leaves no trace.
+If the focused app is on the list of agent apps (terminals, editors, and the Claude, OpenCode and Codex desktop apps) and you've given input recently, it records a `user_active` event, at most one every 15 seconds. It carries the app's name from the fixed list and how many seconds you typed or dictated since the last one, and nothing more. When you leave the agent app it records `focus_lost`. Input in any other app is ignored, and that app's name is thrown away without being stored (unless it's [an app of your own](#testing)). Input older than 20 seconds is never recorded, so time the daemon wasn't running leaves no trace.
 
 Hindsight doesn't see which keys you pressed, the window's title or what's on your screen. Presence can't be turned off, because without it nobody's prompts would count. `HINDSIGHT_AGENT_APPS` (a comma-separated list of executable or app names) replaces the default list of apps. `hindsight-daemon presence` shows what it sees without recording any of it.
 
 On Linux, what presence can know depends on your desktop. Where it can't tell which app has focus, any input counts. Where it can't tell how long you've been idle, nothing is recorded.
+
+### How long you typed
+
+To know how long you spent [writing a prompt](/counting/hands-on#writing-a-prompt-counts), the daemon keeps asking every second until you've been idle for a minute, and asks one more thing: was that input the mouse? On Windows, and on Linux with X11, it looks at whether the pointer has moved since a second ago. On a Mac it also asks how long ago any key was pressed. No system tells it which key. On Wayland no program may ask where the pointer is, so any input in an agent app counts as typing. On Windows and X11, clicks and scrolling without moving the pointer look like typing too.
+
+Dictation gives no key presses while you speak, so the daemon also asks whether a microphone is in use. It never opens one and can't hear anything. Your computer already keeps track of this for its own microphone indicator: Windows notes which app is using it, a Mac lists what's keeping it awake, and Linux lists running sound devices. If a microphone turns on while an agent app is in front, you're dictating until it turns off. Which app or device it was is only compared from one second to the next in memory, and never stored or sent.
+
+The daemon keeps the times you typed or dictated in memory for 15 minutes and never writes them to disk. What's recorded is one number per prompt, `input_secs`, and `dictated_secs` if some of it was dictation. The same count goes on `user_active`, for prompts you type on this computer for an agent on another one.
+
+It's a count of seconds, not keys. If the daemon couldn't measure it, the field is left out, which isn't the same as 0. It's also left out until the server you sync with can take it.
 
 ### Testing
 

@@ -53,6 +53,7 @@ pub fn stored_rules(db: &Db) -> CreditRules {
         .unwrap_or(CreditRules {
             testing: false,
             previews: false,
+            typing: false,
             checks: false,
             ..CreditRules::default()
         })
@@ -94,6 +95,9 @@ pub async fn sync_once(
     // The minute loop, the recap and Sync now all sync; one at a time, so two never
     // upload the same batches over each other.
     let _one_at_a_time = SYNC_LOCK.lock().await;
+    if let Err(e) = crate::writing::fill(db) {
+        tracing::warn!("adding how long you typed failed: {e:#}");
+    }
     db.seal_pending().context("sealing batch")?;
 
     let Some(device) = Device::load(cfg) else {
@@ -278,21 +282,44 @@ pub async fn sync_extras(db: &Db, device: &Device, client: &reqwest::Client) -> 
     Ok(true)
 }
 
+/// Have the daemon running on this computer sync now. `None` if there's none, or one that isn't
+/// signed in.
+pub async fn through_daemon(cfg: &Config) -> Result<Option<crate::account::Synced>> {
+    let token = crate::config::load_or_create_token(cfg)?;
+    // Not by way of a proxy you may have set: it's this computer, and the token is only for it.
+    let sent = client_builder(StdDuration::from_secs(10 * 60))
+        .no_proxy()
+        .build()?
+        .post(format!("http://127.0.0.1:{}/v1/sync", cfg.port))
+        .bearer_auth(token)
+        .send()
+        .await;
+    match sent {
+        Err(e) if e.is_connect() => Ok(None),
+        Err(e) => Err(e).context("asking the running daemon to sync"),
+        Ok(resp) if resp.status() == reqwest::StatusCode::CONFLICT => Ok(None),
+        Ok(resp) => decode(resp, "sync").await.map(Some),
+    }
+}
+
 pub fn client() -> Result<reqwest::Client> {
     client_with_timeout(StdDuration::from_secs(60))
 }
 
 pub fn client_with_timeout(timeout: StdDuration) -> Result<reqwest::Client> {
+    Ok(client_builder(timeout).build()?)
+}
+
+fn client_builder(timeout: StdDuration) -> reqwest::ClientBuilder {
     let mut headers = reqwest::header::HeaderMap::new();
     headers.insert(
         hindsight_core::api::APP_VERSION_HEADER,
         reqwest::header::HeaderValue::from_static(env!("CARGO_PKG_VERSION")),
     );
-    Ok(reqwest::Client::builder()
+    reqwest::Client::builder()
         .timeout(timeout)
         .user_agent(concat!("hindsight-daemon/", env!("CARGO_PKG_VERSION")))
         .default_headers(headers)
-        .build()?)
 }
 
 /// Background loop: sync every [`SYNC_INTERVAL`], logging (not crashing) on failure.

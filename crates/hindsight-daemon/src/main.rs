@@ -48,6 +48,7 @@ mod testing;
 mod typing;
 mod wakatime;
 mod watchdog;
+mod writing;
 mod zed_agent;
 
 use std::io::Read;
@@ -168,6 +169,15 @@ fn real_main(cli: Cli) -> Result<()> {
             runtime()?.block_on(login::login(&cfg, server, !no_browser))
         }
         Command::Sync => runtime()?.block_on(async {
+            // The running daemon knows how long you typed before the prompts still to be
+            // uploaded, so it does it.
+            if let Some(done) = sync::through_daemon(&cfg).await? {
+                println!(
+                    "uploaded {} batches ({} events)",
+                    done.uploaded_batches, done.uploaded_events
+                );
+                return Ok(());
+            }
             let db = Db::open(&cfg.db_path())?;
             match sync::sync_once(&db, &cfg, &sync::client()?).await? {
                 Some(r) => println!(
@@ -245,6 +255,9 @@ fn runtime() -> Result<tokio::runtime::Runtime> {
 /// Agent runs started by the daemon itself (day summaries) set this, so their hooks
 /// record nothing and writing a summary never counts as you working.
 const SKIP_EMIT_ENV: &str = "HINDSIGHT_SKIP_EMIT";
+
+/// Every prompt passes through Claude Code's queue. One that left it sooner didn't wait.
+const WAITED: chrono::Duration = chrono::Duration::seconds(2);
 
 fn emit(source: &str) -> Result<()> {
     if std::env::var_os(SKIP_EMIT_ENV).is_some() {
@@ -467,6 +480,23 @@ fn emit(source: &str) -> Result<()> {
             }
         }
         _ => {}
+    }
+    // A prompt you sent while Claude Code was busy waited in its queue until now.
+    if let (Source::ClaudeCode, true, Some(path), Some(s)) = (
+        &source,
+        events.iter().any(|e| e.kind == EventKind::PromptSubmitted),
+        input.transcript_path.as_deref(),
+        session_hash.as_deref(),
+    ) {
+        let key = format!("queued_prompt:{s}");
+        let prompt = input.prompt.as_deref().unwrap_or_default();
+        let sent = hook::queued_at(std::path::Path::new(path), prompt, now, db.kv_get_ms(&key)?);
+        if let Ok(Some(at)) = sent {
+            db.kv_set_ms(&key, at)?;
+            if now - at >= WAITED {
+                hook::date_prompt(&mut events, at);
+            }
+        }
     }
     for event in &events {
         db.insert_event(event)?;
@@ -731,6 +761,7 @@ async fn run(cfg: Config) -> Result<()> {
         .await?;
 
     // Seal whatever is pending so the chain head is current at shutdown.
+    let _ = writing::fill(&db);
     let _ = db.seal_pending();
     tracing::info!("shut down");
     Ok(())

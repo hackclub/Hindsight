@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use anyhow::{anyhow, Context, Result};
 use chrono::{DateTime, Utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::config::{Config, Device};
 use crate::db::Db;
@@ -60,7 +60,7 @@ pub struct SignedOut {
     pub pending_events: u64,
 }
 
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct Synced {
     pub uploaded_events: u32,
     pub uploaded_batches: u32,
