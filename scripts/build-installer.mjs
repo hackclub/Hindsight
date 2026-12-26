@@ -22,134 +22,179 @@
 //
 // Needs Rust, Node 22.17+, a JDK (17 or newer) and, on Linux, Tauri's system libraries (see .github/workflows/ci.yml).
 
-import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { spawnSync } from "node:child_process";
+import {
+    copyFileSync,
+    existsSync,
+    mkdirSync,
+    readFileSync,
+    renameSync,
+    writeFileSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 // Windows: a lowercase drive letter (`c:\`, as the VS Code terminal gives it) makes Node load
 // SvelteKit twice, and two builds then overwrite each other's output: the page expects one
 // build's scripts and gets the other's, and the dashboard stays white. Always use `C:\`.
-const root = join(dirname(fileURLToPath(import.meta.url)), '..').replace(/^[a-z](?=:)/, (d) =>
-  d.toUpperCase()
+const root = join(dirname(fileURLToPath(import.meta.url)), "..").replace(
+    /^[a-z](?=:)/,
+    (d) => d.toUpperCase(),
 );
-const desktop = join(root, 'apps', 'desktop');
-const vscode = join(root, 'adapters', 'vscode');
-const binaries = join(desktop, 'src-tauri', 'binaries');
-const windows = process.platform === 'win32';
-const exe = windows ? '.exe' : '';
+const desktop = join(root, "apps", "desktop");
+const vscode = join(root, "adapters", "vscode");
+const binaries = join(desktop, "src-tauri", "binaries");
+const windows = process.platform === "win32";
+const exe = windows ? ".exe" : "";
 
 /** The hosted server new sign-ins go to; `--server <url>` picks another. */
-const SERVER = 'https://hindsight.hackclub.com';
+const SERVER = "https://hindsight.hackclub.com";
 
 /** The version used to package the extension before; `npx` fetches it once. */
-const VSCE = '@vscode/vsce@3.2.1';
+const VSCE = "@vscode/vsce@3.2.1";
 
 // Linux: an AppImage runs on any distribution. It mounts at a new temporary path each time,
 // so the app runs a copy of its daemon from the data directory (supervisor.rs), keeping the
 // tool hooks valid. `--bundles deb` or `--bundles rpm` still build a package.
-const defaultBundles = { win32: 'nsis', darwin: 'app,dmg', linux: 'appimage' }[process.platform];
+const defaultBundles = { win32: "nsis", darwin: "app,dmg", linux: "appimage" }[
+    process.platform
+];
 
 function quote(arg) {
-  return /[\s"]/.test(arg) ? `"${arg.replace(/"/g, '\\"')}"` : arg;
+    return /[\s"]/.test(arg) ? `"${arg.replace(/"/g, '\\"')}"` : arg;
 }
 
 /** Run a command, inheriting the terminal; stop on failure. `npm` and `npx` are `.cmd`
  *  scripts on Windows, which only start through a shell. */
 function run(cmd, args, cwd = root, capture = false) {
-  const line = [cmd, ...args].map(quote).join(' ');
-  if (!capture) console.log(`\n> ${line}  (in ${cwd})`);
-  const r = spawnSync(line, {
-    cwd,
-    shell: true,
-    stdio: capture ? ['ignore', 'pipe', 'inherit'] : 'inherit',
-    encoding: 'utf8'
-  });
-  if (r.status !== 0) {
-    console.error(`\n${line} failed (exit ${r.status ?? r.signal})`);
-    process.exit(1);
-  }
-  return r.stdout;
+    const line = [cmd, ...args].map(quote).join(" ");
+    if (!capture) console.log(`\n> ${line}  (in ${cwd})`);
+    const r = spawnSync(line, {
+        cwd,
+        shell: true,
+        stdio: capture ? ["ignore", "pipe", "inherit"] : "inherit",
+        encoding: "utf8",
+    });
+    if (r.status !== 0) {
+        console.error(`\n${line} failed (exit ${r.status ?? r.signal})`);
+        process.exit(1);
+    }
+    return r.stdout;
 }
 
-const host = /^host: (.+)$/m.exec(run('rustc', ['-vV'], root, true))?.[1]?.trim();
+const host = /^host: (.+)$/m
+    .exec(run("rustc", ["-vV"], root, true))?.[1]
+    ?.trim();
 if (!host) {
-  console.error('could not read the target triple from `rustc -vV`');
-  process.exit(1);
+    console.error("could not read the target triple from `rustc -vV`");
+    process.exit(1);
 }
 mkdirSync(binaries, { recursive: true });
 
 // `--server <url>` is ours; everything else goes to `tauri build`.
 const args = process.argv.slice(2);
-const at = args.indexOf('--server');
-const server = (at >= 0 ? args.splice(at, 2)[1] : SERVER)?.replace(/\/+$/, '');
+const at = args.indexOf("--server");
+const server = (at >= 0 ? args.splice(at, 2)[1] : SERVER)?.replace(/\/+$/, "");
 if (!server || !/^https?:\/\//.test(server)) {
-  console.error('--server needs a URL, like https://hindsight.example.com');
-  process.exit(1);
+    console.error("--server needs a URL, like https://hindsight.example.com");
+    process.exit(1);
 }
 
 // 1. The daemon, named the way Tauri's `externalBin` expects: hindsight-daemon-<triple>. It
 // reads the server at compile time (`config.rs`), and cargo rebuilds when that changes.
 process.env.HINDSIGHT_DEFAULT_SERVER_URL = server;
 console.log(`\nNew sign-ins go to ${server}`);
-run('cargo', ['build', '-p', 'hindsight-daemon', '--release', '--locked']);
+run("cargo", ["build", "-p", "hindsight-daemon", "--release", "--locked"]);
 copyFileSync(
-  join(root, 'target', 'release', `hindsight-daemon${exe}`),
-  join(binaries, `hindsight-daemon-${host}${exe}`)
+    join(root, "target", "release", `hindsight-daemon${exe}`),
+    join(binaries, `hindsight-daemon-${host}${exe}`),
 );
 
 // 2. The VS Code extension and the JetBrains plugin, installed by `hindsight-daemon connect`.
-run('npm', ['ci'], vscode);
-run('npm', ['run', 'compile'], vscode);
+run("npm", ["ci"], vscode);
+run("npm", ["run", "compile"], vscode);
 run(
-  'npx',
-  ['--yes', VSCE, 'package', '--skip-license', '--out', join('..', '..', 'apps', 'desktop', 'src-tauri', 'binaries', 'hindsight-vscode.vsix')],
-  vscode
+    "npx",
+    [
+        "--yes",
+        VSCE,
+        "package",
+        "--skip-license",
+        "--out",
+        join(
+            "..",
+            "..",
+            "apps",
+            "desktop",
+            "src-tauri",
+            "binaries",
+            "hindsight-vscode.vsix",
+        ),
+    ],
+    vscode,
 );
 
-const jetbrains = join(root, 'adapters', 'jetbrains');
-run('node', ['build.mjs'], jetbrains);
-copyFileSync(join(jetbrains, 'build', 'hindsight.jar'), join(binaries, 'hindsight-jetbrains.jar'));
+const jetbrains = join(root, "adapters", "jetbrains");
+run("node", ["build.mjs"], jetbrains);
+copyFileSync(
+    join(jetbrains, "build", "hindsight.jar"),
+    join(binaries, "hindsight-jetbrains.jar"),
+);
 
 // 3. The app and its installer. `tauri build` builds the frontend itself.
-if (!existsSync(join(desktop, 'node_modules'))) run('npm', ['ci'], desktop);
+if (!existsSync(join(desktop, "node_modules"))) run("npm", ["ci"], desktop);
 const extra = args;
-const bundles = extra.includes('--bundles') || extra.includes('-b') ? [] : ['--bundles', defaultBundles];
-const configs = ['--config', join('src-tauri', 'tauri.installer.conf.json')];
+const bundles =
+    extra.includes("--bundles") || extra.includes("-b")
+        ? []
+        : ["--bundles", defaultBundles];
+const configs = ["--config", join("src-tauri", "tauri.installer.conf.json")];
 const signed = Boolean(process.env.TAURI_SIGNING_PRIVATE_KEY);
 if (signed) {
-  const updater = join(binaries, 'updater.conf.json');
-  writeFileSync(updater, JSON.stringify({ bundle: { createUpdaterArtifacts: true } }));
-  configs.push('--config', updater);
-  console.log('\nSigning the update files (TAURI_SIGNING_PRIVATE_KEY is set)');
+    const updater = join(binaries, "updater.conf.json");
+    writeFileSync(
+        updater,
+        JSON.stringify({ bundle: { createUpdaterArtifacts: true } }),
+    );
+    configs.push("--config", updater);
+    console.log(
+        "\nSigning the update files (TAURI_SIGNING_PRIVATE_KEY is set)",
+    );
 }
-run('npx', ['tauri', 'build', ...configs, ...bundles, ...extra], desktop);
+run("npx", ["tauri", "build", ...configs, ...bundles, ...extra], desktop);
 
 // macOS names its update Hindsight.app.tar.gz on both processors; name it like the .dmg, so
 // the Apple Silicon and Intel ones can sit side by side in a release.
-const macos = join(root, 'target', 'release', 'bundle', 'macos');
-if (signed && existsSync(join(macos, 'Hindsight.app.tar.gz'))) {
-  const { version } = JSON.parse(readFileSync(join(desktop, 'src-tauri', 'tauri.conf.json'), 'utf8'));
-  const arch = { arm64: 'aarch64', x64: 'x64' }[process.arch] ?? process.arch;
-  for (const ext of ['', '.sig']) {
-    renameSync(join(macos, `Hindsight.app.tar.gz${ext}`), join(macos, `Hindsight_${version}_${arch}.app.tar.gz${ext}`));
-  }
+const macos = join(root, "target", "release", "bundle", "macos");
+if (signed && existsSync(join(macos, "Hindsight.app.tar.gz"))) {
+    const { version } = JSON.parse(
+        readFileSync(join(desktop, "src-tauri", "tauri.conf.json"), "utf8"),
+    );
+    const arch = { arm64: "aarch64", x64: "x64" }[process.arch] ?? process.arch;
+    for (const ext of ["", ".sig"]) {
+        renameSync(
+            join(macos, `Hindsight.app.tar.gz${ext}`),
+            join(macos, `Hindsight_${version}_${arch}.app.tar.gz${ext}`),
+        );
+    }
 }
 
 // The page and its scripts must come from the same frontend build (see `root` above), or
 // the installed app shows a blank window. Script names carry a hash of their content, so a
 // page from another build asks for files that are not there.
-const build = join(desktop, 'build');
-const page = readFileSync(join(build, 'index.html'), 'utf8');
+const build = join(desktop, "build");
+const page = readFileSync(join(build, "index.html"), "utf8");
 const scripts = page.match(/_app\/immutable\/[^"']+\.js/g) ?? [];
 const missing = scripts.filter((f) => !existsSync(join(build, f)));
 if (!scripts.length || missing.length) {
-  console.error(
-    `\nThe dashboard build is inconsistent (${missing.length} of ${scripts.length} scripts missing): ` +
-      'the installed app would show a blank window. Run this script again from a path that ' +
-      'starts with an uppercase drive letter.'
-  );
-  process.exit(1);
+    console.error(
+        `\nThe dashboard build is inconsistent (${missing.length} of ${scripts.length} scripts missing): ` +
+            "the installed app would show a blank window. Run this script again from a path that " +
+            "starts with an uppercase drive letter.",
+    );
+    process.exit(1);
 }
 
-console.log(`\nDone. The installer is in ${join(root, 'target', 'release', 'bundle')}`);
+console.log(
+    `\nDone. The installer is in ${join(root, "target", "release", "bundle")}`,
+);
