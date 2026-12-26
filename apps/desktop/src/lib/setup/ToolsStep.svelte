@@ -86,10 +86,6 @@
     else say('happy', 'All connected! Every prompt you send from now on shows up on your timeline. Go on, throw one.');
   });
 
-  function poke(t: Tile) {
-    if (settled) say('happy', t.line);
-  }
-
   function receive(r: ToolSetup) {
     // Asked again about one that's connected: it stays that way unless the answer says otherwise.
     if (r.state === 'connecting' && results[r.tool] && results[r.tool].state !== 'failed') return;
@@ -178,7 +174,7 @@
     {/if}
 
     <div class="stage">
-      <ToolHeap tiles={found} bind:lit onpoke={poke} />
+      <ToolHeap tiles={found} bind:lit />
       {#if none}
         <div class="works">
           <span class="st-hint arrive">Works with</span>

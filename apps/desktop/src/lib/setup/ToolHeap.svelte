@@ -5,7 +5,7 @@
 
   /** The apps found so far. Each drops in as it's added, grey while it connects, and gets its
    * colour and mark once it has landed and is known to be connected. */
-  let { tiles, lit = $bindable([]), onpoke }: { tiles: Tile[]; lit?: string[]; onpoke: (t: Tile) => void } = $props();
+  let { tiles, lit = $bindable([]) }: { tiles: Tile[]; lit?: string[] } = $props();
 
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -183,7 +183,6 @@
     if (e.detail && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) return;
     const b = bodies.get(t.id);
     if (b) hop(b, 720);
-    onpoke(t);
   }
 
   function hover(t: Tile | null): void {
