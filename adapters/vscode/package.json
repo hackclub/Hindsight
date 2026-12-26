@@ -18,7 +18,6 @@
   "keywords": [
     "time tracking",
     "hack club",
-    "wakatime",
     "claude code"
   ],
   "main": "./out/src/extension.js",

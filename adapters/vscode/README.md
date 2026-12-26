@@ -50,8 +50,7 @@ mistaken for you. A held-down key counts 3 times, not 30 times a second.
   commits are yours. Only that count is uploaded. Everything else is counts.
 - **The file path goes to the daemon, which never stores it.** It works out the project
   (the git repo's folder name, or the workspace folder's) and the language from it, and
-  stores only a keyed hash of the path. Nothing leaves your computer that a WakaTime
-  heartbeat wouldn't carry; less, in fact.
+  stores only a keyed hash of the path.
 - **A file you read goes to the daemon only to check it against the agent's edits.** The
   daemon remembers, for a day, a keyed hash of each file an agent edited, and forgets it
   once you've reviewed it. A file no agent touched leaves no trace.

@@ -104,7 +104,7 @@ The VS Code extension (also in the editors built on VS Code), the Zed language s
 
 Reading a file nobody edited records nothing. When an agent edits a file, the daemon remembers a hash of the path and the time for 24 hours, only on your computer, so that your next read of that file can count as a review of that edit.
 
-The extension sends the file's path to the daemon so it can name the project and the language. The daemon keeps a hash of it and the part inside the project (`src/lib.rs`), and throws the rest away. The extension also sends the lines you typed, which the daemon hashes with your key and drops (see [Only on your computer](#only-on-your-computer)). If you point a WakaTime or Hackatime plugin at the daemon, its file path is only hashed, and a browser plugin's heartbeats are dropped.
+The extension sends the file's path to the daemon so it can name the project and the language. The daemon keeps a hash of it and the part inside the project (`src/lib.rs`), and throws the rest away. The extension also sends the lines you typed, which the daemon hashes with your key and drops (see [Only on your computer](#only-on-your-computer)).
 
 ## Agents
 

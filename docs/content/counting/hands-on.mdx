@@ -24,7 +24,7 @@ The last one is called presence, and it's different from the rest. The others ar
 
 Every sign except presence needs presence near it: keyboard or mouse input in an app where you work with your agent, within 25 seconds before or after. Sending a prompt, typing in your editor, scrolling a diff, writing to Byte and typing `git commit` all come with a key or a click, so you won't notice this rule while you work.
 
-Without someone there, nothing counts. A script that types into your agent's session, posts editor heartbeats to the daemon or makes commits in a loop while nobody's at the computer earns nothing. It doesn't open a window of its own either. The input has to come from presence itself. An editor plugin saying the cursor moved doesn't count, because any program on your computer could say that.
+Without someone there, nothing counts. A script that types into your agent's session, posts edits to the daemon or makes commits in a loop while nobody's at the computer earns nothing. It doesn't open a window of its own either. The input has to come from presence itself. An editor plugin saying the cursor moved doesn't count, because any program on your computer could say that.
 
 The input can be on another of your computers. If you drive an agent on your desktop from your laptop (over SSH, or with [T3 Code](/tools/t3-code)), the desktop records the prompt and the laptop records your typing, and the prompt counts as typed on the laptop. How long it took to write is measured on the laptop too. Both computers need Hindsight, signed in to the same account.
 
@@ -44,7 +44,7 @@ The 35 seconds is the default. The server sets it, and a self-hosted server can 
 
 ## Where presence is recorded
 
-Presence counts in terminals, editors and the desktop apps for Claude, Codex and OpenCode. That covers Windows Terminal, iTerm2, GNOME Terminal and the rest, VS Code, Cursor, Zed, Windsurf, Devin, Antigravity, Sublime Text, Neovim, Vim, the JetBrains IDEs and Android Studio. Hindsight's own windows count too, so answering Byte isn't leaving.
+Presence counts in terminals, editors and the desktop apps for Claude, Codex, OpenCode and T3 Code. That covers Windows Terminal, iTerm2, GNOME Terminal and the rest, VS Code, Cursor, Zed, Windsurf, Devin, Antigravity, Sublime Text, Neovim, Vim, the JetBrains IDEs and Android Studio. Hindsight's own windows count too, so answering Byte isn't leaving.
 
 Input in any other app doesn't count, and the name of that app is thrown away. Your own app, game or local site is different: input there is [testing time](/counting/testing), also in a preview tab of your editor. Hindsight never records which keys you pressed or what's on your screen, only that there was input, and which of those known apps it was in.
 
@@ -117,12 +117,6 @@ A git `post-commit` hook records each commit. Your own commits count as a contri
 Commits replayed by a rebase don't count either. Each one was recorded when it was first made.
 
 The hook fires the moment the commit is made, right after you press Enter on `git commit` or click your editor's commit button, so the commit has your input next to it. A commit made while nobody's at the computer, by a script or a scheduled job, doesn't count. The same goes for one made in a git app that isn't on the [presence list](#where-presence-is-recorded), unless you add that app.
-
-## Editors without the extension
-
-An editor with a WakaTime-compatible plugin can point at the daemon too. A save, or lines you changed, counts as an edit. Opening a file or moving the cursor is presence only, so clicking through files doesn't earn anything. Heartbeats for AI-written code are dropped. These plugins can't say how much you typed, so an edit from one reaches the full 5 minutes.
-
-A heartbeat only counts with [input near it](#someone-has-to-be-at-the-keyboard), so the editor has to be on the [presence list](#where-presence-is-recorded). If yours isn't, add it with `HINDSIGHT_AGENT_APPS`, or its edits won't count.
 
 ## What about the time between?
 

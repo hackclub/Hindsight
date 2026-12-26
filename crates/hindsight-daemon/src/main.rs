@@ -48,7 +48,6 @@ mod site;
 mod sync;
 mod testing;
 mod typing;
-mod wakatime;
 mod watchdog;
 mod writing;
 mod zed_agent;
