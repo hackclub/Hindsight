@@ -41,6 +41,8 @@ const TABLE: &[(&str, &[&str])] = &[
         "Antigravity",
         &["antigravity ide", "antigravity-ide", "antigravity"],
     ),
+    // Windsurf's new name. Its window is `Devin.exe`, its `env.appName` "Devin".
+    ("Devin", &["devin", "devin-desktop"]),
     ("Windsurf", &["windsurf"]),
     ("Zed", &["zed", "zed-editor", "zed editor"]),
     ("Sublime Text", &["sublime_text", "sublime text"]),
@@ -73,6 +75,31 @@ const TABLE: &[(&str, &[&str])] = &[
     ),
     ("GoLand", &["goland", "goland64", "jetbrains-goland"]),
     ("CLion", &["clion", "clion64", "jetbrains-clion"]),
+    (
+        "PhpStorm",
+        &["phpstorm", "phpstorm64", "jetbrains-phpstorm"],
+    ),
+    (
+        "RubyMine",
+        &["rubymine", "rubymine64", "jetbrains-rubymine"],
+    ),
+    (
+        "Rider",
+        &["rider", "rider64", "jetbrains-rider", "jetbrains rider"],
+    ),
+    (
+        "Android Studio",
+        &[
+            "android studio",
+            "studio64",
+            "jetbrains-studio",
+            "android-studio",
+        ],
+    ),
+    // Usually in a terminal, whose window is what presence sees; these are their own windows
+    // and the names their plugins give.
+    ("Neovim", &["neovim", "nvim", "nvim-qt", "neovide"]),
+    ("Vim", &["vim", "gvim", "macvim"]),
     (
         TERMINAL,
         &[

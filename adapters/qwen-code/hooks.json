@@ -1,0 +1,19 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      { "hooks": [{ "name": "hindsight", "type": "command", "command": "hindsight-daemon", "args": ["emit", "--source", "qwen-code"], "timeout": 10 }] }
+    ],
+    "PostToolUse": [
+      { "matcher": "*", "hooks": [{ "name": "hindsight", "type": "command", "command": "hindsight-daemon", "args": ["emit", "--source", "qwen-code"], "timeout": 5 }] }
+    ],
+    "PostToolUseFailure": [
+      { "matcher": "*", "hooks": [{ "name": "hindsight", "type": "command", "command": "hindsight-daemon", "args": ["emit", "--source", "qwen-code"], "timeout": 5 }] }
+    ],
+    "Stop": [
+      { "hooks": [{ "name": "hindsight", "type": "command", "command": "hindsight-daemon", "args": ["emit", "--source", "qwen-code"], "timeout": 5 }] }
+    ],
+    "StopFailure": [
+      { "hooks": [{ "name": "hindsight", "type": "command", "command": "hindsight-daemon", "args": ["emit", "--source", "qwen-code"], "timeout": 5 }] }
+    ]
+  }
+}

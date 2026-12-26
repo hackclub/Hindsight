@@ -854,7 +854,7 @@ struct ToolSetup {
 }
 
 /// The tools `connect` prints, longest first so `Cursor agent` isn't read as `Cursor`.
-const CONNECT_TOOLS: [&str; 11] = [
+const CONNECT_TOOLS: [&str; 23] = [
     "Copilot",
     "Antigravity agent",
     "Cursor agent",
@@ -866,6 +866,18 @@ const CONNECT_TOOLS: [&str; 11] = [
     "Cursor",
     "Codex",
     "Zed",
+    "Devin",
+    "Windsurf",
+    "VSCodium",
+    "Pi",
+    "Cline",
+    "Kilo Code",
+    "Neovim",
+    "Vim",
+    "Sublime Text",
+    "Qwen Code",
+    "Kimi Code",
+    "JetBrains IDEs",
 ];
 
 /// `connect` prints `{tool:<17} {outcome}` per tool (`report` in the daemon's connect.rs).
@@ -901,14 +913,10 @@ fn parse_connect(out: &str) -> Vec<ToolSetup> {
 /// development build on a computer without the app installed.
 #[tauri::command]
 async fn connect_tools(app: AppHandle) -> Result<Option<Vec<ToolSetup>>, String> {
-    let vsix = app
-        .path()
-        .resource_dir()
-        .ok()
-        .map(|d| d.join("hindsight-vscode.vsix"));
+    let resources = app.path().resource_dir().ok();
     let handle = app.clone();
     let out = tauri::async_runtime::spawn_blocking(move || {
-        handle.state::<AppState>().supervisor.connect_now(vsix)
+        handle.state::<AppState>().supervisor.connect_now(resources)
     })
     .await
     .map_err(|e| e.to_string())??;
@@ -1348,12 +1356,8 @@ pub fn run() {
             if let Err(e) = state.supervisor.ensure_running() {
                 eprintln!("hindsight-desktop: {e}");
             }
-            let vsix = app
-                .path()
-                .resource_dir()
-                .ok()
-                .map(|d| d.join("hindsight-vscode.vsix"));
-            state.supervisor.connect_tools(vsix);
+            let resources = app.path().resource_dir().ok();
+            state.supervisor.connect_tools(resources);
             build_tray(app.handle())?;
             spawn_poller(app.handle().clone());
             tauri::async_runtime::spawn(restart_old_daemon(app.handle().clone()));
@@ -1405,6 +1409,9 @@ mod tests {
             "Antigravity agent failed: permission denied",
             "Gemini CLI        already connected",
             r"Copilot           connected: hooks added to C:\Users\x\.copilot\hooks\hindsight.json",
+            "Pi                already connected",
+            "Kilo Code         not installed",
+            "JetBrains IDEs    skipped: close the IDE to update the plugin",
             "something else",
         ]
         .join("\n");
@@ -1423,6 +1430,9 @@ mod tests {
                 ("Antigravity agent", "failed"),
                 ("Gemini CLI", "connected"),
                 ("Copilot", "connected"),
+                ("Pi", "connected"),
+                ("Kilo Code", "missing"),
+                ("JetBrains IDEs", "skipped"),
             ]
         );
         assert_eq!(got[6].detail.as_deref(), Some("permission denied"));

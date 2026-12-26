@@ -38,8 +38,21 @@ pub const GEMINI_CLI: &str = "gemini-cli";
 /// [`Source::Editor`].
 pub const COPILOT: &str = "copilot";
 
+/// The name the events of Pi (pi.dev's coding agent) carry in [`Source::Other`].
+pub const PI: &str = "pi";
+/// The name Qwen Code's events carry in [`Source::Other`]. It began as a fork of Gemini CLI,
+/// with its own folder and hooks.
+pub const QWEN_CODE: &str = "qwen-code";
+/// The name Kimi Code's events carry in [`Source::Other`].
+pub const KIMI_CODE: &str = "kimi-code";
+/// The name the events of Cline (its CLI and desktop app) carry in [`Source::Other`].
+pub const CLINE: &str = "cline";
+/// The name Kilo Code's events carry in [`Source::Other`]: its CLI, and the editor extension,
+/// which runs the same agent.
+pub const KILO_CODE: &str = "kilo-code";
+
 /// The agents that travel as [`Source::Other`].
-const OTHER_AGENTS: [&str; 7] = [
+const OTHER_AGENTS: [&str; 12] = [
     OPENCODE,
     ZED_AGENT,
     CODEX,
@@ -47,6 +60,11 @@ const OTHER_AGENTS: [&str; 7] = [
     ANTIGRAVITY_AGENT,
     COPILOT,
     GEMINI_CLI,
+    PI,
+    QWEN_CODE,
+    KIMI_CODE,
+    CLINE,
+    KILO_CODE,
 ];
 
 /// What produced the event.
@@ -75,6 +93,11 @@ impl Source {
             "antigravity-agent" => Source::antigravity_agent(),
             "gemini-cli" => Source::gemini_cli(),
             "copilot" => Source::copilot(),
+            "pi" => Source::pi(),
+            "qwen-code" => Source::qwen_code(),
+            "kimi-code" => Source::kimi_code(),
+            "cline" => Source::cline(),
+            "kilo-code" => Source::kilo_code(),
             "editor" => Source::Editor,
             "desktop" => Source::Desktop,
             "daemon" => Source::Daemon,
@@ -118,6 +141,31 @@ impl Source {
     /// GitHub Copilot's agent. Like OpenCode, it travels as `Other`.
     pub fn copilot() -> Source {
         Source::Other(COPILOT.into())
+    }
+
+    /// Pi. Like OpenCode, it travels as `Other`.
+    pub fn pi() -> Source {
+        Source::Other(PI.into())
+    }
+
+    /// Qwen Code. Like OpenCode, it travels as `Other`.
+    pub fn qwen_code() -> Source {
+        Source::Other(QWEN_CODE.into())
+    }
+
+    /// Kimi Code. Like OpenCode, it travels as `Other`.
+    pub fn kimi_code() -> Source {
+        Source::Other(KIMI_CODE.into())
+    }
+
+    /// Cline. Like OpenCode, it travels as `Other`.
+    pub fn cline() -> Source {
+        Source::Other(CLINE.into())
+    }
+
+    /// Kilo Code. Like OpenCode, it travels as `Other`.
+    pub fn kilo_code() -> Source {
+        Source::Other(KILO_CODE.into())
     }
 
     /// A coding agent: a source whose runs, tool calls and commits are the agent's own work.
@@ -933,10 +981,20 @@ mod tests {
             Source::antigravity_agent(),
             Source::gemini_cli(),
             Source::copilot(),
+            Source::pi(),
+            Source::qwen_code(),
+            Source::kimi_code(),
+            Source::cline(),
+            Source::kilo_code(),
         ] {
             assert!(agent.is_agent());
         }
         assert_eq!(Source::parse("Copilot"), Source::copilot());
+        assert_eq!(Source::parse("pi"), Source::pi());
+        assert_eq!(Source::parse("qwen_code"), Source::qwen_code());
+        assert_eq!(Source::parse("Kimi-Code"), Source::kimi_code());
+        assert_eq!(Source::parse("cline"), Source::cline());
+        assert_eq!(Source::parse("kilo_code"), Source::kilo_code());
         // An editor reporting from Copilot's own window isn't the agent.
         assert!(!Source::parse("copilot-chat").is_agent());
         // Typing in Cursor comes from the editor extension: it's you, not the agent.

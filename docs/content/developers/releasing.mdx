@@ -86,11 +86,11 @@ You don't need a tag to try the installer. Run the Build workflow from the Actio
 node scripts/build-installer.mjs
 ```
 
-It needs Rust, Node 22.17 or newer and, on Linux, the same system libraries as [running locally](/developers/run-locally). The script:
+It needs Rust, Node 22.17 or newer, a JDK (17 or newer) and, on Linux, the same system libraries as [running locally](/developers/run-locally). The script:
 
 1. Builds the daemon in release mode with `cargo build -p hindsight-daemon --release --locked`, and copies it to `apps/desktop/src-tauri/binaries/hindsight-daemon-<target triple>`, where Tauri expects an external binary.
-2. Installs and compiles the VS Code extension and packages it with `@vscode/vsce` as `hindsight-vscode.vsix`, which `hindsight-daemon connect` later installs into VS Code and Cursor.
-3. Runs `tauri build` with `tauri.installer.conf.json`, which adds the daemon and the extension to the bundle.
+2. Installs and compiles the VS Code extension and packages it with `@vscode/vsce` as `hindsight-vscode.vsix`, which `hindsight-daemon connect` later installs into VS Code and the editors built on it. Then compiles the JetBrains plugin with `adapters/jetbrains/build.mjs`, as `hindsight-jetbrains.jar`.
+3. Runs `tauri build` with `tauri.installer.conf.json`, which adds the daemon and both plugins to the bundle.
 4. Checks the built frontend. If the page and its scripts come from different builds, it stops, because that installer would open a blank window.
 
 The default bundle per system is `nsis` on Windows, `app,dmg` on macOS and `appimage` on Linux. Extra arguments go to `tauri build`, so `--bundles msi` works.

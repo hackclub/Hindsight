@@ -17,7 +17,7 @@
 //! * **Headless runs.** `gemini -p "..."` runs the same hooks, and nothing in the payload or
 //!   the hook's environment says so. The process that runs the hook has the answer in its
 //!   command line, so the first prompt of a session looks for `-p` / `--prompt` on the
-//!   `gemini` process above it ([`launch_is_headless`]), and the verdict is kept for the
+//!   `gemini` process above it ([`session_is_headless`]), and the verdict is kept for the
 //!   session. A headless run's prompts come from a script, so they start runs but aren't
 //!   prompts. A prompt piped in on stdin (`echo hi | gemini`) leaves no trace in the command
 //!   line, and counts as typed.
@@ -50,7 +50,7 @@ const MAX_CHAT_READ: u64 = 64 * 1024 * 1024;
 /// Most bytes read for a chat file's first line (its metadata).
 const MAX_FIRST_LINE: u64 = 1024 * 1024;
 
-/// How long the process lookup for [`launch_is_headless`] may take (Windows and macOS run a
+/// How long the process lookup for [`session_is_headless`] may take (Windows and macOS run a
 /// program for it). The hook must never hold Gemini CLI up for long.
 #[cfg(any(windows, target_os = "macos"))]
 const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(4);
@@ -115,7 +115,8 @@ pub fn translate(v: &Value) -> HookInput {
     }
 }
 
-fn payload_time(v: &Value) -> Option<DateTime<Utc>> {
+/// A record's `timestamp`. Qwen Code writes them the same way.
+pub(crate) fn payload_time(v: &Value) -> Option<DateTime<Utc>> {
     v.get("timestamp")
         .and_then(Value::as_str)
         .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
@@ -173,8 +174,13 @@ pub fn annotate(
         }
         Some("BeforeAgent") => {
             // A subagent's prompt is the agent's own, and costs no process lookup to see.
-            input.headless =
-                transcript.is_some_and(is_subagent) || is_headless_session(db, &session)?;
+            input.headless = transcript.is_some_and(is_subagent)
+                || session_is_headless(
+                    db,
+                    &format!("gemini_headless:{session}"),
+                    "gemini",
+                    args_are_headless,
+                )?;
         }
         Some("AfterAgent") => {
             // A tool call that never finished (you stopped it) leaves its start behind.
@@ -202,52 +208,78 @@ pub fn annotate(
     Ok(())
 }
 
-/// Whether this session was started headless: looked up once, on its first prompt, and kept.
-/// A lookup that finds nothing counts as attended.
-fn is_headless_session(db: &Db, session: &str) -> Result<bool> {
-    let key = format!("gemini_headless:{session}");
-    if let Some(known) = db.kv_get(&key)? {
-        return Ok(known == "1");
-    }
-    let headless = launch_is_headless().unwrap_or(false);
-    db.kv_set(&key, if headless { "1" } else { "0" })?;
+/// Whether a session of the agent called `name` was started headless, as `headless` judges
+/// its command line (what comes after the program): looked up on the session's first prompt,
+/// and kept under `key`. A headless session is looked up again at each prompt, because you can
+/// resume one and type into it. A lookup that finds nothing keeps the last answer, or counts
+/// as attended. Qwen Code and Kimi Code use it too.
+pub(crate) fn session_is_headless(
+    db: &Db,
+    key: &str,
+    name: &str,
+    headless: impl Fn(&[String]) -> bool,
+) -> Result<bool> {
+    let known = db.kv_get(key)?;
+    let headless = still_headless(known.as_deref(), || {
+        headless_from_chain(&ancestors(), name, headless)
+    });
+    db.kv_set(key, if headless { "1" } else { "0" })?;
     Ok(headless)
+}
+
+/// Whether a session is headless, from what was `known` about it and what `look` finds now.
+fn still_headless(known: Option<&str>, look: impl FnOnce() -> Option<bool>) -> bool {
+    known != Some("0") && look().unwrap_or(known == Some("1"))
 }
 
 // ---- headless -----------------------------------------------------------------------------
 
-/// Whether the `gemini` process that runs this hook was started with a prompt on its command
-/// line, which makes it headless. `None` when the process can't be found.
-fn launch_is_headless() -> Option<bool> {
-    headless_from_chain(&ancestors())
-}
-
-/// The command lines of this process's ancestors, nearest first, as lists of arguments.
-fn headless_from_chain(chain: &[Vec<String>]) -> Option<bool> {
+/// Whether the nearest process called `name` in `chain` (the command lines of this process's
+/// ancestors, nearest first, as lists of arguments) was started headless. `None` when there is
+/// none.
+fn headless_from_chain(
+    chain: &[Vec<String>],
+    name: &str,
+    headless: impl Fn(&[String]) -> bool,
+) -> Option<bool> {
     chain
         .iter()
-        .find(|args| is_gemini_process(args))
-        .map(|args| args_are_headless(args))
+        .find_map(|args| Some(headless(&args[agent_program(args, name)? + 1..])))
 }
 
-/// Whether `args` is a `gemini` process: something on its command line is named `gemini`
-/// (the script, `@google/gemini-cli`, `gemini.exe`), and it isn't us, the hook's shell, or
-/// the probe that looks for it.
-fn is_gemini_process(args: &[String]) -> bool {
+/// Where the program of the agent called `name` is in `args`, if this is a process of it:
+/// something on the command line is named that (for `gemini`: the script,
+/// `@google/gemini-cli`, `gemini.exe`), and it isn't us, the hook's shell, or the probe that
+/// looks for it.
+fn agent_program(args: &[String], name: &str) -> Option<usize> {
     let line = args.join(" ").to_ascii_lowercase();
-    line.contains("gemini") && !line.contains("hindsight") && !line.contains("win32_process")
+    if line.contains("hindsight-daemon") || line.contains("win32_process") {
+        return None;
+    }
+    // An agent can bring its own Node.js (`qwen-code/node/bin/node qwen-code/cli.js`). The
+    // folder has the agent's name, but the program is the script after it.
+    let first = usize::from(args.first().is_some_and(|a| is_js_runtime(a)));
+    args.iter()
+        .skip(first)
+        .position(|a| a.to_ascii_lowercase().contains(name))
+        .map(|i| i + first)
+}
+
+fn is_js_runtime(program: &str) -> bool {
+    let name = program.rsplit(['/', '\\']).next().unwrap_or(program);
+    let name = name.to_ascii_lowercase();
+    matches!(
+        name.strip_suffix(".exe").unwrap_or(&name),
+        "node" | "nodejs" | "bun" | "deno"
+    )
 }
 
 /// Whether a `gemini` command line says headless: `-p` or `--prompt`. `-i` / `--prompt-interactive`
 /// runs a prompt and stays interactive, and `--experimental-acp` is an editor (Zed) driving
 /// Gemini CLI for you to type into, so those aren't.
 fn args_are_headless(args: &[String]) -> bool {
-    let start = args
-        .iter()
-        .position(|a| a.to_ascii_lowercase().contains("gemini"))
-        .map_or(0, |i| i + 1);
     let mut headless = false;
-    for arg in &args[start..] {
+    for arg in args {
         match arg.as_str() {
             "--" => break,
             "-i" | "--prompt-interactive" | "--experimental-acp" | "--acp" => return false,
@@ -353,11 +385,15 @@ fn ancestors() -> Vec<Vec<String>> {
 fn ancestors() -> Vec<Vec<String>> {
     use std::os::windows::process::CommandExt;
     // Walks up from the probe itself, one command line per line. `CommandLine` is only
-    // readable through CIM; the probe and the hook's own shell are skipped by name.
-    const SCRIPT: &str = "$p=$PID;for($i=0;$i -lt 10;$i++){\
-        $c=Get-CimInstance Win32_Process -Filter \"ProcessId=$p\" -ErrorAction SilentlyContinue;\
-        if(-not $c){break};if($c.CommandLine){[Console]::Out.WriteLine($c.CommandLine)};\
-        $p=$c.ParentProcessId}";
+    // readable through WMI, where asking for every process at once takes a fifth of the time
+    // of asking for each parent in turn (0.5 s, not 3). The probe and the hook's own shell
+    // are skipped by name.
+    const SCRIPT: &str = "$a=@{};\
+        $q=[wmisearcher]'SELECT ProcessId,ParentProcessId,CommandLine FROM Win32_Process';\
+        foreach($c in $q.Get()){$a[[int64]$c.ProcessId]=$c};\
+        $p=[int64]$PID;for($i=0;$i -lt 10;$i++){$c=$a[$p];if(-not $c){break};\
+        if($c.CommandLine){[Console]::Out.WriteLine($c.CommandLine)};\
+        $p=[int64]$c.ParentProcessId}";
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let mut cmd = std::process::Command::new("powershell.exe");
     cmd.args(["-NoProfile", "-NonInteractive", "-Command", SCRIPT])
@@ -401,9 +437,10 @@ fn run_probe(mut cmd: std::process::Command) -> Option<String> {
             Ok(None) => std::thread::sleep(std::time::Duration::from_millis(15)),
         }
     }
-    let mut out = String::new();
-    child.stdout.take()?.read_to_string(&mut out).ok()?;
-    Some(out)
+    let mut out = Vec::new();
+    child.stdout.take()?.read_to_end(&mut out).ok()?;
+    // A path on some command line can be in the system's own encoding.
+    Some(String::from_utf8_lossy(&out).into_owned())
 }
 
 // ---- subagents ----------------------------------------------------------------------------
@@ -721,7 +758,8 @@ mod tests {
 
     #[test]
     fn only_a_prompt_on_the_command_line_is_headless() {
-        let headless = |line: &str| args_are_headless(&args(line));
+        let headless =
+            |line: &str| headless_from_chain(&[args(line)], "gemini", args_are_headless).unwrap();
         assert!(headless(
             r#"node /usr/lib/node_modules/@google/gemini-cli/dist/index.js -p "fix the build""#
         ));
@@ -743,6 +781,36 @@ mod tests {
     }
 
     #[test]
+    fn the_node_an_agent_brings_along_isnt_its_program() {
+        // Qwen Code's standalone install, where any argument of its own is a prompt.
+        let any = |args: &[String]| !args.is_empty();
+        let own = |rest: &str| {
+            let line = format!(
+                "/home/me/.local/lib/qwen-code/node/bin/node \
+                 /home/me/.local/lib/qwen-code/lib/cli-entry.js {rest}"
+            );
+            headless_from_chain(&[args(&line)], "qwen", any)
+        };
+        assert_eq!(own(""), Some(false));
+        assert_eq!(own("fix"), Some(true));
+        // That Node.js running something else.
+        let other = args(r"C:\qwen-code\node\node.exe server.js");
+        assert_eq!(headless_from_chain(&[other], "qwen", any), None);
+    }
+
+    #[test]
+    fn a_resumed_headless_session_is_looked_up_again() {
+        assert!(still_headless(None, || Some(true)));
+        assert!(!still_headless(None, || None));
+        // `qwen -p`, then `qwen --resume` to type into it.
+        assert!(!still_headless(Some("1"), || Some(false)));
+        // Nothing found this time, so the last answer stands.
+        assert!(still_headless(Some("1"), || None));
+        // Once typed into it's yours, with no lookup at each prompt.
+        assert!(!still_headless(Some("0"), || unreachable!()));
+    }
+
+    #[test]
     fn the_gemini_process_is_found_above_the_hooks_shell() {
         let chain =
             |lines: &[&str]| -> Vec<Vec<String>> { lines.iter().map(|l| args(l)).collect() };
@@ -754,19 +822,31 @@ mod tests {
             r"node.exe C:\x\gemini-cli\bundle\gemini.js",
             "pwsh.exe",
         ]);
-        assert_eq!(headless_from_chain(&found), Some(true));
+        assert_eq!(
+            headless_from_chain(&found, "gemini", args_are_headless),
+            Some(true)
+        );
         let typed = chain(&[
             "bash -c \"/home/me/hindsight-daemon emit --source gemini-cli\"",
             "node /usr/bin/gemini",
             "zsh",
         ]);
-        assert_eq!(headless_from_chain(&typed), Some(false));
+        assert_eq!(
+            headless_from_chain(&typed, "gemini", args_are_headless),
+            Some(false)
+        );
         // The closest `gemini` wins over one further up (a script that calls gemini -p).
         let nested = chain(&["node /usr/bin/gemini", "bash gemini-wrapper.sh -p"]);
-        assert_eq!(headless_from_chain(&nested), Some(false));
+        assert_eq!(
+            headless_from_chain(&nested, "gemini", args_are_headless),
+            Some(false)
+        );
         // Nothing named gemini above us: unknown, which counts as attended.
-        assert_eq!(headless_from_chain(&chain(&["zsh", "login"])), None);
-        assert_eq!(headless_from_chain(&[]), None);
+        assert_eq!(
+            headless_from_chain(&chain(&["zsh", "login"]), "gemini", args_are_headless),
+            None
+        );
+        assert_eq!(headless_from_chain(&[], "gemini", args_are_headless), None);
     }
 
     #[test]

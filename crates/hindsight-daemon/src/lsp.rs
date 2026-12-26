@@ -1,9 +1,16 @@
-//! `hindsight-daemon lsp`: a language server that counts your typing, for Zed.
+//! `hindsight-daemon lsp`: a language server that counts your typing, for Zed, Neovim, Vim,
+//! Sublime Text and the JetBrains IDEs.
 //!
 //! Zed gives extensions no way to watch edits, so the Zed extension (`adapters/zed`)
 //! attaches this server to every language, and Zed tells it about each change to an open
 //! file (`textDocument/didChange`). It offers no completions, hovers or diagnostics: it only
-//! listens.
+//! listens. The plugins for the other editors (`adapters/neovim`, `adapters/vim`,
+//! `adapters/sublime`, `adapters/jetbrains`) run it too and send it the same messages, so
+//! what counts as typing is decided here, once, and not in each plugin.
+//!
+//! The editor says who it is in `initialize` (`clientInfo.name`), which is kept only if it's
+//! one of the names in `hindsight_core::app`. From any other the edits count without an app
+//! (DataGrip runs the JetBrains plugin too), and one that doesn't say is taken for Zed.
 //!
 //! It judges each change with the VS Code extension's rules (`crate::typing`), batches the
 //! counts per file, and every 15 seconds, on save and on exit, stores them as editor
@@ -319,6 +326,8 @@ fn clone_report(r: &EditorReport) -> EditorReport {
 
 struct Server {
     encoding: Encoding,
+    /// The editor, by its shown name, if we know it.
+    app: Option<&'static str>,
     folders: Vec<String>,
     docs: HashMap<String, Doc>,
     batch: EditBatch,
@@ -336,7 +345,7 @@ enum Next {
 impl Server {
     fn flush(&mut self) {
         self.last_flush = Instant::now();
-        let mut reports = self.batch.drain();
+        let mut reports = self.batch.drain(self.app);
         reports.extend(self.typed_lines());
         if !reports.is_empty() || !self.store.retry.is_empty() {
             self.store.save(reports);
@@ -353,6 +362,9 @@ impl Server {
         } else {
             Encoding::Utf16
         };
+        if let Some(name) = params["clientInfo"]["name"].as_str() {
+            self.app = hindsight_core::app::from_name(name);
+        }
         let windows = cfg!(windows);
         let mut folders: Vec<String> = params["workspaceFolders"]
             .as_array()
@@ -554,6 +566,7 @@ pub fn run(cfg: Config) -> Result<()> {
 
     let mut server = Server {
         encoding: Encoding::Utf16,
+        app: Some("Zed"),
         folders: Vec::new(),
         docs: HashMap::new(),
         batch: EditBatch::default(),
@@ -672,6 +685,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         Server {
             encoding: Encoding::Utf16,
+            app: Some("Zed"),
             folders: Vec::new(),
             docs: HashMap::new(),
             batch: EditBatch::default(),
@@ -752,7 +766,7 @@ mod tests {
         // Mostly pasted: not a line you typed.
         assert!(s.typed_lines().is_empty());
 
-        let reports = s.batch.drain();
+        let reports = s.batch.drain(Some("Zed"));
         assert_eq!(reports.len(), 1);
         assert_eq!((reports[0].typed_chars, reports[0].other_chars), (6, 9));
         assert_eq!(reports[0].workspace.as_deref(), Some(notes));
@@ -767,6 +781,30 @@ mod tests {
             Some("notes")
         );
         let _ = std::fs::remove_dir_all(&s.store.cfg.data_dir);
+    }
+
+    #[test]
+    fn the_editor_says_who_it_is() {
+        for (name, app) in [
+            (json!("Neovim"), Some("Neovim")),
+            (json!("Vim"), Some("Vim")),
+            (json!("Sublime Text"), Some("Sublime Text")),
+            (json!("IntelliJ IDEA"), Some("IntelliJ IDEA")),
+            (json!("Android Studio"), Some("Android Studio")),
+            (json!("Zed"), Some("Zed")),
+            (json!("DataGrip"), None),
+            (json!("Helix"), None),
+            // As before other editors ran this.
+            (Value::Null, Some("Zed")),
+        ] {
+            let mut s = server();
+            let request = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+                "clientInfo": {"name": name},
+            }});
+            s.handle(&request, &mut Vec::new()).unwrap();
+            assert_eq!(s.app, app);
+            let _ = std::fs::remove_dir_all(&s.store.cfg.data_dir);
+        }
     }
 
     #[test]

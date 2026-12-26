@@ -97,7 +97,7 @@ A few of these are free text that the daemon fills in: `project`, `tool_name` an
 
 ## Editors
 
-The VS Code and Cursor extension and the Zed language server tell the daemon what you did in a file, in two kinds of report that become events:
+The VS Code extension (also in the editors built on VS Code), the Zed language server and the plugins for JetBrains IDEs, Neovim, Vim and Sublime Text tell the daemon what you did in a file, in two kinds of report that become events:
 
 - **Edit.** The extension counts the characters you typed, apart from everything else that changed the file: pastes, completions, snippets, an agent rewriting an open file. A keystroke is a change of at most two visible characters. If the same key repeats within 150 ms, only the first three count, so a held key doesn't pile up.
 - **Review.** You spent a while looking at a diff you hadn't looked at yet, or reading a file an agent edited.
@@ -121,6 +121,10 @@ Each agent reaches Hindsight through its own hooks or log files. In every case t
 **Antigravity.** The daemon reads the conversation transcript for step types, times, token counts and the model. Your prompts count for a length and a hash. A failed tool's error is checked only for whether it's empty.
 
 **Gemini CLI.** The same hook payloads as Claude Code: a prompt becomes a length and a hash, and a tool call becomes its name, how long it took (from the time between its two hooks), whether it failed, the file's path inside the project and a hash of it, the language, and lines added and removed. A failed call's error is only checked for being there. When a run finishes, the daemon reads the session's chat file for the token counts, the model id and how many characters the agent wrote, and the first line of it to see whether the session is a subagent's. To tell a headless `gemini -p` from you, the daemon looks at the command line of the `gemini` process that runs the hook, once per session, for `-p` or `--prompt`, and keeps only the yes or no.
+
+**Pi, Cline and Kilo Code.** A plugin in each sends the same payloads as Claude Code, with the run's token counts added. It never sends shell commands, files the agent read or tool output.
+
+**Qwen Code and Kimi Code.** Hook payloads like Claude Code's, read the same way. When a run finishes, the daemon reads the session's own log for the token counts, the model id, when things happened and how many characters the agent wrote. It tells a headless `qwen -p` or `kimi -p` from you by the command line, as for Gemini CLI, and keeps only the yes or no.
 
 **Zed's own agent.** It has no hooks, so the daemon reads Zed's saved threads, read-only. A prompt becomes a length and a hash. A tool call becomes its name, line counts, and the file's path inside the project with a hash of it.
 

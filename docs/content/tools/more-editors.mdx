@@ -1,0 +1,52 @@
+---
+title: JetBrains, Neovim, Vim and Sublime Text
+description: The plugins that count your typing in JetBrains IDEs, Android Studio, Neovim, Vim and Sublime Text.
+sidebar:
+  order: 10
+---
+
+Each of these editors gets a small plugin. It tells the Hindsight daemon on your computer about each change to a file
+you have open, and the daemon counts what you typed, by the same rules as the [VS Code extension](/tools/vscode).
+Restart the editor once after Hindsight connects it.
+
+| Editor | Needs | Where the plugin goes |
+| --- | --- | --- |
+| JetBrains IDEs, Android Studio | 2023.3 or newer | `hindsight`, in the plugins folder of each version you've run |
+| Neovim | 0.8 or newer | `site/plugin/hindsight.lua` in its data folder |
+| Vim | 9, or 8.2.4758 | `pack/hindsight/start/hindsight` in `~/.vim` (`~/vimfiles` on Windows) |
+| Sublime Text | 4 | `Packages/Hindsight` in its data folder |
+
+The JetBrains plugin runs in IntelliJ IDEA, PyCharm, WebStorm, PhpStorm, RubyMine, GoLand, CLion, Rider, RustRover and
+Android Studio. Vim comes with macOS and Git, so it only counts as installed once you have a `vimrc` or a Vim folder of
+your own.
+
+VSCodium, Windsurf and Devin (what Windsurf became) are built on VS Code and get the
+[VS Code extension](/tools/vscode) instead.
+
+## What Hindsight sees
+
+- **Edits.** How many keystrokes changed a file, how many of them only deleted, and how many characters changed some
+  other way: pastes, completions, formatting. They're recorded every 15 seconds while you type and on save. A file where
+  you typed nothing isn't recorded.
+- **Lines you typed**, as keyed hashes, so a commit can tell your lines from the agent's.
+
+The plugin hands the text of each open file to the daemon, which keeps it in memory to measure your edits and never
+writes it down. Only files on disk are followed, and nothing inside a `.git` folder.
+
+## Things to know
+
+- **No diff reviews.** These plugins don't report what's on screen, only what you type.
+- **No undo check.** Undoing a single character looks like typing it.
+- **A file changed on disk** and loaded again by the editor isn't your typing, and isn't counted.
+- **Updating the JetBrains plugin** on Windows waits until the IDE is closed. The old one keeps counting until then.
+
+## Check that it's working
+
+Type 20 characters or more in a file, save it, and look at the timeline on your [Today page](/dashboard/today). If
+nothing arrives, [reconnect](/tools#reconnect). In a JetBrains IDE, **Settings > Plugins > Installed** should list
+Hindsight.
+
+## Disconnect
+
+`hindsight-daemon disconnect` deletes the plugins. Close JetBrains IDEs first: Windows doesn't let go of a plugin that's
+running.

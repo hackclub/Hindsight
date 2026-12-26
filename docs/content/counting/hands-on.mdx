@@ -44,7 +44,7 @@ The 35 seconds is the default. The server sets it, and a self-hosted server can 
 
 ## Where presence is recorded
 
-Presence counts in terminals, editors and the desktop apps for Claude, Codex and OpenCode. That covers Windows Terminal, iTerm2, GNOME Terminal and the rest, VS Code, Cursor, Zed, Windsurf, Antigravity, Sublime Text and the JetBrains IDEs. Hindsight's own windows count too, so answering Byte isn't leaving.
+Presence counts in terminals, editors and the desktop apps for Claude, Codex and OpenCode. That covers Windows Terminal, iTerm2, GNOME Terminal and the rest, VS Code, Cursor, Zed, Windsurf, Devin, Antigravity, Sublime Text, Neovim, Vim, the JetBrains IDEs and Android Studio. Hindsight's own windows count too, so answering Byte isn't leaving.
 
 Input in any other app doesn't count, and the name of that app is thrown away. Your own app, game or local site is different: input there is [testing time](/counting/testing), also in a preview tab of your editor. Hindsight never records which keys you pressed or what's on your screen, only that there was input, and which of those known apps it was in.
 
@@ -112,7 +112,7 @@ Many agents show changes somewhere an extension can't see a diff, like Cursor's 
 
 ## Commits
 
-A git `post-commit` hook records each commit. Your own commits count as a contribution. A commit your agent makes doesn't, whichever agent it is (Claude Code, Codex, Cursor, Antigravity, Gemini CLI or OpenCode). Hindsight tells by the environment the commit ran in, and an agent making a commit says nothing about you being there.
+A git `post-commit` hook records each commit. Your own commits count as a contribution. A commit your agent makes doesn't, whichever agent it is. Hindsight tells by the environment the commit ran in, and an agent making a commit says nothing about you being there.
 
 Commits replayed by a rebase don't count either. Each one was recorded when it was first made.
 

@@ -186,7 +186,7 @@ pub fn recorded_root(checkout: &Path) -> PathBuf {
 /// your home folder or holds it, or is a whole drive (an agent started in `~` with no repo):
 /// everything you have would be inside it.
 pub fn project_path(root: &Path, cwd: &Path, file: &str) -> Option<String> {
-    let home = directories::BaseDirs::new().map(|d| d.home_dir().to_path_buf());
+    let home = crate::config::home_dir();
     project_path_under(root, cwd, file, home.as_deref())
 }
 
@@ -322,6 +322,22 @@ pub fn agent_from_env(is_set: impl Fn(&str) -> bool) -> Option<Source> {
         // Not `COPILOT_CLI`, `COPILOT_HOME` and the like, which Copilot's hooks and its
         // runtime carry too: only the agent's own commands get a session id.
         Some(Source::copilot())
+    } else if is_set("KIMI_CODE_SESSION_ID") {
+        // Kimi Code sets it for its shell tool only, not for its hooks.
+        Some(Source::kimi_code())
+    } else if is_set("QWEN_CODE_TOOL_CALL_ID") {
+        Some(Source::qwen_code())
+    } else if is_set("PI_SESSION_ID") {
+        // Pi's bash tool sets it for the commands the agent runs, and takes an inherited one
+        // out of everything else.
+        Some(Source::pi())
+    } else if is_set("KILO_SESSION_ID") {
+        // Set by our Kilo Code plugin (`adapters/kilo-code`), through its `shell.env` hook.
+        Some(Source::kilo_code())
+    } else if is_set("CLINE_CONNECTOR_CLI_LAUNCH") {
+        // Cline's CLI sets it for itself, so its commands have it too (seen in 3.0.77). It
+        // has nothing for its shell tool alone.
+        Some(Source::cline())
     } else {
         None
     }
@@ -653,6 +669,17 @@ mod tests {
             None
         );
         assert_eq!(agent_from_env(with(&["OPENCODE"])), None);
+        // Kimi Code 2.11, Qwen Code 0.31 and Pi 1.11 mark their shell tool's commands,
+        // Cline 3.0 all of its own, and our plugin Kilo Code's.
+        for (name, agent) in [
+            ("KIMI_CODE_SESSION_ID", Source::kimi_code()),
+            ("QWEN_CODE_TOOL_CALL_ID", Source::qwen_code()),
+            ("PI_SESSION_ID", Source::pi()),
+            ("KILO_SESSION_ID", Source::kilo_code()),
+            ("CLINE_CONNECTOR_CLI_LAUNCH", Source::cline()),
+        ] {
+            assert_eq!(agent_from_env(|v| v == name), Some(agent));
+        }
         // Claude Code started from inside an OpenCode terminal is still Claude Code.
         assert_eq!(
             agent_from_env(with(&["OPENCODE", "OPENCODE_TERMINAL", "CLAUDECODE"])),

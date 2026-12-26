@@ -64,12 +64,19 @@ Setup comes back if this computer is ever signed out, and you can run it again a
   - **OpenCode**: the plugin is put in `~/.config/opencode/plugins/hindsight`.
   - **GitHub Copilot's agent** (VS Code's agent mode and the Copilot CLI): a hooks file of
     Hindsight's own is written to `~/.copilot/hooks/hindsight.json`.
-  - **VS Code, Cursor and Antigravity IDE**: the Hindsight extension is installed.
+  - **VS Code, Cursor, Antigravity IDE, Devin, Windsurf and VSCodium**: the Hindsight extension is
+    installed.
   - **Cursor's agent and Tab**: hooks are added to `~/.cursor/hooks.json`.
   - **Gemini CLI**: hooks named `hindsight` are added to `~/.gemini/settings.json` (or
     `$GEMINI_CLI_HOME/.gemini`), next to yours. Nothing to trust.
   - **Antigravity's agent** (the app, the IDE and the `agy` CLI): hooks are added to
     `~/.gemini/config/hooks.json`.
+  - **Pi, Cline and Kilo Code**: a plugin, `hindsight.js`, is put in `~/.pi/agent/extensions`,
+    `~/.cline/plugins` and `~/.config/kilo/plugin`.
+  - **Qwen Code and Kimi Code**: hooks are added to `~/.qwen/settings.json` and
+    `~/.kimi-code/config.toml`, next to yours.
+  - **JetBrains IDEs, Android Studio, Neovim, Vim and Sublime Text**: a plugin is put in each
+    one's own plugins folder.
   - **Zed**: the daemon's path is saved where the Hindsight Zed extension looks for it. The
     extension isn't in Zed's store yet; see [adapters/zed](adapters/zed/README.md) to add it.
 
@@ -113,14 +120,14 @@ Logs are in the data directory (`%LOCALAPPDATA%\hackclub\hindsight\data` on Wind
 
 - `daemon.log`: what the background daemon did
 - `connect.log`: what was connected at the last start
-- `emit.log`: problems recording a Claude Code, Codex, Copilot, Cursor, Antigravity, Gemini CLI or OpenCode event
+- `emit.log`: problems recording a Claude Code, Codex, Copilot or any other agent's event
 - `update.log`: what the app's updater did
 
 ## Uninstall
 
 **Windows**: *Settings → Apps → Installed apps → Hindsight → Uninstall*. It stops Hindsight,
-removes it from login, and takes the Claude Code, Codex, Copilot, Cursor, Gemini CLI and Antigravity hooks, the OpenCode
-plugin and the editor extension out again. Your recorded history and device login stay in the data directory,
+removes it from login, and takes its hooks, plugins and extensions out of your agents and editors
+again. Your recorded history and device login stay in the data directory,
 unless you tick **Delete the application data**.
 
 **macOS and Linux**: first run the daemon's `disconnect` (same path as `login` above), so
@@ -136,14 +143,14 @@ Hindsight is gone; delete `.git/hooks/post-commit` to remove it.
 
 ## Building the installer
 
-You need Rust, Node 22.17+ and, on Linux, Tauri's system libraries (the list is in
+You need Rust, Node 22.17+, a JDK (17 or newer, for the JetBrains plugin) and, on Linux, Tauri's system libraries (the list is in
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)). From the repo root:
 
 ```sh
 node scripts/build-installer.mjs
 ```
 
-It builds the daemon and the VS Code extension, then the app and its installer for this OS:
+It builds the daemon, the VS Code extension and the JetBrains plugin, then the app and its installer for this OS:
 `target/release/bundle/nsis/*.exe` on Windows, `bundle/dmg/*.dmg` on macOS,
 `bundle/appimage/*.AppImage` on Linux. Anything you add is passed to `tauri build` (for
 example `--bundles msi`, or `--bundles deb` / `--bundles rpm` for a Linux package). On
@@ -163,7 +170,7 @@ a release with them ([RELEASING.md](RELEASING.md)).
 How the pieces fit:
 
 - `apps/desktop/src-tauri/tauri.installer.conf.json` adds the daemon (as a Tauri
-  `externalBin`, so it's installed next to the app) and the extension package to the bundle.
+  `externalBin`, so it's installed next to the app) and the two editor plugins to the bundle.
   It's a separate file because those are build outputs: `tauri dev` and `cargo build` don't
   need them.
 - `apps/desktop/src-tauri/windows/hooks.nsh` stops the app and the daemon before the Windows

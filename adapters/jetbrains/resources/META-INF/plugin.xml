@@ -1,0 +1,20 @@
+<idea-plugin>
+  <id>com.hackclub.hindsight</id>
+  <name>Hindsight</name>
+  <version>0.1.0</version>
+  <vendor url="https://hindsight.hackclub.com">Hack Club</vendor>
+  <description>Counts your hand coding for Hindsight, Hack Club's time tracker.</description>
+  <idea-version since-build="233"/>
+  <depends>com.intellij.modules.platform</depends>
+
+  <extensions defaultExtensionNs="com.intellij">
+    <applicationService serviceImplementation="com.hackclub.hindsight.Hindsight"/>
+    <editorFactoryListener implementation="com.hackclub.hindsight.Editors"/>
+  </extensions>
+  <applicationListeners>
+    <listener class="com.hackclub.hindsight.Saves"
+              topic="com.intellij.openapi.fileEditor.FileDocumentManagerListener"/>
+    <listener class="com.hackclub.hindsight.Commands"
+              topic="com.intellij.openapi.command.CommandListener"/>
+  </applicationListeners>
+</idea-plugin>

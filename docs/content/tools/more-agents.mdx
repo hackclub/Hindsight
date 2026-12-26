@@ -1,0 +1,53 @@
+---
+title: Pi, Cline, Kilo Code, Qwen Code and Kimi Code
+description: What Hindsight installs into five more coding agents, and what each one can't tell it.
+sidebar:
+  order: 8
+---
+
+These five work like the other agents: Hindsight hooks itself in, and you don't do anything. Restart the agent once
+after Hindsight connects it.
+
+| Agent | What gets written | Counts as installed when |
+| --- | --- | --- |
+| Pi | `~/.pi/agent/extensions/hindsight.js` | `~/.pi/agent` exists (or `$PI_CODING_AGENT_DIR`) |
+| Cline | `~/.cline/plugins/hindsight.js` | `~/.cline` exists (or `$CLINE_DIR`) |
+| Kilo Code | `~/.config/kilo/plugin/hindsight.js` | `~/.config/kilo` exists (or `$XDG_CONFIG_HOME/kilo`) |
+| Qwen Code | Hooks named `hindsight` in `~/.qwen/settings.json` | `~/.qwen` exists (or `$QWEN_HOME`) |
+| Kimi Code | `[[hooks]]` entries in `~/.kimi-code/config.toml` | `~/.kimi-code` exists (or `$KIMI_CODE_HOME`) |
+
+On Windows `~` is your user folder, for all five.
+
+## What Hindsight sees
+
+- **Your prompts.** The text goes to the daemon on your computer, which keeps only its length and a keyed hash.
+- **Tool calls.** The tool, how long it took if the agent says, and whether it failed. For the tools that write files,
+  also the language, the lines added and removed, and the file's path inside the project.
+- **The end of a run**, with its tokens, the model and the reply's length.
+
+Pi, Cline and Kilo Code run a plugin, which never sends the daemon a shell command, a file the agent read or a tool's
+output. Qwen Code and Kimi Code hand their hooks the whole payload, and the daemon reads only what's listed here.
+
+A prompt nobody typed starts a run and isn't a prompt of yours. That covers a subagent's task, a finished background
+task, notes the agent writes to itself, and prompts given on the command line (`qwen -p`, `kimi -p`, `pi -p`, `cline
+"..."`, `kilo run`).
+
+## Things to know
+
+- **Cline** counts in its CLI and its desktop app. The Cline extension inside VS Code doesn't load these plugins, so it
+  isn't counted.
+- **Kimi Code** exits a `kimi -p` run before running its last hook, so Hindsight never hears that run finish or how many
+  tokens it used. On macOS and Linux it also hides its command line, so a `kimi -p` prompt counts as one you typed.
+- **Qwen Code** says nothing when you stop it with Esc. The run ends in Hindsight when you send your next prompt, at the
+  time Qwen Code's own chat file gives.
+- **Commits** made from an agent's shell are recorded as the agent's. See [Commits](/tools#commits).
+
+## Check that it's working
+
+Send the agent a prompt and look at the timeline on your [Today page](/dashboard/today). If nothing arrives,
+[reconnect](/tools#reconnect).
+
+## Disconnect
+
+`hindsight-daemon disconnect` deletes the three plugin files and takes the hooks out of Qwen Code's and Kimi Code's
+config. Your own hooks and settings stay. A `hindsight.js` that isn't Hindsight's is never overwritten or deleted.

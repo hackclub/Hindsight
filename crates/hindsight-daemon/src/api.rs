@@ -536,7 +536,7 @@ pub struct Connection {
 
 /// Whether Claude Code's settings run our hooks.
 fn claude_hooks_installed() -> bool {
-    let Some(home) = directories::BaseDirs::new().map(|d| d.home_dir().to_path_buf()) else {
+    let Some(home) = crate::config::home_dir() else {
         return false;
     };
     ["settings.json", "settings.local.json"].iter().any(|f| {
@@ -548,39 +548,32 @@ fn claude_hooks_installed() -> bool {
 /// Whether Codex's user `hooks.json` (`$CODEX_HOME` or `~/.codex`) has our hooks. Codex
 /// still runs them only once you've trusted them, which can't be seen from here.
 fn codex_hooks_installed() -> bool {
-    std::env::var_os("CODEX_HOME")
-        .filter(|v| !v.is_empty())
-        .map(std::path::PathBuf::from)
-        .or_else(|| directories::BaseDirs::new().map(|d| d.home_dir().join(".codex")))
+    crate::config::env_dir("CODEX_HOME")
+        .or_else(|| crate::config::home_dir().map(|h| h.join(".codex")))
         .and_then(|dir| std::fs::read_to_string(dir.join("hooks.json")).ok())
         .is_some_and(|s| s.contains("hindsight-daemon") && s.contains("emit --source codex"))
 }
 
 /// Whether Cursor's user `hooks.json` (`~/.cursor`) has our hooks.
 fn cursor_hooks_installed() -> bool {
-    directories::BaseDirs::new()
-        .and_then(|d| std::fs::read_to_string(d.home_dir().join(".cursor").join("hooks.json")).ok())
+    crate::config::home_dir()
+        .and_then(|h| std::fs::read_to_string(h.join(".cursor").join("hooks.json")).ok())
         .is_some_and(|s| s.contains("hindsight-daemon") && s.contains("emit --source cursor-agent"))
 }
 
 /// Whether Copilot's user hooks folder (`$COPILOT_HOME/hooks` or `~/.copilot/hooks`) has our file.
 fn copilot_hooks_installed() -> bool {
-    directories::BaseDirs::new()
-        .map(|d| crate::copilot::copilot_home(d.home_dir()))
+    crate::config::home_dir()
+        .map(|h| crate::copilot::copilot_home(&h))
         .and_then(|dir| std::fs::read_to_string(dir.join("hooks").join("hindsight.json")).ok())
         .is_some_and(|s| s.contains("hindsight-daemon") && s.contains("emit --source copilot"))
 }
 
 /// Whether Antigravity's global `hooks.json` (`~/.gemini/config`) has our hooks.
 fn antigravity_hooks_installed() -> bool {
-    directories::BaseDirs::new()
-        .and_then(|d| {
-            let path = d
-                .home_dir()
-                .join(".gemini")
-                .join("config")
-                .join("hooks.json");
-            std::fs::read_to_string(path).ok()
+    crate::config::home_dir()
+        .and_then(|h| {
+            std::fs::read_to_string(h.join(".gemini").join("config").join("hooks.json")).ok()
         })
         .is_some_and(|s| {
             s.contains("hindsight-daemon") && s.contains("emit --source antigravity-agent")
@@ -590,10 +583,8 @@ fn antigravity_hooks_installed() -> bool {
 /// Whether Gemini CLI's user `settings.json` (`$GEMINI_CLI_HOME/.gemini` or `~/.gemini`) has
 /// our hooks.
 fn gemini_cli_hooks_installed() -> bool {
-    std::env::var_os("GEMINI_CLI_HOME")
-        .filter(|v| !v.is_empty())
-        .map(std::path::PathBuf::from)
-        .or_else(|| directories::BaseDirs::new().map(|d| d.home_dir().to_path_buf()))
+    crate::config::env_dir("GEMINI_CLI_HOME")
+        .or_else(crate::config::home_dir)
         .and_then(|home| std::fs::read_to_string(home.join(".gemini").join("settings.json")).ok())
         .is_some_and(|s| s.contains("hindsight-daemon") && s.contains("emit --source gemini-cli"))
 }
@@ -603,10 +594,10 @@ const OPENCODE_PLUGIN: &str = "opencode-hindsight";
 
 /// OpenCode's global config directories: `$XDG_CONFIG_HOME/opencode` and `~/.config/opencode`.
 fn opencode_config_dirs() -> Vec<std::path::PathBuf> {
-    std::env::var_os("XDG_CONFIG_HOME")
-        .map(|d| std::path::PathBuf::from(d).join("opencode"))
+    crate::config::env_dir("XDG_CONFIG_HOME")
+        .map(|d| d.join("opencode"))
         .into_iter()
-        .chain(directories::BaseDirs::new().map(|d| d.home_dir().join(".config").join("opencode")))
+        .chain(crate::config::home_dir().map(|h| h.join(".config").join("opencode")))
         .collect()
 }
 
@@ -746,20 +737,27 @@ async fn get_connections(State(s): State<AppState>) -> ApiResult<Vec<Connection>
     let browser_seen = s.db.kv_get_ms(crate::site::SEEN_KEY)?;
 
     let repos = s.db.repos()?;
-    let (states, oc_plugin, zed_threads, editors) = tokio::task::spawn_blocking(move || {
+    let (states, oc_plugin, zed_threads, editors, tools) = tokio::task::spawn_blocking(move || {
         let states = repos
             .iter()
             .map(|(_, root)| git::hook_state(std::path::Path::new(root)))
             .collect::<Vec<_>>();
         let zed_threads = crate::zed_agent::threads_dbs().iter().any(|p| p.exists());
-        let editors = directories::BaseDirs::new()
-            .map(|d| crate::connect::editor_extensions(d.home_dir()))
+        let home = crate::config::home_dir();
+        let editors = home
+            .as_deref()
+            .map(crate::connect::editor_extensions)
+            .unwrap_or_default();
+        let tools = home
+            .as_deref()
+            .map(crate::connect::tool_states)
             .unwrap_or_default();
         (
             states,
             opencode_plugin_installed(&opencode_config_dirs()),
             zed_threads,
             editors,
+            tools,
         )
     })
     .await
@@ -942,6 +940,28 @@ async fn get_connections(State(s): State<AppState>) -> ApiResult<Vec<Connection>
             },
             connected,
             last_seen: editor_seen,
+        });
+    }
+    // The other agents and editors, also only when they're on this computer.
+    for tool in tools {
+        let last_seen = if tool.editor {
+            editor_seen
+        } else {
+            let source = Source::Other(tool.id.replace('_', "-"));
+            s.db.last_event_ts(&["prompt_submitted", "tool_used"], Some(&source))?
+        };
+        let arriving = !tool.editor && recent(last_seen);
+        list.push(Connection {
+            id: tool.id,
+            name: tool.name,
+            detail: match (tool.connected, arriving) {
+                (_, true) => "Prompts and tool use arriving".into(),
+                (true, false) if tool.editor => "Hindsight's plugin is installed".into(),
+                (true, false) => "Connected, nothing this week".into(),
+                (false, _) => "Hindsight isn't connected yet".into(),
+            },
+            connected: tool.connected || arriving,
+            last_seen,
         });
     }
     Ok(Json(list))

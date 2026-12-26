@@ -5,7 +5,7 @@
 //   macOS    target/release/bundle/dmg/Hindsight_<version>_<arch>.dmg
 //   Linux    target/release/bundle/appimage/Hindsight_<version>_<arch>.AppImage
 //
-// It builds the daemon and the VS Code extension, puts them where the Tauri bundler picks
+// It builds the daemon, the VS Code extension and the JetBrains plugin, puts them where the Tauri bundler picks
 // them up (apps/desktop/src-tauri/binaries, git-ignored), then bundles the desktop app with
 // them (tauri.installer.conf.json). Run it from anywhere:
 //
@@ -20,7 +20,7 @@
 // The daemon in the installer signs people in at the hosted server (SERVER below), so the
 // installer works on anyone's computer; a plain `cargo build` keeps using a local one.
 //
-// Needs Rust, Node 22.17+ and, on Linux, Tauri's system libraries (see .github/workflows/ci.yml).
+// Needs Rust, Node 22.17+, a JDK (17 or newer) and, on Linux, Tauri's system libraries (see .github/workflows/ci.yml).
 
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -98,7 +98,7 @@ copyFileSync(
   join(binaries, `hindsight-daemon-${host}${exe}`)
 );
 
-// 2. The VS Code extension, installed into VS Code and Cursor by `hindsight-daemon connect`.
+// 2. The VS Code extension and the JetBrains plugin, installed by `hindsight-daemon connect`.
 run('npm', ['ci'], vscode);
 run('npm', ['run', 'compile'], vscode);
 run(
@@ -106,6 +106,10 @@ run(
   ['--yes', VSCE, 'package', '--skip-license', '--out', join('..', '..', 'apps', 'desktop', 'src-tauri', 'binaries', 'hindsight-vscode.vsix')],
   vscode
 );
+
+const jetbrains = join(root, 'adapters', 'jetbrains');
+run('node', ['build.mjs'], jetbrains);
+copyFileSync(join(jetbrains, 'build', 'hindsight.jar'), join(binaries, 'hindsight-jetbrains.jar'));
 
 // 3. The app and its installer. `tauri build` builds the frontend itself.
 if (!existsSync(join(desktop, 'node_modules'))) run('npm', ['ci'], desktop);
