@@ -107,13 +107,13 @@
     "file": "hackclub.svg",
     "icon": "si:hackclub",
     "name": "Hack Club",
-    "kind": "mono",
+    "kind": "colour",
     "source": "simple-icons@16.30.0",
     "author": "Simple Icons Collaborators",
     "licence": "CC0-1.0",
     "url": "https://github.com/simple-icons/simple-icons",
     "trademark": true,
-    "colour": "one-colour fallback in the brand hex"
+    "colour": "brand hex, with the h filled in white"
   },
   {
     "file": "intellij-idea.svg",
