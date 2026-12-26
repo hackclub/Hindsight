@@ -125,7 +125,8 @@ fn char_count<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u64>, D::
 /// exited 0. It says otherwise with a field of its own: sent to the background (by you, by
 /// the agent or by a time limit), aborted, a non-zero exit it doesn't take for a failure
 /// (`grep` finding nothing), or a failure it noticed behind a pipe. The rest of the response,
-/// which holds the output, is dropped here.
+/// which holds the output, is dropped here. One that can't be read says nothing either way: it
+/// must not cost the tool call its event.
 fn plain_success<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<bool>, D::Error> {
     const DOUBTS: [&str; 6] = [
         "backgroundTaskId",
@@ -135,7 +136,10 @@ fn plain_success<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<bool>,
         "exitMeaning",
         "hiddenRunFailure",
     ];
-    let response = Value::deserialize(d)?;
+    let raw = Box::<serde_json::value::RawValue>::deserialize(d)?;
+    let Ok(response) = serde_json::from_str::<Value>(raw.get()) else {
+        return Ok(None);
+    };
     let doubted = |k: &str| {
         response
             .get(k)
@@ -144,6 +148,16 @@ fn plain_success<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<bool>,
     Ok(response
         .is_object()
         .then(|| !DOUBTS.iter().any(|k| doubted(k))))
+}
+
+/// How long Claude Code lets a shell command run if the agent doesn't say, in milliseconds.
+const CLAUDE_TIMEOUT_MS: u64 = 120_000;
+
+/// Whether a failed command ran as long as Claude Code let it, so its time may have run out.
+fn out_of_time(input: &HookInput) -> bool {
+    let asked = input.tool_input.as_ref().and_then(|ti| ti.get("timeout"));
+    let limit = asked.and_then(Value::as_u64).unwrap_or(CLAUDE_TIMEOUT_MS);
+    input.duration_ms.is_some_and(|ms| ms >= limit)
 }
 
 /// How the shell command of a tool call ended, as far as its agent says (the table in
@@ -161,6 +175,7 @@ fn exit(input: &HookInput, source: &Source, failed: bool) -> Exit {
     }
     if *source == Source::ClaudeCode {
         return match (failed, input.tool_response) {
+            (true, _) if out_of_time(input) => Exit::Unknown,
             (true, _) => Exit::Failed,
             (false, Some(true)) => Exit::Ok,
             (false, _) => Exit::Unknown,
@@ -906,6 +921,7 @@ pub fn map_hook(
                 {
                     meta.checks = checks::find(
                         command,
+                        checks::Shell::of(&tool),
                         input.cwd.as_deref().map(Path::new),
                         str_any(ti, &["cwd", "workdir"]),
                         exit(input, &source, failed),
@@ -1047,6 +1063,38 @@ mod tests {
             "tool_response": {"stdout": "", "interrupted": false}});
         let unknown = [(CheckTool::NpmTest, CheckResult::Unknown)];
         assert_eq!(checks_of(Source::ClaudeCode, v), unknown);
+    }
+
+    #[test]
+    fn a_command_that_may_have_run_out_of_time_has_no_result() {
+        let result = |ms: u64, input: Value| {
+            let v = json!({"hook_event_name": "PostToolUseFailure", "session_id": "s1",
+                "tool_name": "Bash", "tool_input": input, "duration_ms": ms});
+            checks_of(Source::ClaudeCode, v)[0].1
+        };
+        let plain = json!({"command": "npm test"});
+        let limited = json!({"command": "npm test", "timeout": 5000});
+        assert_eq!(result(4_000, plain.clone()), CheckResult::Failed);
+        assert_eq!(result(120_004, plain), CheckResult::Unknown);
+        assert_eq!(result(4_999, limited.clone()), CheckResult::Failed);
+        assert_eq!(result(5_010, limited), CheckResult::Unknown);
+    }
+
+    #[test]
+    fn a_response_that_cant_be_read_costs_no_event() {
+        let deep = "[".repeat(300) + &"]".repeat(300);
+        // Half an emoji, as JavaScript leaves it when it cuts text short.
+        for response in [r#"{"stdout":"\ud83d"}"#, r#""\ud83d""#, &deep] {
+            let payload = format!(
+                r#"{{"hook_event_name":"PostToolUse","session_id":"s1","tool_name":"Bash",
+                "tool_input":{{"command":"npm test"}},"tool_response":{response}}}"#
+            );
+            let input: HookInput = serde_json::from_str(&payload).unwrap();
+            let hasher = Hasher::new([1; 32]);
+            let events = map_hook(&input, Source::ClaudeCode, Utc::now(), &hasher);
+            assert_eq!(events.len(), 1);
+            assert_eq!(events[0].meta.checks[0].result, CheckResult::Unknown);
+        }
     }
 
     #[test]

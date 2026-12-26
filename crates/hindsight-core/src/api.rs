@@ -1047,6 +1047,7 @@ mod tests {
         run.meta.checks = vec![crate::Check {
             tool: crate::CheckTool::CargoTest,
             target: Some("ab".repeat(32)),
+            apart: false,
             result: crate::CheckResult::Failed,
         }];
         let json = serde_json::to_value(TimelineEvent::from_event(&run)).unwrap();
