@@ -1,6 +1,7 @@
 <script lang="ts">
   import { setProfile, type ProfileChange } from '#lib/api.ts';
   import { keepProfile, preview, profile, reachable, signedIn, wait } from '#lib/settings/account.svelte.ts';
+  import { flagUrl } from '#lib/settings/flags.ts';
   import { countries, localZone, timeIn, zoneCity, zones } from '#lib/settings/places.ts';
   import Select from '#lib/settings/Select.svelte';
   import { go, next, say } from './flow.svelte';
@@ -71,7 +72,10 @@
     }
   }
 
-  const countryOptions = [{ value: '', label: 'Not set' }, ...countries().map((c) => ({ value: c.code, label: c.name }))];
+  const countryOptions = [
+    { value: '', label: 'Not set' },
+    ...countries().map((c) => ({ value: c.code, label: c.name, icon: flagUrl(c.code) }))
+  ];
   const zoneOptions = [
     { value: '', label: 'Each computer’s own clock' },
     ...zones().map((g) => ({ label: g.region, options: g.zones.map((z) => ({ value: z.id, label: z.label })) }))

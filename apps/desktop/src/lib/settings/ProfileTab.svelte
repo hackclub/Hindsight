@@ -12,6 +12,7 @@
   } from '#lib/api.ts';
   import { refresh } from '#lib/live.svelte.ts';
   import { account, keepProfile, preview, profile, reachable, signedIn, wait } from './account.svelte';
+  import { flagUrl } from './flags';
   import { countries, countryName, localZone, timeIn, zoneCity, zones } from './places';
   import Select from './Select.svelte';
 
@@ -215,7 +216,10 @@
     status = null;
   }
 
-  const countryOptions = [{ value: '', label: 'Not set' }, ...countries().map((c) => ({ value: c.code, label: c.name }))];
+  const countryOptions = [
+    { value: '', label: 'Not set' },
+    ...countries().map((c) => ({ value: c.code, label: c.name, icon: flagUrl(c.code) }))
+  ];
   const zoneOptions = [
     { value: '', label: 'Your browser’s, wherever you are' },
     ...zones().map((g) => ({ label: g.region, options: g.zones.map((z) => ({ value: z.id, label: z.label })) }))

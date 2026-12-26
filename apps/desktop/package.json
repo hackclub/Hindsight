@@ -21,6 +21,7 @@
     "@tauri-apps/api": "^2.12.5"
   },
   "devDependencies": {
+    "@discordapp/twemoji": "^17.0.3",
     "@sveltejs/adapter-static": "^4.0.2",
     "@sveltejs/kit": "^3.6.0",
     "@sveltejs/vite-plugin-svelte": "^7.4.0",
