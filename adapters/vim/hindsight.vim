@@ -16,7 +16,11 @@ let s:daemon = 'hindsight-daemon'
 
 " The text of each file as the daemon knows it, by buffer.
 let s:lines = {}
+" What `listener_add` gave for each.
+let s:listeners = {}
 let s:job = v:null
+" When the daemon was last started. One that stopped is started again after a minute.
+let s:tried = 0
 
 function! s:Uri(buf) abort
   let l:path = substitute(fnamemodify(bufname(a:buf), ':p'), '\\', '/', 'g')
@@ -30,23 +34,26 @@ function! s:Uri(buf) abort
   return 'file://' . (l:path =~# '^/' ? '' : '/') . join(l:bytes, '')
 endfunction
 
+function! s:Running() abort
+  return s:job isnot v:null && job_status(s:job) ==# 'run'
+endfunction
+
 function! s:Notify(method, params) abort
-  if s:job isnot v:null && job_status(s:job) ==# 'run'
+  if s:Running()
     call ch_sendexpr(s:job, {'method': a:method, 'params': a:params})
   endif
 endfunction
 
+" Start the daemon if it isn't running, and tell it about every file in `s:lines`.
 function! s:Start() abort
-  if s:job isnot v:null
-    return job_status(s:job) ==# 'run'
+  if s:Running() || localtime() - s:tried < 60 || !executable(s:daemon)
+    return
   endif
-  if !executable(s:daemon)
-    return 0
-  endif
+  let s:tried = localtime()
   let s:job = job_start([s:daemon, 'lsp'], {
         \ 'in_mode': 'lsp', 'out_mode': 'lsp', 'err_io': 'null', 'noblock': 1, 'stoponexit': ''})
-  if job_status(s:job) !=# 'run'
-    return 0
+  if !s:Running()
+    return
   endif
   call ch_sendexpr(s:job, {'method': 'initialize', 'params': {
         \ 'processId': getpid(),
@@ -55,26 +62,45 @@ function! s:Start() abort
         \ 'capabilities': {'general': {'positionEncodings': ['utf-8']}},
         \ }}, {'callback': {_, msg -> 0}})
   call s:Notify('initialized', {})
-  return 1
+  for l:buf in keys(s:lines)
+    call s:DidOpen(str2nr(l:buf))
+  endfor
+endfunction
+
+function! s:DidOpen(buf) abort
+  call s:Notify('textDocument/didOpen', {'textDocument': {
+        \ 'uri': s:Uri(a:buf), 'languageId': getbufvar(a:buf, '&filetype'), 'version': 0,
+        \ 'text': join(s:lines[a:buf], "\n") . "\n"}})
 endfunction
 
 function! s:Open(buf) abort
   if has_key(s:lines, a:buf) || !bufloaded(a:buf) || bufname(a:buf) ==# ''
         \ || getbufvar(a:buf, '&buftype') !=# '' || bufname(a:buf) =~# '://\|[/\\]\.git[/\\]'
-        \ || !s:Start()
+    return
+  endif
+  call s:Start()
+  if s:tried == 0
     return
   endif
   let s:lines[a:buf] = getbufline(a:buf, 1, '$')
-  call s:Notify('textDocument/didOpen', {'textDocument': {
-        \ 'uri': s:Uri(a:buf), 'languageId': getbufvar(a:buf, '&filetype'), 'version': 0,
-        \ 'text': join(s:lines[a:buf], "\n") . "\n"}})
-  call listener_add(function('s:Changed'), a:buf)
+  call s:DidOpen(a:buf)
+  let s:listeners[a:buf] = listener_add(function('s:Changed'), a:buf)
 endfunction
 
 function! s:Close(buf) abort
   if has_key(s:lines, a:buf)
+    call listener_remove(remove(s:listeners, a:buf))
     call remove(s:lines, a:buf)
     call s:Notify('textDocument/didClose', {'textDocument': {'uri': s:Uri(a:buf)}})
+  endif
+endfunction
+
+" Read again from disk: the text the daemon knows is no longer what's there, and nobody typed
+" the difference.
+function! s:Reopen(buf) abort
+  if has_key(s:lines, a:buf)
+    call s:Close(a:buf)
+    call s:Open(a:buf)
   endif
 endfunction
 
@@ -104,7 +130,22 @@ function! s:Changed(buf, start, end, added, changes) abort
   if a:end - 2 < l:first
     let l:old = []
   endif
-  let s:lines[a:buf] = (l:first > 0 ? l:all[: l:first - 1] : []) + l:new + l:all[a:end - 1 :]
+  " In place: this runs on every key, and the file can be long.
+  if len(l:old) == len(l:new)
+    for l:i in range(len(l:new))
+      let l:all[l:first + l:i] = l:new[l:i]
+    endfor
+  else
+    if !empty(l:old)
+      call remove(l:all, l:first, l:first + len(l:old) - 1)
+    endif
+    call extend(l:all, l:new, l:first)
+  endif
+  if !s:Running()
+    " A daemon that starts now is sent the text as it is.
+    call s:Start()
+    return
+  endif
 
   while !empty(l:old) && !empty(l:new) && l:old[0] ==# l:new[0]
     call remove(l:old, 0)
@@ -145,7 +186,7 @@ function! s:Changed(buf, start, end, added, changes) abort
 endfunction
 
 function! s:Stop() abort
-  if s:job isnot v:null && job_status(s:job) ==# 'run'
+  if s:Running()
     " Waits for the answer, so what you typed last is stored before Vim exits.
     call ch_evalexpr(s:job, {'method': 'shutdown'}, {'timeout': 1500})
     call s:Notify('exit', {})
@@ -157,6 +198,7 @@ augroup hindsight
   autocmd BufReadPost,BufNewFile,BufFilePost * call s:Open(str2nr(expand('<abuf>')))
   autocmd VimEnter * call map(getbufinfo({'bufloaded': 1}), {_, b -> s:Open(b.bufnr)})
   autocmd BufFilePre,BufUnload * call s:Close(str2nr(expand('<abuf>')))
+  autocmd FileChangedShellPost * call s:Reopen(str2nr(expand('<abuf>')))
   autocmd BufWritePost * if has_key(s:lines, str2nr(expand('<abuf>')))
         \ | call s:Notify('textDocument/didSave', {'textDocument': {'uri': s:Uri(str2nr(expand('<abuf>')))}})
         \ | endif

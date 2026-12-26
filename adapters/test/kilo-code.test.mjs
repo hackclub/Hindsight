@@ -3,10 +3,11 @@ import { test } from 'node:test';
 import { load, names } from './load.mjs';
 
 async function session() {
-  const { plugin, sent } = await load('kilo-code');
+  const { plugin, sent, hang } = await load('kilo-code');
   const hooks = await plugin.default.server({ directory: '/p' });
   return {
     sent,
+    hang,
     hooks,
     say: (text, extra = {}, sessionID = 's1') =>
       hooks['chat.message']({ sessionID }, { parts: [{ type: 'text', text, ...extra }] }),
@@ -65,17 +66,42 @@ test('stopping a run is an interrupt', async () => {
 });
 
 test("the agent's shell is marked, and its commands aren't sent", async () => {
-  const { hooks, event, sent } = await session();
+  const { hooks, say, event, sent } = await session();
   const env = {};
   await hooks['shell.env']({ sessionID: 's1' }, { env });
   assert.equal(env.KILO_SESSION_ID, 's1');
   const yours = {};
   await hooks['shell.env']({}, { env: yours });
   assert.deepEqual(yours, {});
+  await say('run it');
   await event('message.part.updated', part({
     id: 't', type: 'tool', tool: 'bash', state: { status: 'error', input: { command: 'echo secret' }, error: 'secret' }
   }));
   const out = await sent();
-  assert.deepEqual(names(out), ['PostToolUseFailure']);
+  assert.deepEqual(names(out), ['UserPromptSubmit', 'PostToolUseFailure']);
   assert.ok(!JSON.stringify(out).includes('secret'));
+});
+
+test('shortening or forking a session sends no old tool calls again', async () => {
+  const { say, event, sent } = await session();
+  const tool = (id, time = {}, sessionID = 's1') => event('message.part.updated', part({
+    id, sessionID, type: 'tool', tool: 'read', state: { status: 'completed', input: {}, time: { start: 1, end: 2, ...time } }
+  }));
+  await say('go');
+  await tool('t1');
+  await event('session.idle', { sessionID: 's1' });
+  await say('more');
+  await tool('t1', { compacted: 3 });
+  await tool('t2');
+  await tool('t1-copy', {}, 'fork');
+  assert.deepEqual(names(await sent()), ['UserPromptSubmit', 'PostToolUse', 'Stop', 'UserPromptSubmit', 'PostToolUse']);
+});
+
+test('closing waits for the daemon, but not for long', async () => {
+  const { hooks, hang, say } = await session();
+  hang();
+  await say('go');
+  const start = Date.now();
+  await hooks.dispose();
+  assert.ok(Date.now() - start < 4000);
 });

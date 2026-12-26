@@ -11,6 +11,7 @@ import { spawn } from "node:child_process";
 // `hindsight-daemon connect` puts the daemon's full path here.
 const DAEMON = "hindsight-daemon";
 const EMIT_TIMEOUT_MS = 5_000;
+const EXIT_TIMEOUT_MS = 2_000;
 
 let queue = Promise.resolve();
 
@@ -41,7 +42,13 @@ function send(payload) {
         }
       }),
   );
-  return queue;
+}
+
+/** Resolves when everything is sent, or after EXIT_TIMEOUT_MS: Pi is waiting to close. */
+function flushed() {
+  let timer;
+  const late = new Promise((resolve) => (timer = setTimeout(resolve, EXIT_TIMEOUT_MS)));
+  return Promise.race([queue, late]).finally(() => clearTimeout(timer));
 }
 
 /** The parts of a tool's input the daemon reads: the file, and the lines that changed. */
@@ -128,6 +135,6 @@ export default function hindsight(pi) {
   // Pi waits for this, so the last events get out before it exits.
   pi.on("session_shutdown", (_e, ctx) => {
     finish(ctx, "Interrupt");
-    return queue;
+    return flushed();
   });
 }

@@ -280,17 +280,11 @@ pub fn translate(v: &Value) -> HookInput {
 /// VS Code's per-user data folders (`Code/User`, `Code - Insiders/User`).
 pub fn vscode_user_dirs(home: &Path) -> Vec<PathBuf> {
     let base = if cfg!(windows) {
-        std::env::var_os("APPDATA")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.join("AppData").join("Roaming"))
+        crate::config::app_data(home)
     } else if cfg!(target_os = "macos") {
         home.join("Library").join("Application Support")
     } else {
-        std::env::var_os("XDG_CONFIG_HOME")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.join(".config"))
+        crate::config::env_dir("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config"))
     };
     ["Code", "Code - Insiders"]
         .iter()
@@ -300,10 +294,7 @@ pub fn vscode_user_dirs(home: &Path) -> Vec<PathBuf> {
 
 /// Where Copilot keeps its user files: `$COPILOT_HOME` or `~/.copilot`.
 pub fn copilot_home(home: &Path) -> PathBuf {
-    std::env::var_os("COPILOT_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".copilot"))
+    crate::config::env_dir("COPILOT_HOME").unwrap_or_else(|| home.join(".copilot"))
 }
 
 /// Whether Copilot is there to hook: the CLI has made its folder, or VS Code has the Copilot

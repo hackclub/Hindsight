@@ -8,19 +8,21 @@ import { pathToFileURL } from 'node:url';
 
 const DAEMON = `import { EventEmitter } from "node:events";
 export const sent = [];
+export const state = { hangs: false };
 export function spawn(command, args) {
   const child = new EventEmitter();
   child.kill = () => {};
   child.stdin = new EventEmitter();
   child.stdin.end = (body) => {
     sent.push({ command, args, ...JSON.parse(body) });
-    setImmediate(() => child.emit("close", 0));
+    if (!state.hangs) setImmediate(() => child.emit("close", 0));
   };
   return child;
 }
 `;
 
-/** The plugin's exports, and `sent`: resolves to the payloads so far, and forgets them. */
+/** The plugin's exports, `sent`: resolves to the payloads so far, and forgets them, and
+ * `hang`: from now on the daemon never answers. */
 export async function load(name) {
   const dir = mkdtempSync(join(tmpdir(), 'hindsight-plugin-'));
   try {
@@ -41,7 +43,8 @@ export async function load(name) {
         return payload;
       });
     };
-    return { plugin, sent };
+    const hang = () => { daemon.state.hangs = true; };
+    return { plugin, sent, hang };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

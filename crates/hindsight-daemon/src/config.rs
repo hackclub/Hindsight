@@ -33,10 +33,14 @@ impl Config {
     pub fn load() -> Result<Self> {
         let data_dir = match std::env::var_os("HINDSIGHT_DATA_DIR") {
             Some(p) => PathBuf::from(p),
-            None => ProjectDirs::from("org", "hackclub", "hindsight")
-                .context("could not determine a home directory")?
-                .data_local_dir()
-                .to_path_buf(),
+            // A stand-in home never shares the real one's database.
+            None => match stand_in_home() {
+                Some(home) => home.join(".hindsight"),
+                None => ProjectDirs::from("org", "hackclub", "hindsight")
+                    .context("could not determine a home directory")?
+                    .data_local_dir()
+                    .to_path_buf(),
+            },
         };
         std::fs::create_dir_all(&data_dir)
             .with_context(|| format!("creating data dir {}", data_dir.display()))?;
@@ -69,10 +73,27 @@ impl Config {
 /// folder of its own: on Windows nothing else can, since the real one comes from the system
 /// and not from `USERPROFILE`.
 pub fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("HINDSIGHT_HOME")
+    stand_in_home().or_else(|| directories::BaseDirs::new().map(|d| d.home_dir().to_path_buf()))
+}
+
+fn stand_in_home() -> Option<PathBuf> {
+    set_dir("HINDSIGHT_HOME")
+}
+
+fn set_dir(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name)
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
-        .or_else(|| directories::BaseDirs::new().map(|d| d.home_dir().to_path_buf()))
+}
+
+/// The folder a tool's own variable names (`CODEX_HOME`, `XDG_CONFIG_HOME`). With a stand-in
+/// home they're ignored, since they'd lead back to your real files.
+pub fn env_dir(name: &str) -> Option<PathBuf> {
+    env_dir_with(stand_in_home().is_some(), set_dir(name))
+}
+
+fn env_dir_with(stand_in: bool, dir: Option<PathBuf>) -> Option<PathBuf> {
+    dir.filter(|_| !stand_in)
 }
 
 /// `%APPDATA%` (Windows), where most apps keep their settings.
@@ -86,11 +107,7 @@ pub fn local_app_data(home: &Path) -> PathBuf {
 }
 
 fn windows_dir(var: &str, home: &Path, name: &str) -> PathBuf {
-    std::env::var_os(var)
-        // A stand-in home has its own.
-        .filter(|v| !v.is_empty() && std::env::var_os("HINDSIGHT_HOME").is_none())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join("AppData").join(name))
+    env_dir(var).unwrap_or_else(|| home.join("AppData").join(name))
 }
 
 fn env_parse<T: std::str::FromStr>(key: &str) -> Option<T> {
@@ -171,6 +188,13 @@ mod tests {
             port: DEFAULT_PORT,
             server_url: DEFAULT_SERVER_URL.into(),
         }
+    }
+
+    #[test]
+    fn a_stand_in_home_ignores_the_tools_own_variables() {
+        let real = Some(PathBuf::from("/home/me/.codex"));
+        assert_eq!(env_dir_with(false, real.clone()), real);
+        assert_eq!(env_dir_with(true, real), None);
     }
 
     #[test]

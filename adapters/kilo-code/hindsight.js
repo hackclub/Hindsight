@@ -15,6 +15,7 @@ import { spawn } from "node:child_process";
 // `hindsight-daemon connect` puts the daemon's full path here.
 const DAEMON = "hindsight-daemon";
 const EMIT_TIMEOUT_MS = 5_000;
+const EXIT_TIMEOUT_MS = 2_000;
 
 let queue = Promise.resolve();
 
@@ -45,7 +46,13 @@ function send(payload) {
         }
       }),
   );
-  return queue;
+}
+
+/** Resolves when everything is sent, or after EXIT_TIMEOUT_MS: Kilo is waiting to close. */
+function flushed() {
+  let timer;
+  const late = new Promise((resolve) => (timer = setTimeout(resolve, EXIT_TIMEOUT_MS)));
+  return Promise.race([queue, late]).finally(() => clearTimeout(timer));
 }
 
 /** The parts of a tool's input the daemon reads: the file, and the lines that changed. */
@@ -70,14 +77,16 @@ const plugin = {
     const runs = new Map();
     /** Sessions an agent started, whose prompts are its own. */
     const subagents = new Set();
-    /** Tool calls already sent: their last update can come more than once. */
-    const done = new Set();
 
     const base = (session) => ({ session_id: session, cwd: directory });
 
     const open = (session) => {
       let run = runs.get(session);
-      if (!run) runs.set(session, (run = { messages: new Map(), text: new Map() }));
+      if (!run) {
+        // `done` holds the tool calls already sent: their last update can come more than once.
+        run = { messages: new Map(), text: new Map(), done: new Set() };
+        runs.set(session, run);
+      }
       return run;
     };
 
@@ -85,7 +94,6 @@ const plugin = {
       const run = runs.get(session);
       if (!run) return;
       runs.delete(session);
-      done.clear();
       const usage = { input: 0, output: 0, cache_read: 0, cache_write: 0, reply_chars: 0 };
       for (const m of run.messages.values()) {
         usage.input += m.tokens?.input ?? 0;
@@ -147,7 +155,10 @@ const plugin = {
             }
             const state = part.type === "tool" ? part.state : undefined;
             if (state?.status !== "completed" && state?.status !== "error") break;
-            if (done.has(part.id)) break;
+            // Old calls are updated too: when Kilo shortens a long session, and when you fork
+            // one, which copies them into a session with no run.
+            const done = runs.get(part.sessionID)?.done;
+            if (!done || state.time?.compacted || done.has(part.id)) break;
             done.add(part.id);
             const input = fileInput(part.tool, state.input);
             send({
@@ -173,7 +184,7 @@ const plugin = {
       // Kilo waits for this, so the last events get out before it exits.
       async dispose() {
         for (const session of [...runs.keys()]) finish(session);
-        await queue;
+        await flushed();
       },
     };
   },

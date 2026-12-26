@@ -81,14 +81,9 @@ struct Places {
 impl Places {
     fn detect() -> Result<Self> {
         let home = config::home_dir().context("could not determine a home directory")?;
-        let claude = std::env::var_os("CLAUDE_CONFIG_DIR")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.join(".claude"));
+        let claude = config::env_dir("CLAUDE_CONFIG_DIR").unwrap_or_else(|| home.join(".claude"));
         // OpenCode follows XDG on every OS, Windows included.
-        let opencode = std::env::var_os("XDG_CONFIG_HOME")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
+        let opencode = config::env_dir("XDG_CONFIG_HOME")
             .unwrap_or_else(|| home.join(".config"))
             .join("opencode");
         Ok(Places {
@@ -249,11 +244,38 @@ fn report(steps: &[(&str, Result<Outcome>)]) -> bool {
     ok
 }
 
-/// Replace `path` in one step, so a crash never leaves half a file.
+/// Replace `path` in one step, so a crash never leaves half a file. A link stays one: the
+/// file it leads to is replaced (dotfiles are often kept that way). The file keeps who may
+/// read it, and so does the copy on the way, since a config can hold an API key.
 fn write_atomic(path: &Path, contents: &str) -> Result<()> {
-    let tmp = path.with_extension("hindsight-tmp");
-    std::fs::write(&tmp, contents).with_context(|| format!("writing {}", tmp.display()))?;
-    std::fs::rename(&tmp, path).with_context(|| format!("replacing {}", path.display()))
+    let target = if is_link(path) {
+        std::fs::canonicalize(path)
+            .with_context(|| format!("{} is a link to a file that's gone", path.display()))?
+    } else {
+        path.to_path_buf()
+    };
+    let tmp = target.with_extension("hindsight-tmp");
+    match std::fs::metadata(&target) {
+        Ok(old) => config::write_private(&tmp, contents).and_then(|()| {
+            std::fs::set_permissions(&tmp, old.permissions())
+                .with_context(|| format!("writing {}", tmp.display()))
+        }),
+        Err(_) => {
+            std::fs::write(&tmp, contents).with_context(|| format!("writing {}", tmp.display()))
+        }
+    }?;
+    std::fs::rename(&tmp, &target).with_context(|| format!("replacing {}", target.display()))
+}
+
+/// Keep the file as it was before Hindsight first touched it, readable by the same people.
+fn back_up(path: &Path) -> Result<()> {
+    let mut backup = path.as_os_str().to_owned();
+    backup.push(".before-hindsight");
+    let backup = PathBuf::from(backup);
+    if !backup.exists() {
+        std::fs::copy(path, &backup).with_context(|| format!("writing {}", backup.display()))?;
+    }
+    Ok(())
 }
 
 fn read_optional(path: &Path) -> Result<Option<String>> {
@@ -402,13 +424,8 @@ fn connect_claude(dir: &Path, exe: &Path) -> Result<Outcome> {
     if settings == before {
         return Ok(Outcome::AlreadyConnected);
     }
-    // Keep the file as it was before Hindsight first touched it.
-    if let Some(raw) = &original {
-        let backup = dir.join("settings.json.before-hindsight");
-        if !backup.exists() {
-            std::fs::write(&backup, raw)
-                .with_context(|| format!("writing {}", backup.display()))?;
-        }
+    if original.is_some() {
+        back_up(&path)?;
     }
     write_settings(&path, &settings)?;
     Ok(Outcome::Connected(format!(
@@ -456,10 +473,7 @@ fn codex_hook_commands(exe: &Path) -> (String, String) {
 
 /// Codex's home: `$CODEX_HOME`, or `~/.codex`.
 fn codex_home(home: &Path) -> PathBuf {
-    std::env::var_os("CODEX_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".codex"))
+    config::env_dir("CODEX_HOME").unwrap_or_else(|| home.join(".codex"))
 }
 
 /// Put the hooks of `template` into `settings` without moving any that are already there.
@@ -983,9 +997,7 @@ fn gemini_cli_hook_command(exe: &Path, windows: bool) -> String {
 /// Gemini CLI's folder: `.gemini` in `$GEMINI_CLI_HOME` (which stands in for your home), or
 /// in your home. This is also where Antigravity keeps its files, so being there says nothing.
 fn gemini_cli_dir(home: &Path) -> PathBuf {
-    std::env::var_os("GEMINI_CLI_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
+    config::env_dir("GEMINI_CLI_HOME")
         .unwrap_or_else(|| home.to_path_buf())
         .join(".gemini")
 }
@@ -1042,13 +1054,8 @@ fn connect_gemini_cli_hooks(dir: &Path, installed: bool, exe: &Path) -> Result<O
     if settings == before {
         return Ok(Outcome::AlreadyConnected);
     }
-    // Keep the file as it was before Hindsight first touched it.
-    if let Some(raw) = &original {
-        let backup = dir.join("settings.json.before-hindsight");
-        if !backup.exists() {
-            std::fs::write(&backup, raw)
-                .with_context(|| format!("writing {}", backup.display()))?;
-        }
+    if original.is_some() {
+        back_up(&path)?;
     }
     std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     write_settings(&path, &settings)?;
@@ -1521,10 +1528,8 @@ pub(crate) fn zed_data_dirs(home: &Path) -> Vec<PathBuf> {
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
-        let data = std::env::var_os("XDG_DATA_HOME")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.join(".local").join("share"));
+        let data =
+            config::env_dir("XDG_DATA_HOME").unwrap_or_else(|| home.join(".local").join("share"));
         vec![data.join("zed"), home.join(".var/app/dev.zed.Zed/data/zed")]
     }
 }

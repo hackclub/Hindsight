@@ -12,16 +12,10 @@ use serde_json::{Map, Value};
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Table};
 
 use super::{
-    add_hooks, is_link, on_path, parse_settings, read_optional, strip_hooks, write_atomic,
+    add_hooks, back_up, is_link, on_path, parse_settings, read_optional, strip_hooks, write_atomic,
     write_settings, Outcome,
 };
-use crate::config;
-
-fn env_dir(name: &str) -> Option<PathBuf> {
-    std::env::var_os(name)
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-}
+use crate::config::{self, env_dir};
 
 // ---- Plugins that are one file ------------------------------------------------------------
 
@@ -253,7 +247,8 @@ pub(super) fn disconnect_file(plugin: &FilePlugin) -> Result<Outcome> {
         // The folders it was in go too, up to the tool's own, unless something else is there.
         let mut parent = path.parent();
         while let Some(p) = parent.filter(|p| p != dir) {
-            if std::fs::remove_dir(p).is_err() {
+            // Windows would take a link of yours for an empty folder.
+            if is_link(p) || std::fs::remove_dir(p).is_err() {
                 break;
             }
             parent = p.parent();
@@ -313,8 +308,8 @@ pub(super) fn connect_qwen(dir: &Path, exe: &Path) -> Result<Outcome> {
     if settings == before {
         return Ok(Outcome::AlreadyConnected);
     }
-    if let Some(raw) = &original {
-        back_up(&path, raw)?;
+    if original.is_some() {
+        back_up(&path)?;
     }
     write_settings(&path, &settings)?;
     Ok(Outcome::Connected(format!(
@@ -346,17 +341,6 @@ pub(super) fn disconnect_qwen(dir: &Path) -> Result<Outcome> {
         "hooks removed from {}",
         path.display()
     )))
-}
-
-/// Keep the file as it was before Hindsight first touched it.
-fn back_up(path: &Path, raw: &str) -> Result<()> {
-    let mut backup = path.as_os_str().to_owned();
-    backup.push(".before-hindsight");
-    let backup = PathBuf::from(backup);
-    if !backup.exists() {
-        std::fs::write(&backup, raw).with_context(|| format!("writing {}", backup.display()))?;
-    }
-    Ok(())
 }
 
 // ---- Kimi Code ----------------------------------------------------------------------------
@@ -421,10 +405,10 @@ pub(super) fn connect_kimi(dir: &Path, exe: &Path) -> Result<Outcome> {
     for hook in wanted {
         hooks.push(hook);
     }
-    if let Some(raw) = &original {
-        back_up(&path, raw)?;
+    if original.is_some() {
+        back_up(&path)?;
     }
-    write_atomic(&path, &doc.to_string())?;
+    write_atomic(&path, &as_written(original.as_deref().unwrap_or(""), &doc))?;
     Ok(Outcome::Connected(format!(
         "hooks added to {}",
         path.display()
@@ -452,11 +436,25 @@ pub(super) fn disconnect_kimi(dir: &Path) -> Result<Outcome> {
     if hooks.is_empty() {
         doc.remove("hooks");
     }
-    write_atomic(&path, &doc.to_string())?;
+    write_atomic(&path, &as_written(&raw, &doc))?;
     Ok(Outcome::Disconnected(format!(
         "hooks removed from {}",
         path.display()
     )))
+}
+
+/// `doc` as text, with the line endings and the byte order mark `raw` had: the parser drops
+/// both.
+fn as_written(raw: &str, doc: &DocumentMut) -> String {
+    let mut text = doc.to_string();
+    let lines = raw.matches('\n').count();
+    if lines > 0 && raw.matches("\r\n").count() == lines {
+        text = text.replace("\r\n", "\n").replace('\n', "\r\n");
+    }
+    if raw.starts_with('\u{feff}') {
+        text.insert(0, '\u{feff}');
+    }
+    text
 }
 
 fn parse_toml(raw: &str, path: &Path) -> Result<DocumentMut> {
@@ -566,18 +564,25 @@ pub(super) fn connect_jetbrains(
     };
     let wanted = std::fs::read(jar).with_context(|| format!("reading {}", jar.display()))?;
     let exe = exe.to_string_lossy();
-    let (mut written, mut in_use) = (Vec::new(), Vec::new());
+    let (mut written, mut in_use, mut others) = (Vec::new(), Vec::new(), Vec::new());
     for dir in dirs {
         let plugin = dir.join("hindsight");
+        if !jetbrains_folder_is_ours(&plugin) {
+            others.push(plugin.display().to_string());
+            continue;
+        }
         let path = plugin.join("lib").join("hindsight.jar");
         let current = std::fs::read(&path).ok();
         let named = read_optional(&plugin.join("daemon-path"))?;
         if current.as_ref() == Some(&wanted) && named.as_deref() == Some(exe.as_ref()) {
             continue;
         }
-        std::fs::create_dir_all(plugin.join("lib"))
+        // `daemon-path` first: it's what says the folder is ours.
+        std::fs::create_dir_all(&plugin)
             .with_context(|| format!("creating {}", plugin.display()))?;
         write_atomic(&plugin.join("daemon-path"), &exe)?;
+        std::fs::create_dir_all(plugin.join("lib"))
+            .with_context(|| format!("creating {}", plugin.display()))?;
         if current.as_ref() != Some(&wanted) {
             let tmp = path.with_extension("hindsight-tmp");
             std::fs::write(&tmp, &wanted).with_context(|| format!("writing {}", tmp.display()))?;
@@ -594,6 +599,10 @@ pub(super) fn connect_jetbrains(
         written.push(plugin.display().to_string());
     }
     Ok(match (written.is_empty(), in_use.is_empty()) {
+        (true, true) if !others.is_empty() => Outcome::Skipped(format!(
+            "{} already exists and isn't Hindsight's",
+            others.join(", ")
+        )),
         (true, true) => Outcome::AlreadyConnected,
         // The old plugin still counts, and the app tries again at its next start.
         (true, false) => Outcome::Skipped(format!(
@@ -614,11 +623,17 @@ pub(super) fn disconnect_jetbrains(dirs: &[PathBuf]) -> Result<Outcome> {
     let mut removed = Vec::new();
     for dir in dirs {
         let plugin = dir.join("hindsight");
-        if !has_jetbrains_plugin(dir) {
+        if is_link(&plugin) || !plugin.join("daemon-path").is_file() {
             continue;
         }
-        std::fs::remove_dir_all(&plugin)
-            .with_context(|| format!("removing {}; close the IDE first", plugin.display()))?;
+        // The jar first: Windows doesn't let go of it while the IDE runs, and `daemon-path`
+        // has to stay for the next try.
+        let jar = plugin.join("lib").join("hindsight.jar");
+        let gone = match std::fs::remove_file(&jar) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => std::fs::remove_dir_all(&plugin),
+        };
+        gone.with_context(|| format!("removing {}; close the IDE first", plugin.display()))?;
         removed.push(plugin.display().to_string());
     }
     Ok(if removed.is_empty() {
@@ -629,7 +644,16 @@ pub(super) fn disconnect_jetbrains(dirs: &[PathBuf]) -> Result<Outcome> {
 }
 
 fn has_jetbrains_plugin(dir: &Path) -> bool {
-    dir.join("hindsight/lib/hindsight.jar").is_file()
+    dir.join("hindsight/lib/hindsight.jar").is_file() && dir.join("hindsight/daemon-path").is_file()
+}
+
+/// Whether we may write to a plugin's folder: it's missing, empty, or has our `daemon-path`.
+fn jetbrains_folder_is_ours(plugin: &Path) -> bool {
+    if is_link(plugin) {
+        return false;
+    }
+    let empty = std::fs::read_dir(plugin).map_or(true, |mut entries| entries.next().is_none());
+    empty || plugin.join("daemon-path").is_file()
 }
 
 // ---- What's connected ---------------------------------------------------------------------
@@ -783,6 +807,56 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_you_linked_stays_linked() {
+        let dir = temp_dir("file-plugin-link");
+        let real = temp_dir("file-plugin-real");
+        let p = plugin("Pi", &dir);
+        let link = dir.join("extensions");
+        let made = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(&link)
+            .arg(&real)
+            .output()
+            .unwrap();
+        assert!(made.status.success());
+        connect_file(&p, &exe()).unwrap();
+        assert!(real.join("hindsight.js").is_file());
+        disconnect_file(&p).unwrap();
+        assert!(is_link(&link) && !real.join("hindsight.js").exists());
+        std::fs::remove_dir(&link).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&real);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_or_private_config_stays_that_way() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let dir = temp_dir("qwen-link");
+        let dotfiles = temp_dir("qwen-dotfiles");
+        let real = dotfiles.join("qwen.json");
+        std::fs::write(&real, r#"{"env":{"KEY":"secret"}}"#).unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let path = dir.join("settings.json");
+        symlink(&real, &path).unwrap();
+        connect_qwen(&dir, &exe()).unwrap();
+        assert!(is_link(&path));
+        assert!(std::fs::read_to_string(&real)
+            .unwrap()
+            .contains("qwen-code"));
+        for file in [real, dir.join("settings.json.before-hindsight")] {
+            let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600, "{}", file.display());
+        }
+        std::fs::remove_file(&path).unwrap();
+        symlink(dotfiles.join("gone"), &path).unwrap();
+        assert!(write_atomic(&path, "{}").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&dotfiles);
+    }
+
     #[test]
     fn qwen_hooks_sit_beside_yours() {
         let dir = temp_dir("qwen");
@@ -882,6 +956,21 @@ type = "openai"
     }
 
     #[test]
+    fn a_kimi_config_from_windows_keeps_its_line_endings() {
+        let dir = temp_dir("kimi-crlf");
+        let path = dir.join("config.toml");
+        let yours = format!("\u{feff}{}", KIMI_CONFIG.replace('\n', "\r\n"));
+        std::fs::write(&path, &yours).unwrap();
+        connect_kimi(&dir, &exe()).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with('\u{feff}') && text.contains("kimi-code"));
+        assert_eq!(text.matches('\n').count(), text.matches("\r\n").count());
+        disconnect_kimi(&dir).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), yours);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn kimi_configs_it_cant_edit_are_left_alone() {
         let dir = temp_dir("kimi-odd");
         let path = dir.join("config.toml");
@@ -974,6 +1063,18 @@ type = "openai"
         ));
         assert!(!plugin.exists());
         assert_eq!(disconnect_jetbrains(&dirs).unwrap(), Outcome::NotConnected);
+
+        // A plugin of someone else's with the same name.
+        let theirs = plugin.join("lib").join("hindsight.jar");
+        std::fs::create_dir_all(theirs.parent().unwrap()).unwrap();
+        std::fs::write(&theirs, "theirs").unwrap();
+        let only = [ide.join("plugins")];
+        assert!(matches!(
+            connect_jetbrains(&only, Some(&jar), &exe()).unwrap(),
+            Outcome::Skipped(_)
+        ));
+        assert_eq!(disconnect_jetbrains(&only).unwrap(), Outcome::NotConnected);
+        assert_eq!(std::fs::read(&theirs).unwrap(), b"theirs");
         let _ = std::fs::remove_dir_all(&home);
     }
 }

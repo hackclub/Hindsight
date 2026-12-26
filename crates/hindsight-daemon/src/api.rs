@@ -543,9 +543,7 @@ fn claude_hooks_installed() -> bool {
 /// Whether Codex's user `hooks.json` (`$CODEX_HOME` or `~/.codex`) has our hooks. Codex
 /// still runs them only once you've trusted them, which can't be seen from here.
 fn codex_hooks_installed() -> bool {
-    std::env::var_os("CODEX_HOME")
-        .filter(|v| !v.is_empty())
-        .map(std::path::PathBuf::from)
+    crate::config::env_dir("CODEX_HOME")
         .or_else(|| crate::config::home_dir().map(|h| h.join(".codex")))
         .and_then(|dir| std::fs::read_to_string(dir.join("hooks.json")).ok())
         .is_some_and(|s| s.contains("hindsight-daemon") && s.contains("emit --source codex"))
@@ -580,9 +578,7 @@ fn antigravity_hooks_installed() -> bool {
 /// Whether Gemini CLI's user `settings.json` (`$GEMINI_CLI_HOME/.gemini` or `~/.gemini`) has
 /// our hooks.
 fn gemini_cli_hooks_installed() -> bool {
-    std::env::var_os("GEMINI_CLI_HOME")
-        .filter(|v| !v.is_empty())
-        .map(std::path::PathBuf::from)
+    crate::config::env_dir("GEMINI_CLI_HOME")
         .or_else(crate::config::home_dir)
         .and_then(|home| std::fs::read_to_string(home.join(".gemini").join("settings.json")).ok())
         .is_some_and(|s| s.contains("hindsight-daemon") && s.contains("emit --source gemini-cli"))
@@ -593,8 +589,8 @@ const OPENCODE_PLUGIN: &str = "opencode-hindsight";
 
 /// OpenCode's global config directories: `$XDG_CONFIG_HOME/opencode` and `~/.config/opencode`.
 fn opencode_config_dirs() -> Vec<std::path::PathBuf> {
-    std::env::var_os("XDG_CONFIG_HOME")
-        .map(|d| std::path::PathBuf::from(d).join("opencode"))
+    crate::config::env_dir("XDG_CONFIG_HOME")
+        .map(|d| d.join("opencode"))
         .into_iter()
         .chain(crate::config::home_dir().map(|h| h.join(".config").join("opencode")))
         .collect()

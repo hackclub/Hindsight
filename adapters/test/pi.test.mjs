@@ -4,11 +4,11 @@ import { load, names } from './load.mjs';
 
 /** The extension in a session: `fire` sends it an event, as Pi 1.11 does. */
 async function session({ hasUI = true } = {}) {
-  const { plugin, sent } = await load('pi');
+  const { plugin, sent, hang } = await load('pi');
   const handlers = new Map();
   plugin.default({ on: (event, fn) => handlers.set(event, fn) });
   const ctx = { cwd: '/p', hasUI, sessionManager: { getSessionId: () => 's1' } };
-  return { sent, fire: (event, e = {}) => handlers.get(event)(e, ctx) };
+  return { sent, hang, fire: (event, e = {}) => handlers.get(event)(e, ctx) };
 }
 
 const reply = (text, output = 50) => ({
@@ -72,4 +72,13 @@ test('commands, what they print and what was read are never sent', async () => {
   const out = await sent();
   assert.deepEqual(names(out), ['PostToolUseFailure']);
   assert.ok(!JSON.stringify(out).includes('secret'));
+});
+
+test('closing waits for the daemon, but not for long', async () => {
+  const { fire, hang } = await session();
+  hang();
+  fire('before_agent_start', { messageType: 'user' });
+  const start = Date.now();
+  await fire('session_shutdown');
+  assert.ok(Date.now() - start < 4000);
 });

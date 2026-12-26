@@ -147,7 +147,10 @@ Add `adapters/<tool>/hooks.json` that runs `hindsight-daemon emit --source <name
 If it isn't Claude Code's shape, add a module in `crates/hindsight-daemon/src` that turns it into a `HookInput`, and call it from `emit` in `main.rs`.
 </Step>
 <Step title="Teach `connect` about it">
-If a single file is enough, add it to `file_plugins` in `connect/plugins.rs` and you're done. Otherwise add `connect_<tool>` and `disconnect_<tool>` in `connect.rs`, with an `Outcome` for each case, and call them from `connect()` and `disconnect()`. Add tests for the config merging, like the ones already in that file.
+If a single file is enough, add it to `file_plugins` in `connect/plugins.rs`. Otherwise add `connect_<tool>` and `disconnect_<tool>` in `connect.rs`, with an `Outcome` for each case, and call them from `connect()` and `disconnect()`. Add tests for the config merging, like the ones already in that file.
+</Step>
+<Step title="Show it in the app">
+The desktop app reads what `connect` prints. Add the tool's name to `CONNECT_TOOLS` in `apps/desktop/src-tauri/src/lib.rs`, longest names first, and a row with its icon to `apps/desktop/src/lib/setup/ToolsStep.svelte`. Without them, setup never mentions it.
 </Step>
 <Step title="Tell git who made a commit">
 If the tool's shell sets an environment variable, add it to `git::agent_from_env`, so the commit hook can tell your commits from the agent's. Pick a variable only the agent's own commands get, not one a terminal you open from the tool would inherit.

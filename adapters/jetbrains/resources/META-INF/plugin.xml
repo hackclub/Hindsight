@@ -14,5 +14,7 @@
   <applicationListeners>
     <listener class="com.hackclub.hindsight.Saves"
               topic="com.intellij.openapi.fileEditor.FileDocumentManagerListener"/>
+    <listener class="com.hackclub.hindsight.Commands"
+              topic="com.intellij.openapi.command.CommandListener"/>
   </applicationListeners>
 </idea-plugin>

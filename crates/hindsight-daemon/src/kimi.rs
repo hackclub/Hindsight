@@ -11,7 +11,9 @@
 //! * **Runs you didn't prompt** (a background task finished) are told apart by `TurnStarted`'s
 //!   `origin_kind`.
 //! * **Headless runs** (`kimi -p`) are known by the command line (see
-//!   `gemini::session_is_headless`). They exit before running `Stop`.
+//!   `gemini::session_is_headless`). They exit before running `Stop`. On macOS and Linux Kimi
+//!   Code renames its process, which hides its arguments, and neither the payloads nor the
+//!   session's files say it either: there, a `-p` prompt counts as typed.
 //!
 //! **Privacy:** as `gemini`: prompts, paths and contents are read for a length, a line count
 //! or a keyed hash, and only token counts and the model id are read from the log.
@@ -148,10 +150,7 @@ pub fn annotate(
 
 /// Kimi Code's folder: `$KIMI_CODE_HOME`, or `~/.kimi-code`.
 pub fn kimi_home(home: &Path) -> PathBuf {
-    std::env::var_os("KIMI_CODE_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".kimi-code"))
+    crate::config::env_dir("KIMI_CODE_HOME").unwrap_or_else(|| home.join(".kimi-code"))
 }
 
 /// The log of a session's main agent: `sessions/<folder of the project>/<session>/agents/main`.

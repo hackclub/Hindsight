@@ -209,21 +209,27 @@ pub fn annotate(
 }
 
 /// Whether a session of the agent called `name` was started headless, as `headless` judges
-/// its command line (what comes after the program): looked up once, on the session's first
-/// prompt, and kept under `key`. A lookup that finds nothing counts as attended. Qwen Code
-/// and Kimi Code use it too.
+/// its command line (what comes after the program): looked up on the session's first prompt,
+/// and kept under `key`. A headless session is looked up again at each prompt, because you can
+/// resume one and type into it. A lookup that finds nothing keeps the last answer, or counts
+/// as attended. Qwen Code and Kimi Code use it too.
 pub(crate) fn session_is_headless(
     db: &Db,
     key: &str,
     name: &str,
     headless: impl Fn(&[String]) -> bool,
 ) -> Result<bool> {
-    if let Some(known) = db.kv_get(key)? {
-        return Ok(known == "1");
-    }
-    let headless = headless_from_chain(&ancestors(), name, headless).unwrap_or(false);
+    let known = db.kv_get(key)?;
+    let headless = still_headless(known.as_deref(), || {
+        headless_from_chain(&ancestors(), name, headless)
+    });
     db.kv_set(key, if headless { "1" } else { "0" })?;
     Ok(headless)
+}
+
+/// Whether a session is headless, from what was `known` about it and what `look` finds now.
+fn still_headless(known: Option<&str>, look: impl FnOnce() -> Option<bool>) -> bool {
+    known != Some("0") && look().unwrap_or(known == Some("1"))
 }
 
 // ---- headless -----------------------------------------------------------------------------
@@ -236,20 +242,36 @@ fn headless_from_chain(
     name: &str,
     headless: impl Fn(&[String]) -> bool,
 ) -> Option<bool> {
-    let args = chain.iter().find(|args| is_agent_process(args, name))?;
-    let program = args
+    chain
         .iter()
-        .position(|a| a.to_ascii_lowercase().contains(name))
-        .map_or(0, |i| i + 1);
-    Some(headless(&args[program..]))
+        .find_map(|args| Some(headless(&args[agent_program(args, name)? + 1..])))
 }
 
-/// Whether `args` is a process of the agent called `name`: something on its command line is
-/// named that (for `gemini`: the script, `@google/gemini-cli`, `gemini.exe`), and it isn't us,
-/// the hook's shell, or the probe that looks for it.
-fn is_agent_process(args: &[String], name: &str) -> bool {
+/// Where the program of the agent called `name` is in `args`, if this is a process of it:
+/// something on the command line is named that (for `gemini`: the script,
+/// `@google/gemini-cli`, `gemini.exe`), and it isn't us, the hook's shell, or the probe that
+/// looks for it.
+fn agent_program(args: &[String], name: &str) -> Option<usize> {
     let line = args.join(" ").to_ascii_lowercase();
-    line.contains(name) && !line.contains("hindsight-daemon") && !line.contains("win32_process")
+    if line.contains("hindsight-daemon") || line.contains("win32_process") {
+        return None;
+    }
+    // An agent can bring its own Node.js (`qwen-code/node/bin/node qwen-code/cli.js`). The
+    // folder has the agent's name, but the program is the script after it.
+    let first = usize::from(args.first().is_some_and(|a| is_js_runtime(a)));
+    args.iter()
+        .skip(first)
+        .position(|a| a.to_ascii_lowercase().contains(name))
+        .map(|i| i + first)
+}
+
+fn is_js_runtime(program: &str) -> bool {
+    let name = program.rsplit(['/', '\\']).next().unwrap_or(program);
+    let name = name.to_ascii_lowercase();
+    matches!(
+        name.strip_suffix(".exe").unwrap_or(&name),
+        "node" | "nodejs" | "bun" | "deno"
+    )
 }
 
 /// Whether a `gemini` command line says headless: `-p` or `--prompt`. `-i` / `--prompt-interactive`
@@ -415,9 +437,10 @@ fn run_probe(mut cmd: std::process::Command) -> Option<String> {
             Ok(None) => std::thread::sleep(std::time::Duration::from_millis(15)),
         }
     }
-    let mut out = String::new();
-    child.stdout.take()?.read_to_string(&mut out).ok()?;
-    Some(out)
+    let mut out = Vec::new();
+    child.stdout.take()?.read_to_end(&mut out).ok()?;
+    // A path on some command line can be in the system's own encoding.
+    Some(String::from_utf8_lossy(&out).into_owned())
 }
 
 // ---- subagents ----------------------------------------------------------------------------
@@ -755,6 +778,36 @@ mod tests {
         assert!(!headless("node gemini.js -- -p"));
         // A flag before the program's own name isn't Gemini CLI's (`node -p` prints).
         assert!(!headless("node -p gemini.js"));
+    }
+
+    #[test]
+    fn the_node_an_agent_brings_along_isnt_its_program() {
+        // Qwen Code's standalone install, where any argument of its own is a prompt.
+        let any = |args: &[String]| !args.is_empty();
+        let own = |rest: &str| {
+            let line = format!(
+                "/home/me/.local/lib/qwen-code/node/bin/node \
+                 /home/me/.local/lib/qwen-code/lib/cli-entry.js {rest}"
+            );
+            headless_from_chain(&[args(&line)], "qwen", any)
+        };
+        assert_eq!(own(""), Some(false));
+        assert_eq!(own("fix"), Some(true));
+        // That Node.js running something else.
+        let other = args(r"C:\qwen-code\node\node.exe server.js");
+        assert_eq!(headless_from_chain(&[other], "qwen", any), None);
+    }
+
+    #[test]
+    fn a_resumed_headless_session_is_looked_up_again() {
+        assert!(still_headless(None, || Some(true)));
+        assert!(!still_headless(None, || None));
+        // `qwen -p`, then `qwen --resume` to type into it.
+        assert!(!still_headless(Some("1"), || Some(false)));
+        // Nothing found this time, so the last answer stands.
+        assert!(still_headless(Some("1"), || None));
+        // Once typed into it's yours, with no lookup at each prompt.
+        assert!(!still_headless(Some("0"), || unreachable!()));
     }
 
     #[test]

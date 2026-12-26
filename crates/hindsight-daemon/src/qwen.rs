@@ -9,7 +9,10 @@
 //! * **Tokens and the model** are in the session's chat file (`transcript_path`, JSONL): one
 //!   `assistant` line per model request. [`run_usage`] adds up a run's.
 //! * **Stopping it** runs no hook, unless a tool was running. The next prompt finds the run
-//!   still open, and ends it where the chat file says it ended.
+//!   still open, and ends it where the chat file says it ended. A message you send while it
+//!   works has the running prompt's `prompt_id`, and ends nothing.
+//! * **`Stop` can come again** for the same prompt, when another hook sends the agent back to
+//!   work. Each one counts what came after the last.
 //! * **Headless runs.** `qwen "..."` and `qwen -p "..."` run the same hooks and nothing in the
 //!   payload says so; the command line does (see `gemini::session_is_headless`).
 //!
@@ -117,6 +120,16 @@ fn open_key(session: &str) -> String {
     format!("qwen_run:{session}")
 }
 
+/// The key of a session's last prompt; the value is its hashed `prompt_id`.
+fn prompt_key(session: &str) -> String {
+    format!("qwen_prompt:{session}")
+}
+
+/// The key of how far into a session's chat its last `Stop` counted.
+fn counted_key(session: &str) -> String {
+    format!("qwen_counted:{session}")
+}
+
 /// What `emit` can't get from the payload alone, put on `input`: whether a prompt was typed,
 /// and a finished run's tokens. Returns the run before this prompt if you stopped it.
 pub fn annotate(
@@ -142,6 +155,15 @@ pub fn annotate(
                     "qwen",
                     args_are_headless,
                 )?;
+            let prompt = text(v, "prompt_id").map(|id| hasher.hash(id));
+            if prompt.is_some() && prompt == db.kv_get(&prompt_key(&session))? {
+                // You sent it while the agent works: the run goes on.
+                return Ok(None);
+            }
+            if let Some(prompt) = &prompt {
+                db.kv_set(&prompt_key(&session), prompt)?;
+            }
+            db.kv_delete(&counted_key(&session))?;
             let open = db.kv_get_ms(&open_key(&session))?;
             db.kv_set_ms(&open_key(&session), at)?;
             let Some(since) = open else {
@@ -156,12 +178,19 @@ pub fn annotate(
             }))
         }
         Some("Stop") if input.agent_id.is_none() => {
-            let since = db.kv_get_ms(&open_key(&session))?;
+            let since = match db.kv_get_ms(&open_key(&session))? {
+                Some(began) => Some(began),
+                None => db.kv_get_ms(&counted_key(&session))?,
+            };
             db.kv_delete(&open_key(&session))?;
             let usage = chat.and_then(|p| {
                 await_reply(p, text(v, "last_assistant_message"));
                 run_usage(p, since, None).ok()
             });
+            if let Some(last) = usage.as_ref().and_then(|u| u.last) {
+                let next = last + chrono::Duration::milliseconds(1);
+                db.kv_set_ms(&counted_key(&session), next)?;
+            }
             input.agent_usage = Some(match usage {
                 Some(u) => ReportedUsage {
                     model: u.model,
@@ -526,22 +555,59 @@ mod tests {
         let h = hasher();
         let key = format!("qwen_headless:{}", h.hash(SESSION));
         db.kv_set(&key, "0").unwrap();
-        let send = |event: &str, at: &str| {
-            let v = payload(event, at, json!({"transcript_path": chat, "prompt": "go"}));
+        let send = |event: &str, prompt: u8, at: &str| {
+            let v = payload(
+                event,
+                at,
+                json!({"transcript_path": chat, "prompt": "go",
+                    "prompt_id": format!("{SESSION}########{prompt}")}),
+            );
             let mut input = translate(&v);
             let stopped = annotate(&db, &h, &v, &mut input, Utc::now()).unwrap();
             (input, stopped)
         };
-        let (first, none) = send("UserPromptSubmit", "2026-12-25T10:00:00Z");
+        let (first, none) = send("UserPromptSubmit", 0, "2026-12-25T10:00:00Z");
         assert!(!first.headless && none.is_none());
-        let (_, stopped) = send("UserPromptSubmit", "2026-12-25T10:05:00Z");
+        // Sent while it works: same prompt id, and the run goes on.
+        assert!(send("UserPromptSubmit", 0, "2026-12-25T10:00:05Z")
+            .1
+            .is_none());
+        let (_, stopped) = send("UserPromptSubmit", 1, "2026-12-25T10:05:00Z");
         let stopped = stopped.unwrap();
         assert_eq!(stopped.at, time("2026-12-25T10:00:09Z"));
         assert_eq!(stopped.usage.tokens.input, 800);
         // A run that ends on its own leaves nothing for the next prompt.
-        let (end, _) = send("Stop", "2026-12-25T10:06:00Z");
+        let (end, _) = send("Stop", 1, "2026-12-25T10:06:00Z");
         assert!(end.agent_usage.is_some());
-        assert!(send("UserPromptSubmit", "2026-12-25T10:07:00Z").1.is_none());
+        assert!(send("UserPromptSubmit", 2, "2026-12-25T10:07:00Z")
+            .1
+            .is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_second_stop_counts_only_what_came_after_the_first() {
+        let dir = std::env::temp_dir().join(format!("hindsight-qwen-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let chat = dir.join("chat.jsonl");
+        let db = Db::open(&dir.join("t.db")).unwrap();
+        let h = hasher();
+        db.kv_set(&format!("qwen_headless:{}", h.hash(SESSION)), "0")
+            .unwrap();
+        let send = |event: &str, at: &str| {
+            let v = payload(event, at, json!({"transcript_path": chat, "prompt": "go"}));
+            let mut input = translate(&v);
+            annotate(&db, &h, &v, &mut input, Utc::now()).unwrap();
+            input.agent_usage.map(|u| (u.input, u.reply_chars))
+        };
+        let mut log = prompt("2026-12-25T10:00:00.100Z") + &reply("2026-12-25T10:00:09Z", "done");
+        std::fs::write(&chat, &log).unwrap();
+        send("UserPromptSubmit", "2026-12-25T10:00:00Z");
+        assert_eq!(send("Stop", "2026-12-25T10:00:09Z"), Some((800, Some(4))));
+        // Another hook sent it back to work.
+        log += &reply("2026-12-25T10:00:20Z", "tested");
+        std::fs::write(&chat, &log).unwrap();
+        assert_eq!(send("Stop", "2026-12-25T10:00:20Z"), Some((800, Some(6))));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
