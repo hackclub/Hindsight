@@ -1673,9 +1673,9 @@ function string(n = KNOTS) {
 }
 
 const CHEV = [[[82.6, 95.6], [104.5, 106], [83.1, 116.1]], [[188.6, 95.6], [166.7, 106], [188.1, 116.1]]]; // > and <
-const INK = '#f00', DULL = '#0f0', TOUCH = '#00f', DARK = '#ff0', still = matchMedia('(prefers-reduced-motion: reduce)');
+const INK = '#f00', DULL = '#0f0', TOUCH = '#00f', still = matchMedia('(prefers-reduced-motion: reduce)');
 const blue = document.createElement('canvas'), canvas = document.createElement('canvas'), screen = canvas.getContext('2d'), mask = document.createElement('canvas'), ctx = mask.getContext('2d', { willReadFrequently: true }); if (!screen || !ctx) return;
-const bins = newBins(), lamp = { x: 0, y: 0, to: null }; let cell = 4, cols = 0, rows = 0, cov = F(0), dull = F(0), lit = F(0), tube = F(0), dark = F(0), face = F(0), hump = F(0), tmp = F(0), warmth = F(0), body = 0, hot = false;
+const bins = newBins(), lamp = { x: 0, y: 0, to: null }; let cell = 4, cols = 0, rows = 0, cov = F(0), dull = F(0), lit = F(0), tube = F(0), tmp = F(0), warmth = F(0), hot = false;
 const x = F(ALL + 2), y = F(ALL + 2), w = F(ALL + 2), far = F(ALL + 2), peak = F(KNOTS), left = F(ALL * 2), right = F(ALL * 2), heat = F(KNOTS).fill(-.4), rope = string();
 const press = (v) => 1 + .03 * sin(v * .021 + 1) + .018 * sin(v * .053 + 4); // the hand presses unevenly, slowly
 const BYTE = 0;
@@ -1688,7 +1688,7 @@ function layout() {
   D = [A, { ...layDown(n, ([a, b]) => [x0 + (a + 2) * k, base - b * k], W, base), s: k, thick: min(8 * s, 9.6 * k), eye: k * .92, look: [3.4 * k, 2.4 * k] }];
   rope.tie(D[mode].ties);
   // about four dots across the line. A pixel of the small painting is a dot, and its smoothed edge says how much of it is covered
-  const d = dpr(); cell = clamp(A.thick / 4.4, 2.2, 6); cols = ceil(W / cell); rows = ceil(H / cell); [cov, dull, lit, tube, dark, face, hump, tmp, warmth] = Array.from({ length: 9 }, () => F(cols * rows));
+  const d = dpr(); cell = clamp(A.thick / 4.4, 2.2, 6); cols = ceil(W / cell); rows = ceil(H / cell); [cov, dull, lit, tube, tmp, warmth] = Array.from({ length: 6 }, () => F(cols * rows));
   mask.width = cols; mask.height = rows; ctx.setTransform(1 / cell, 0, 0, 1 / cell, 0, 0); ctx.lineJoin = ctx.lineCap = 'round';
   for (const c of [blue, canvas]) { c.width = round(W * d); c.height = round(H * d); }
   screen.setTransform(d, 0, 0, d, 0, 0); screen.lineCap = 'round'; if (!lamp.x) [lamp.x, lamp.y] = rest();
@@ -1743,7 +1743,6 @@ function step(dt) {
   }
   while (waves.length && waves[0].r > W * 1.2) waves.shift();
   rope.step(dt, hold); for (let i = 0; i < KNOTS; i++) heat[i] = max(-.4, heat[i] - dt / 10);
-  body += ((mode === BYTE && t > DRAW && (!change || change.taut && rise > .9) ? 1 : 0) - body) * (1 - exp(-dt * 7)); // his head fills in once the line stands
 }
 
 let shown = ALL; const knot = (u, i) => { const { lo, hi } = D[mode]; return mix(u[lo[i]], u[hi[i]], i / STEP % 1); };
@@ -1810,15 +1809,12 @@ function eye(L) {
     const under = j > N, q = -cos((under ? N * 2 + 1 - j : j) / N * PI), ex = q * mix(12.6, 8.4, oval), h = mix(3.25, 8.4, tall) * (1 - q * q) ** mix(.22, .5, oval) * (under ? 1 : -1), a = atan2(h, ex), hand = 1 + oval * (.009 * cos(2 * a + own) + .005 * cos(3 * a + own * 2));
     ctx.lineTo(cx + ex * hand * u, cy + (mix(3 - (ex / 10.4) ** 2 * 5.5, 0, oval) + h * hand) * u);
   }
-  ctx.fillStyle = mode === BYTE ? DARK : INK; ctx.fill();
+  ctx.fillStyle = INK; ctx.fill();
 }
 function draw() {
-  if (still.matches) body = mode === BYTE ? 1 : 0;
   pose(); const d = D[mode]; ctx.clearRect(0, 0, W + cell, H + cell);
-  if (body > .02) { ctx.fillStyle = '#000'; ctx.beginPath(); for (let i = FROM.main; i < FROM.l1; i++) if (d.kind[i] === LINE) ctx.lineTo(x[i], y[i]); ctx.lineTo(x[FROM.l1 - 1], H * 2); ctx.lineTo(x[FROM.main], H * 2); ctx.fill(); } // black: his head, under the line
   const eyed = (i) => d.kind[i] === EYE && (i < FROM.l3 ? open[1] > .02 && !tight[1] : open[0] > .02 && !tight[0]);
-  const mark = (i) => mode === BYTE && (d.kind[i] === EYE || d.kind[i] === FACE); // his eyes and mouth: white while the line draws them, dark once his head is there
-  ink(INK, (i) => d.kind[i] !== GREY && !mark(i) && !eyed(i)); if (mode === BYTE) ink(DARK, (i) => mark(i) && !eyed(i), () => 1 - .38 * body); ink(DULL, (i) => d.kind[i] === GREY); eye(true); eye(false);
+  ink(INK, (i) => d.kind[i] !== GREY && !eyed(i)); ink(DULL, (i) => d.kind[i] === GREY); eye(true); eye(false);
   for (let i = 0, from = 0, top = 0; i <= KNOTS; i++) { if (i < KNOTS && heat[i] > 0) top = max(top, heat[i]); else { peak.fill(top, from, i + 1); from = i + 1; top = 0; } }
   ink(TOUCH, (i) => d.kind[i] !== EYE && d.kind[i] !== GREY && knot(heat, i) > 0, (i) => (i >= ALL ? 1 : sqrt(clamp((peak[i / STEP | 0] || peak[ceil(i / STEP)]) * 7))), .4, true); // shorter, then thinner
   dots();
@@ -1829,31 +1825,25 @@ function soften(a, r) {
   for (let q = 0; q < rows; q++) run(a.subarray(q * cols), tmp.subarray(q * cols), cols, 1);
   for (let i = 0; i < cols; i++) run(tmp.subarray(i), a.subarray(i), rows, cols);
 }
-/* The line is a round cord and his head a cushion under it. Both get a height, and its slope says which way a dot faces.
-   The light comes from above and leans to your pointer, and the cord drops its shadow on him. Around the pointer it's blue */
+/* The line is a round cord: it gets a height, and the slope of that says which way a dot faces.
+   The light comes from above and leans to your pointer. Around the pointer it's blue */
 function dots() {
-  const px = ctx.getImageData(0, 0, cols, rows).data, puff = max(2, round(8 * A.s / cell)), foot = base + thick * .5, reach = 66 * A.s, at = (h, k) => h[k] || 0; bins.forEach((b) => { b.length = 0; });
+  const px = ctx.getImageData(0, 0, cols, rows).data, reach = 66 * A.s, at = (h, k) => h[k] || 0; bins.forEach((b) => { b.length = 0; });
   for (let k = 0, p = 0; k < cov.length; k++, p += 4) {
-    const a = px[p + 3] / 255; face[k] = hump[k] = a; if (!a) { cov[k] = tube[k] = dull[k] = lit[k] = dark[k] = 0; continue; }
-    const both = min(px[p], px[p + 1]); dark[k] = both / 255 * a; dull[k] = (px[p + 1] - both) / 255 * a; lit[k] = px[p + 2] / 255 * a; cov[k] = tube[k] = (px[p] - both) / 255 * a + dull[k] + lit[k];
+    const a = px[p + 3] / 255; if (!a) { cov[k] = tube[k] = dull[k] = lit[k] = 0; continue; }
+    dull[k] = px[p + 1] / 255 * a; lit[k] = px[p + 2] / 255 * a; cov[k] = tube[k] = a;
   }
-  soften(tube, 1); soften(tube, 1); if (body > .02) { soften(hump, puff); soften(hump, puff); }
+  soften(tube, 1); soften(tube, 1);
   hot = false; screen.clearRect(0, 0, W, H); screen.fillStyle = '#0e0e0f';
   for (let q = 0, k = 0; q < rows; q++) for (let i = 0, from = -1; i < cols; i++, k++) {
     const X = (i + .5) * cell, Y = (q + .5) * cell; if (hand) warmth[k] = max(warmth[k], 1.5 - 1.5 * hypot(hand[0] - X, hand[1] - Y) / reach); if (warmth[k] > 0) hot = true;
-    const c = cov[k], cord = c > .3, in_ = cord || (face[k] > .5 && Y < foot); if (in_ && from < 0) from = i; if (from >= 0 && (!in_ || i === cols - 1)) { screen.fillRect(from * cell, q * cell, (i - from + (in_ ? 1 : 0)) * cell, cell); from = -1; } // no blue shows between the dots
+    const c = cov[k], in_ = c > .3; if (in_ && from < 0) from = i; if (from >= 0 && (!in_ || i === cols - 1)) { screen.fillRect(from * cell, q * cell, (i - from + (in_ ? 1 : 0)) * cell, cell); from = -1; } // no blue shows between the dots
     if (!in_) continue;
-    const bay = BAYER[(q & 7) * 8 + (i & 7)] - .5, dx = lamp.x - X, dy = lamp.y - Y, l = hypot(dx, dy) + 90 * A.s, lx = dx / l * .8, ly = dy / l * .6 - .55, h = cord ? tube : hump, steep = cord ? 2.4 : puff * 1.9;
-    const nx = (at(h, k - 1) - at(h, k + 1)) * steep, ny = (at(h, k - cols) - at(h, k + cols)) * steep, g = (nx * lx + ny * ly + .8) / hypot(lx, ly, .8) / hypot(nx, ny, 1); let n = 0, v = 0;
-    if (cord) {
-      const f = g * (dull[k] > c / 2 ? .5 : 1) + bay * .2; n = f > .48 ? 2 : f > .2 ? 1 : 0; v = n === 2 ? .8 + (f - .48) * .4 : .86;
-      if (lit[k] > c / 2 || warmth[k] + bay * .8 > .5) n = f > .36 ? 1 : 0;
-      v *= min(1, c * 1.3);
-    } else if (dark[k] > .3 && body < .5) { n = 2; v = .86 * (1 - 2 * body); }
-    else if (dark[k] < .45 && at(face, k - 2 * cols) > .5) {
-      const shade = clamp(at(tube, k + round(lx * 5) + round(ly * 5) * cols) * 1.5), f = (.3 + .8 * g) * (1 - .55 * shade) * min(1, .2 + (foot - Y) / thick) * body + bay * .3;
-      n = f > .62 ? 2 : f > .28 ? 1 : 0; v = n === 2 ? .8 + (f - .62) * .3 : n ? .74 + (f - .28) * .3 : max(0, f) * 3;
-    }
+    const bay = BAYER[(q & 7) * 8 + (i & 7)] - .5, dx = lamp.x - X, dy = lamp.y - Y, l = hypot(dx, dy) + 90 * A.s, lx = dx / l * .8, ly = dy / l * .6 - .55;
+    const nx = (at(tube, k - 1) - at(tube, k + 1)) * 2.4, ny = (at(tube, k - cols) - at(tube, k + cols)) * 2.4, g = (nx * lx + ny * ly + .8) / hypot(lx, ly, .8) / hypot(nx, ny, 1);
+    const f = g * (dull[k] > c / 2 ? .5 : 1) + bay * .2; let n = f > .48 ? 2 : f > .2 ? 1 : 0, v = n === 2 ? .8 + (f - .48) * .4 : .86;
+    if (lit[k] > c / 2 || warmth[k] + bay * .8 > .5) n = f > .36 ? 1 : 0;
+    v *= min(1, c * 1.3);
     const z = min(SIZES, round(v * SIZES)); if (z > 0) bins[n * SIZES + z - 1].push(X, Y);
   }
   drawBins(screen, bins, cell);
