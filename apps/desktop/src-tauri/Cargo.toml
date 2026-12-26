@@ -19,7 +19,7 @@ tauri-build = { version = "2.6.3", features = [] }
 
 [dependencies]
 directories = "6.0.0"
-hindsight-core = { version = "0.1.0", path = "../../../crates/hindsight-core" }
+hindsight-core = { path = "../../../crates/hindsight-core" }
 open = "5.4.5"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }

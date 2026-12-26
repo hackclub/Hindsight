@@ -18,7 +18,7 @@ dotenvy = "0.15.7"
 ed25519-dalek = "2.1.1"
 futures-util = "0.3.34"
 hex = "0.4.3"
-hindsight-core = { version = "0.1.0", path = "../hindsight-core" }
+hindsight-core = { path = "../hindsight-core" }
 rand = "0.9.5"
 reqwest = { version = "0.13.3", default-features = false, features = ["json", "form", "rustls"] }
 rust-embed = { version = "8.14.0", features = ["mime-guess", "include-exclude"] }
