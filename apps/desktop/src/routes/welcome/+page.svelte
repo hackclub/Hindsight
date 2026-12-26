@@ -224,17 +224,19 @@
   /* ---- the page: one centred column ---- */
 
   /* Setup fits the window and never scrolls; only a window too small to hold a step
-     scrolls, rather than cutting its buttons off. */
+     scrolls, rather than cutting its buttons off. The bar stays hidden until a window is
+     clearly too small, since a step coming in would make it flash. */
   .page {
     flex: 1;
     min-height: 0;
-    overflow: hidden;
+    overflow: hidden auto;
+    scrollbar-width: none;
     padding: 0 24px;
   }
 
   @media (max-height: 620px), (max-width: 560px) {
     .page {
-      overflow-y: auto;
+      scrollbar-width: auto;
     }
   }
 

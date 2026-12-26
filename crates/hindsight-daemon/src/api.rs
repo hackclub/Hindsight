@@ -546,7 +546,7 @@ fn claude_hooks_installed() -> bool {
 }
 
 /// Whether Codex's user `hooks.json` (`$CODEX_HOME` or `~/.codex`) has our hooks. Codex
-/// still runs them only once you've trusted them, which can't be seen from here.
+/// still runs them only once you've trusted them (`connect` asks for that).
 fn codex_hooks_installed() -> bool {
     crate::config::env_dir("CODEX_HOME")
         .or_else(|| crate::config::home_dir().map(|h| h.join(".codex")))

@@ -52,6 +52,8 @@ pub enum Outcome {
     Disconnected(String),
     NotConnected,
     NotInstalled,
+    /// Everything Hindsight can do is done; says the step only you can take.
+    NeedsYou(String),
     /// Installed, but left alone; says why.
     Skipped(String),
 }
@@ -64,6 +66,7 @@ impl std::fmt::Display for Outcome {
             Outcome::Disconnected(how) => write!(f, "disconnected: {how}"),
             Outcome::NotConnected => f.write_str("not connected"),
             Outcome::NotInstalled => f.write_str("not installed"),
+            Outcome::NeedsYou(what) => write!(f, "needs you: {what}"),
             Outcome::Skipped(why) => write!(f, "skipped: {why}"),
         }
     }
@@ -97,16 +100,29 @@ impl Places {
 }
 
 /// `hindsight-daemon connect`. Returns false when a tool failed.
+///
+/// Each tool's line is printed as soon as it's known, since setup shows them as they come.
+/// Starting an editor's command-line tool takes seconds, so those are named first, then run
+/// side by side while everything else is already done.
 pub fn connect(exe: &Path, vsix: Option<&Path>, jetbrains: Option<&Path>) -> Result<bool> {
     let places = Places::detect()?;
+    for editor in &EDITORS {
+        if editor_installed(
+            editor,
+            &places.home,
+            find_cli(editor.cli, &places.home).as_deref(),
+        ) {
+            println!("{:<17} connecting", editor.name);
+        }
+    }
     let mut steps = vec![
         ("Claude Code", connect_claude(&places.claude, exe)),
-        ("Codex", connect_codex(&places.codex, exe)),
+        (
+            "Codex",
+            connect_codex(&places.codex, exe).map(|o| ask_codex_trust(&places.codex, o)),
+        ),
         ("OpenCode", connect_opencode(&places.opencode, exe)),
     ];
-    for editor in &EDITORS {
-        steps.push((editor.name, connect_editor(editor, &places.home, vsix)));
-    }
     let cursor = places.home.join(".cursor");
     let cursor_installed = cursor_installed(&cursor, &places.home);
     steps.push((
@@ -157,7 +173,19 @@ pub fn connect(exe: &Path, vsix: Option<&Path>, jetbrains: Option<&Path>) -> Res
             exe,
         ),
     ));
-    Ok(report(&steps))
+    let mut ok = report(&steps);
+    std::thread::scope(|scope| {
+        let (done, results) = std::sync::mpsc::channel();
+        for editor in &EDITORS {
+            let (done, home) = (done.clone(), &places.home);
+            scope.spawn(move || done.send((editor.name, connect_editor(editor, home, vsix))));
+        }
+        drop(done);
+        for step in results {
+            ok &= report(&[step]);
+        }
+    });
+    Ok(ok)
 }
 
 /// `hindsight-daemon disconnect`. Returns false when a tool failed.
@@ -595,6 +623,87 @@ fn connect_codex(dir: &Path, exe: &Path) -> Result<Outcome> {
         "hooks added to {}; trust them in Codex (Settings > Hooks, or /hooks)",
         path.display()
     )))
+}
+
+/// Say so when Codex isn't running our hooks yet because you haven't trusted them.
+fn ask_codex_trust(dir: &Path, outcome: Outcome) -> Outcome {
+    match outcome {
+        // Just written, so whatever was trusted there before was another hook.
+        Outcome::Connected(how) => Outcome::NeedsYou(how),
+        Outcome::AlreadyConnected if !codex_trusts_us(dir) => Outcome::NeedsYou(
+            "trust Hindsight's hooks in Codex (Settings > Hooks, or /hooks)".into(),
+        ),
+        other => other,
+    }
+}
+
+/// Whether Codex has every hook of ours down as trusted. It keeps that in `config.toml`, as
+/// `[hooks.state.'<hooks.json>:user_prompt_submit:0:0']` with a hash of the hook (seen in
+/// Codex 0.172). The hash isn't checked, so a hook that changed since you trusted it still
+/// counts as trusted; so does a `config.toml` that can't be read, rather than asking for
+/// something you may have done.
+fn codex_trusts_us(dir: &Path) -> bool {
+    let path = dir.join("hooks.json");
+    let (Ok(Some(hooks)), Ok(config)) = (
+        read_optional(&path),
+        read_optional(&dir.join("config.toml")),
+    ) else {
+        return true;
+    };
+    let Ok(hooks) = parse_settings(&hooks, &path) else {
+        return true;
+    };
+    let config = config.unwrap_or_default();
+    let Ok(config) = config
+        .trim_start_matches('\u{feff}')
+        .parse::<toml_edit::DocumentMut>()
+    else {
+        return true;
+    };
+    let same_file = |named: &str| {
+        let named = Path::new(named);
+        named == path
+            || (cfg!(windows) && named.as_os_str().eq_ignore_ascii_case(path.as_os_str()))
+            || std::fs::canonicalize(named)
+                .is_ok_and(|n| std::fs::canonicalize(&path).is_ok_and(|p| p == n))
+    };
+    // `<event>:<group>:<hook>` of everything trusted in this file.
+    let trusted: Vec<&str> = config
+        .get("hooks")
+        .and_then(|h| h.get("state"))
+        .and_then(toml_edit::Item::as_table_like)
+        .into_iter()
+        .flat_map(toml_edit::TableLike::iter)
+        .filter(|(_, state)| state.get("trusted_hash").is_some())
+        .filter_map(|(key, _)| {
+            let at = key.rmatch_indices(':').nth(2)?.0;
+            same_file(&key[..at]).then_some(&key[at + 1..])
+        })
+        .collect();
+    let events = hooks.get("hooks").and_then(Value::as_object);
+    events.into_iter().flatten().all(|(event, groups)| {
+        let event = snake_case(event);
+        let groups = groups.as_array().into_iter().flatten().enumerate();
+        groups
+            .flat_map(|(g, group)| {
+                let list = group["hooks"].as_array().into_iter().flatten().enumerate();
+                list.map(move |(h, hook)| (g, h, hook))
+            })
+            .filter(|(_, _, hook)| is_our_hook(hook))
+            .all(|(g, h, _)| trusted.contains(&format!("{event}:{g}:{h}").as_str()))
+    })
+}
+
+/// `UserPromptSubmit` to `user_prompt_submit`.
+fn snake_case(name: &str) -> String {
+    let mut out = String::with_capacity(name.len() + 4);
+    for c in name.chars() {
+        if c.is_ascii_uppercase() && !out.is_empty() {
+            out.push('_');
+        }
+        out.push(c.to_ascii_lowercase());
+    }
+    out
 }
 
 fn disconnect_codex(dir: &Path) -> Result<Outcome> {
@@ -1428,13 +1537,17 @@ fn connect_editor(editor: &Editor, home: &Path, vsix: Option<&Path>) -> Result<O
 /// `cli`: the editor's command-line tool, if found. The editor counts as installed once it
 /// has run (its data folder) or when its tool is there: right after installing, the folder
 /// doesn't exist yet (seen with Cursor).
+fn editor_installed(editor: &Editor, home: &Path, cli: Option<&Path>) -> bool {
+    home.join(editor.data_dir).is_dir() || cli.is_some()
+}
+
 fn connect_editor_with(
     editor: &Editor,
     home: &Path,
     vsix: Option<&Path>,
     cli: Option<PathBuf>,
 ) -> Result<Outcome> {
-    if !home.join(editor.data_dir).is_dir() && cli.is_none() {
+    if !editor_installed(editor, home, cli.as_deref()) {
         return Ok(Outcome::NotInstalled);
     }
     let Some(vsix) = vsix else {
@@ -1562,18 +1675,15 @@ fn connect_zed(data_dirs: &[PathBuf], exe: &Path) -> Result<Outcome> {
         write_atomic(&path, &exe)?;
         written.push(path.display().to_string());
     }
-    let hint = if missing_extension {
-        "; add the Hindsight extension in Zed (see adapters/zed/README.md)"
+    Ok(if missing_extension {
+        Outcome::NeedsYou(
+            "add the Hindsight extension in Zed to count your typing (see adapters/zed/README.md)"
+                .into(),
+        )
+    } else if written.is_empty() {
+        Outcome::AlreadyConnected
     } else {
-        ""
-    };
-    Ok(match (written.is_empty(), missing_extension) {
-        (true, false) => Outcome::AlreadyConnected,
-        (true, true) => Outcome::Skipped(format!("daemon path already written{hint}")),
-        (false, _) => Outcome::Connected(format!(
-            "daemon path written to {}{hint}",
-            written.join(", ")
-        )),
+        Outcome::Connected(format!("daemon path written to {}", written.join(", ")))
     })
 }
 
@@ -2392,6 +2502,47 @@ mod tests {
     }
 
     #[test]
+    fn codex_asks_for_trust_until_every_hook_of_ours_has_it() {
+        let dir = temp_dir("codex-trust");
+        let path = dir.join("hooks.json");
+        let connect = || ask_codex_trust(&dir, connect_codex(&dir, &exe()).unwrap());
+        // Yours comes first, so ours is group 1 of `Stop`.
+        let yours = serde_json::json!({
+            "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "notify" }] }] }
+        });
+        std::fs::write(&path, yours.to_string()).unwrap();
+        assert!(matches!(connect(), Outcome::NeedsYou(_)));
+        assert!(matches!(connect(), Outcome::NeedsYou(_)));
+
+        let trust = |file: &Path, stop: usize| {
+            let events = read_json(&path)["hooks"].as_object().unwrap().clone();
+            let config: String = events
+                .keys()
+                .map(|event| {
+                    let group = if event == "Stop" { stop } else { 0 };
+                    format!(
+                        "[hooks.state.'{}:{}:{group}:0']\ntrusted_hash = \"sha256:00\"\n",
+                        file.display(),
+                        snake_case(event)
+                    )
+                })
+                .collect();
+            std::fs::write(dir.join("config.toml"), config).unwrap();
+        };
+        // Trust in your own hook, or in a project's file, isn't trust in ours.
+        trust(&path, 0);
+        assert!(matches!(connect(), Outcome::NeedsYou(_)));
+        trust(Path::new("/repo/.codex/hooks.json"), 1);
+        assert!(matches!(connect(), Outcome::NeedsYou(_)));
+        trust(&path, 1);
+        assert_eq!(connect(), Outcome::AlreadyConnected);
+        // One it can't read doesn't ask for what may be done already.
+        std::fs::write(dir.join("config.toml"), "= not toml").unwrap();
+        assert_eq!(connect(), Outcome::AlreadyConnected);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn claude_without_settings_gets_a_new_file_and_loses_it_cleanly() {
         let dir = temp_dir("claude-empty");
         assert!(matches!(
@@ -2530,6 +2681,14 @@ mod tests {
         let zed = home.join("zed");
         let dirs = vec![zed.clone(), home.join("flatpak-zed")];
         assert_eq!(connect_zed(&dirs, &exe()).unwrap(), Outcome::NotInstalled);
+
+        // Without the extension the path is there for it, but nothing reads it yet.
+        std::fs::create_dir_all(zed.join("extensions")).unwrap();
+        assert!(matches!(
+            connect_zed(&dirs, &exe()).unwrap(),
+            Outcome::NeedsYou(_)
+        ));
+        disconnect_zed(&dirs).unwrap();
 
         std::fs::create_dir_all(zed.join("extensions").join("installed").join("hindsight"))
             .unwrap();

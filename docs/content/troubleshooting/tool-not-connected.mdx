@@ -7,11 +7,11 @@ sidebar:
 
 ## What you see
 
-- Setup's tools step shows a **!** and "I couldn't connect this one by myself" next to a tool. Hover over that line to see the reason.
-- A tool you use isn't listed at all. It's under "Not installed on this computer".
+- Setup's tools step shows a **!** on a tool, and a line under the pile that says why. Red means it couldn't be connected, blue means there's a step only you can take.
+- A tool you use didn't drop in at all. It's under "Not on this computer".
 - You've used an agent for a while, and `events` in `hindsight-daemon status` hasn't moved. (See [troubleshooting](/troubleshooting#ask-the-tracker) for the command.)
 
-Setup tries each failed tool three times, two seconds apart, before it gives up and shows the warning. A tool that is still connecting shows a spinner.
+Setup tries each failed tool three times, two seconds apart, before it gives up and shows the warning. A tool that is still connecting stays grey. Once you've fixed something, press **Try again**, or just come back to the window: setup checks again by itself.
 
 ## Ask each tool what happened
 
@@ -29,6 +29,8 @@ The command ends each line with what happened. Here's what each one means and wh
 | --- | --- |
 | `not installed` | Hindsight didn't find the tool. For Claude Code and Codex, that means their folder (`~/.claude`, `~/.codex`) doesn't exist yet, so run the tool once. Hindsight connects again the next time the app starts, or right now if you run setup again. |
 | `<file> is not valid JSON (…); left it alone` | The tool's settings file has a mistake, such as a stray comma, and Hindsight won't edit a file it can't read. Fix the file, then run `connect` again. `is not a JSON object` means the file holds something else, like a list. |
+| `needs you: …` | Hindsight did its part, and the rest is up to you: [trusting its hooks in Codex](#codex-runs-nothing-until-you-trust-it) or [adding its extension in Zed](#zed-needs-its-extension). |
+| `connecting` | The editor's command-line tool is starting. A second line with the result follows. |
 | `skipped: …/plugins/hindsight holds another plugin; left it alone` | OpenCode already has something at that path that isn't Hindsight's. Move it, then connect again. |
 | `skipped: … is a link you made; left it alone` | The path is a symbolic link, which Hindsight treats as yours. Remove it if you want Hindsight to manage the plugin. |
 | ``skipped: can't find its `code` command`` | Hindsight couldn't find the editor's command-line tool (`code`, `cursor` or `antigravity-ide`) on your `PATH` or in the usual install places. Make the command available, then connect again. |
@@ -40,13 +42,13 @@ VS Code, Cursor and Antigravity share the last four lines, since they all take t
 
 ## Codex runs nothing until you trust it
 
-For Codex, `connect` reports `connected: hooks added to …; trust them in Codex (Settings > Hooks, or /hooks)`, and that last part is not optional. Codex skips a hook until you trust it, and Hindsight can't see from outside whether you have. Setup counts Codex as connected once the hooks are in the file.
+For Codex, `connect` reports `needs you: hooks added to …; trust them in Codex (Settings > Hooks, or /hooks)`, and that last part is not optional. Codex skips a hook until you trust it. Setup counts Codex as connected once Codex's `config.toml` says you trust every hook of ours. It can't tell when a hook changed after you trusted it, in which case Codex asks you again.
 
 If Codex prompts don't show up, open Codex, trust Hindsight's hooks, and send another prompt.
 
 ## Zed needs its extension
 
-For Zed, `connect` writes the path of the tracker where the Hindsight extension looks for it. If the extension isn't installed in Zed yet, the line reads `daemon path already written; add the Hindsight extension in Zed`. Add it in Zed's extensions. Zed's own agent needs nothing: Hindsight reads its saved threads.
+For Zed, `connect` writes the path of the tracker where the Hindsight extension looks for it. If the extension isn't installed in Zed yet, the line reads `needs you: add the Hindsight extension in Zed to count your typing`. Add it in Zed's extensions. Zed's own agent needs nothing: Hindsight reads its saved threads.
 
 ## Check a hook by hand
 

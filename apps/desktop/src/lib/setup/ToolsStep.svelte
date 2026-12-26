@@ -3,70 +3,64 @@
   import { connectTools, getConnections, type ToolSetup } from '#lib/api.ts';
   import { preview } from '#lib/settings/account.svelte.ts';
   import { next, say } from './flow.svelte';
-
-  // Each row is one tool as people know it; some are two things `connect` sets up (Cursor's
-  // agent hooks and the extension in Cursor). `parts` are the names `connect` prints, `conn`
-  // the ids `/v1/connections` uses for each part, in the same order (the fallback in a
-  // development build).
-  const tools = [
-    { id: 'claude', name: 'Claude Code', icon: 'claude-icon.svg', parts: ['Claude Code'], conn: ['claude_code'] },
-    { id: 'codex', name: 'Codex', icon: 'openai-icon.svg', parts: ['Codex'], conn: ['codex'] },
-    { id: 'cursor', name: 'Cursor', icon: 'cursor-icon.svg', parts: ['Cursor agent', 'Cursor'], conn: ['cursor_agent', 'cursor_editor'] },
-    { id: 'vscode', name: 'VS Code', icon: 'visual-studio-code.svg', parts: ['VS Code'], conn: ['vscode'] },
-    { id: 'copilot', name: 'Copilot', icon: 'github.svg', parts: ['Copilot'], conn: ['copilot'] },
-    { id: 'antigravity', name: 'Antigravity', icon: 'antigravity.svg', parts: ['Antigravity agent', 'Antigravity'], conn: ['antigravity_agent', 'antigravity_editor'] },
-    { id: 'gemini', name: 'Gemini CLI', icon: 'gemini.svg', parts: ['Gemini CLI'], conn: ['gemini_cli'] },
-    { id: 'opencode', name: 'OpenCode', icon: 'opencode-icon.svg', parts: ['OpenCode'], conn: ['opencode'] },
-    { id: 'zed', name: 'Zed', icon: 'zedindustries.svg', parts: ['Zed'], conn: ['zed_agent'] },
-    { id: 'pi', name: 'Pi', icon: 'pi-code.svg', parts: ['Pi'], conn: ['pi'] },
-    { id: 'qwen', name: 'Qwen Code', icon: 'qwen-icon.svg', parts: ['Qwen Code'], conn: ['qwen_code'] },
-    { id: 'kimi', name: 'Kimi Code', icon: 'kimi-icon.svg', parts: ['Kimi Code'], conn: ['kimi_code'] },
-    { id: 'cline', name: 'Cline', icon: 'cline-icon.svg', parts: ['Cline'], conn: ['cline'] },
-    { id: 'kilo', name: 'Kilo Code', icon: 'kilo.svg', parts: ['Kilo Code'], conn: ['kilo_code'] },
-    { id: 'jetbrains', name: 'JetBrains IDEs', icon: 'jetbrains-icon.svg', parts: ['JetBrains IDEs'], conn: ['jetbrains_editor'] },
-    { id: 'devin', name: 'Devin', icon: 'devin.svg', parts: ['Devin', 'Windsurf'], conn: ['devin_editor', 'windsurf_editor'] },
-    { id: 'vscodium', name: 'VSCodium', icon: 'vscodium.svg', parts: ['VSCodium'], conn: ['vscodium_editor'] },
-    { id: 'neovim', name: 'Neovim', icon: 'neovim.svg', parts: ['Neovim'], conn: ['neovim_editor'] },
-    { id: 'vim', name: 'Vim', icon: 'vim.svg', parts: ['Vim'], conn: ['vim_editor'] },
-    { id: 'sublime', name: 'Sublime Text', icon: 'sublimetext-icon.svg', parts: ['Sublime Text'], conn: ['sublime_editor'] }
-  ];
+  import { previewConnect } from './preview';
+  import ToolHeap from './ToolHeap.svelte';
+  import { tools, type Tile, type TileState } from './tools';
 
   /** A tool that failed is tried this many times, 2 s apart, before it's shown as needing a hand. */
   const TRIES = 3;
 
-  let results = $state<ToolSetup[] | null>(null);
+  /** The latest answer about each of `connect`'s tools, by its name. */
+  let results = $state<Record<string, ToolSetup>>({});
   let failedRuns = $state<Record<string, number>>({});
   let error = $state<string | null>(null);
-  /** Rows tick over one by one as the first answer comes in, so each check reads as its own. */
-  let revealed = $state(0);
+  let running = $state(false);
+  /** The tiles that have landed and show how they went. */
+  let lit = $state<string[]>([]);
 
-  type State = 'checking' | 'done' | 'stuck' | 'missing';
-  type Row = (typeof tools)[number] & { state: State; detail: string | null };
+  function stateOf(r: ToolSetup): TileState {
+    if (r.state === 'connected') return 'done';
+    if (r.state === 'needs_you') return 'ask';
+    if (r.state === 'skipped') return 'stuck';
+    if (r.state === 'failed' && (failedRuns[r.tool] ?? 0) >= TRIES) return 'stuck';
+    return 'connecting';
+  }
 
-  const rows = $derived.by<Row[]>(() => {
-    return tools.map((t) => {
-      if (!results) return { ...t, state: 'checking', detail: null };
-      const mine = results.filter((r) => t.parts.includes(r.tool));
-      const present = mine.filter((r) => r.state !== 'missing');
-      if (present.length === 0) return { ...t, state: 'missing', detail: null };
-      const skipped = present.find((r) => r.state === 'skipped');
-      if (skipped) return { ...t, state: 'stuck', detail: skipped.detail };
-      const failed = present.find((r) => r.state === 'failed');
-      if (failed) {
-        return (failedRuns[t.id] ?? 0) >= TRIES
-          ? { ...t, state: 'stuck', detail: failed.detail }
-          : { ...t, state: 'checking', detail: null };
-      }
-      return { ...t, state: 'done', detail: null };
-    });
+  const found = $derived(
+    tools.flatMap((t): Tile[] => {
+      const parts = t.parts.map((p) => results[p]).filter((r) => r && r.state !== 'missing');
+      if (parts.length === 0) return [];
+      // A tool is only as connected as its least connected part.
+      const worst = (['connecting', 'stuck', 'ask', 'done'] as const).find((s) => parts.some((r) => stateOf(r) === s)) ?? 'done';
+      return [{ ...t, state: worst, detail: parts.find((r) => stateOf(r) === worst)?.detail ?? null }];
+    })
+  );
+  const missing = $derived(tools.filter((t) => t.parts.every((p) => results[p]?.state === 'missing')));
+  /** Looking takes a moment even when there's nothing to find, so the page doesn't flip from
+   * one title to the next. */
+  let patient = $state(false);
+  /** Every tool has been looked for, whether or not it's connected yet. */
+  const looked = $derived((patient || found.length > 0) && tools.every((t) => t.parts.every((p) => results[p])));
+  const none = $derived(looked && found.length === 0);
+  const shown = $derived(found.filter((t) => lit.includes(t.id)));
+  const connected = $derived(shown.filter((t) => t.state === 'done').length);
+  const settled = $derived(looked && shown.length === found.length && found.every((t) => t.state !== 'connecting'));
+  const unfinished = $derived(settled ? found.filter((t) => t.state !== 'done') : []);
+
+  const title = $derived.by(() => {
+    if (!looked) return 'Looking for your apps';
+    if (none) return 'No apps yet';
+    if (!settled) return `Connecting ${Math.min(connected + 1, found.length)} of ${found.length}`;
+    if (unfinished.length) return `${connected} of ${found.length} connected`;
+    return found.length === 1 ? `${found[0].name} is connected` : `All ${found.length} connected`;
   });
 
-  const found = $derived(rows.filter((r) => r.state !== 'missing'));
-  const missing = $derived(results ? rows.filter((r) => r.state === 'missing') : []);
-  /** What a row shows: still spinning until its turn in the reveal comes. */
-  const shown = (r: Row, i: number): State => (i < revealed ? r.state : 'checking');
-  const settled = $derived(!!results && revealed >= found.length && found.every((r) => r.state === 'done' || r.state === 'stuck'));
-  const anyStuck = $derived(found.some((r) => r.state === 'stuck'));
+  /** `Codex, Cursor and VS Code`, or the first few and how many more. */
+  const names = $derived.by(() => {
+    const all = found.map((t) => t.name);
+    const listed = all.length > 7 ? [...all.slice(0, 5), `${all.length - 5} more`] : all;
+    return new Intl.ListFormat('en-GB', { type: 'conjunction' }).format(listed);
+  });
 
   // Continue stays grey while tools connect. Clicking it anyway turns it red and asks
   // "Skip?"; a second click skips. Left alone, it goes back to grey.
@@ -86,128 +80,142 @@
 
   $effect(() => {
     if (armed) say('dumb', 'Skip it? Anything still connecting won’t count until it’s set up.');
-    else if (!settled) say('agent', 'Hang on, I’m connecting to your tools. This only takes a moment.');
-    else if (found.length === 0) say('agent', 'I couldn’t find any agents or editors yet. Once you install one, I’ll connect to it the next time Hindsight starts.');
-    else if (anyStuck) say('agent', 'I couldn’t connect everything by myself, but that’s okay. Everything with a check is ready to go.');
-    else say('agent', 'All connected! Every prompt you send from now on shows up on your timeline.');
+    else if (!settled) say('agent', 'Hang on, I’m connecting to your apps. This only takes a moment.');
+    else if (found.length === 0) say('agent', 'Nothing yet. Install one, and I’ll find it next time Hindsight starts.');
+    else if (unfinished.length) say('agent', 'I couldn’t finish everything by myself, but that’s okay. Everything with a check is ready to go.');
+    else say('happy', 'All connected! Every prompt you send from now on shows up on your timeline. Go on, throw one.');
   });
 
-  // The browser preview acts it out: Codex needs one retry, Cursor isn't installed.
-  let previewRun = 0;
-  function sample(): ToolSetup[] {
-    previewRun += 1;
-    const ok = (tool: string): ToolSetup => ({ tool, state: 'connected', detail: null });
-    const no = (tool: string): ToolSetup => ({ tool, state: 'missing', detail: null });
-    return [
-      ok('Claude Code'),
-      previewRun > 1 ? ok('Codex') : { tool: 'Codex', state: 'failed', detail: 'hooks.json is locked' },
-      ok('OpenCode'), ok('VS Code'), no('Cursor'), no('Cursor agent'), no('Antigravity'), no('Antigravity agent'), no('Gemini CLI'), no('Copilot'), no('Zed'),
-      ...tools.slice(9).flatMap((t) => t.parts).map(no)
-    ];
+  function poke(t: Tile) {
+    if (settled) say('happy', t.line);
   }
 
-  /** A development build has no daemon of its own to connect: read what's there instead.
-   * An editor is listed only when it's on this computer, so one listed without the
+  function receive(r: ToolSetup) {
+    // Asked again about one that's connected: it stays that way unless the answer says otherwise.
+    if (r.state === 'connecting' && results[r.tool] && results[r.tool].state !== 'failed') return;
+    if (r.state === 'failed') failedRuns[r.tool] = (failedRuns[r.tool] ?? 0) + 1;
+    // Between two tries it's still connecting, with the reason it failed kept for the end.
+    if (r.state !== 'connecting' || !results[r.tool]) results[r.tool] = r;
+  }
+
+  /** A development build with no app installed has nothing to connect with: read what's there
+   * instead. An editor is listed only when it's on this computer, so one listed without the
    * extension is there but not connected; an agent not connected counts as not there. */
-  async function fromConnections(): Promise<ToolSetup[]> {
+  async function fromConnections(): Promise<void> {
     const list = await getConnections();
-    return tools.flatMap((t) =>
-      t.conn.map((id, i): ToolSetup => {
+    for (const t of tools) {
+      t.conn.forEach((id, i) => {
         const c = list.find((x) => x.id === id);
         const editor = id === 'vscode' || id.endsWith('_editor');
         const state = c?.connected ? 'connected' : editor && c ? 'failed' : 'missing';
-        return { tool: t.parts[i], state, detail: state === 'failed' ? (c?.detail ?? null) : null };
-      })
-    );
+        receive({ tool: t.parts[i], state, detail: state === 'failed' ? (c?.detail ?? null) : null });
+      });
+    }
   }
 
   async function check(): Promise<void> {
     try {
-      const got = preview ? (await new Promise((r) => setTimeout(r, 900)), sample()) : ((await connectTools()) ?? (await fromConnections()));
-      for (const t of tools) {
-        if (got.some((r) => t.parts.includes(r.tool) && r.state === 'failed')) failedRuns[t.id] = (failedRuns[t.id] ?? 0) + 1;
-      }
-      results = got;
+      if (preview) await previewConnect(receive);
+      else if (!(await connectTools(receive))) await fromConnections();
       error = null;
+      // An older tracker doesn't know every tool: one it says nothing about isn't there.
+      await new Promise((r) => setTimeout(r, 200));
+      for (const p of tools.flatMap((t) => t.parts)) results[p] ??= { tool: p, state: 'missing', detail: null };
     } catch (e) {
       error = String(e);
     }
   }
 
-  onMount(() => {
-    let alive = true;
-    let reveal: ReturnType<typeof setInterval> | undefined;
-    void (async () => {
+  let alive = true;
+
+  /** Connect everything, and again every 2 s while anything fails and has tries left. */
+  async function connect(): Promise<void> {
+    if (running) return;
+    running = true;
+    do {
       await check();
-      reveal = setInterval(() => {
-        revealed += 1;
-        if (revealed >= tools.length) clearInterval(reveal);
-      }, 350);
-      // Every 2 s, while anything is still being set up.
-      while (alive && !found.every((r) => r.state !== 'checking')) {
-        await new Promise((r) => setTimeout(r, 2000));
-        if (alive) await check();
-      }
-    })();
+      if (!found.some((t) => t.state === 'connecting') && !error) break;
+      await new Promise((r) => setTimeout(r, 2000));
+    } while (alive);
+    running = false;
+  }
+
+  function again() {
+    failedRuns = {};
+    // Those left alone are tried again too, so they show it.
+    for (const r of Object.values(results)) if (r.state === 'skipped' || r.state === 'needs_you') results[r.tool] = { ...r, state: 'connecting' };
+    void connect();
+  }
+
+  onMount(() => {
+    void connect();
+    const wait = setTimeout(() => (patient = true), 1200);
+    // Back from doing what an app asked for: see if that did it.
+    const back = () => {
+      if (unfinished.length) void connect();
+    };
+    window.addEventListener('focus', back);
     return () => {
       alive = false;
-      clearInterval(reveal);
+      window.removeEventListener('focus', back);
       clearTimeout(disarm);
+      clearTimeout(wait);
     };
   });
 
-  function hint(r: Row, s: State): string {
-    if (s === 'checking') return 'Connecting…';
-    if (s === 'stuck') return 'I couldn’t connect this one by myself';
-    return 'Connected';
-  }
+  const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 </script>
 
-<section class="su-step" aria-labelledby="tools-h">
+<section class="su-step" aria-labelledby="tools-h" class:hand={unfinished.length > 0} style:--rows={unfinished.length}>
   <header class="su-head">
-    <h1 id="tools-h" class="su-title">Here’s what I found</h1>
-    <p class="su-lede">Hindsight connects to your agents and editors on its own, so there’s nothing for you to install.</p>
+    <h1 id="tools-h" class="su-title" role="status">{#key looked}<span class="arrive">{title}</span>{/key}</h1>
+    <p class="su-lede names">{names}</p>
   </header>
 
   <div class="su-body">
-    {#if error && !results}
+    {#if error}
       <p class="st-status st-status--error" role="alert">{error}</p>
     {/if}
 
-    {#if !results}
-      <p class="looking" role="status"><span class="spinner" aria-hidden="true"></span>Looking for your tools…</p>
-    {:else if found.length}
-      <ul class="tools st-card st-card--rows">
-        {#each found as r, i (r.id)}
-          {@const s = shown(r, i)}
-          <li class="tool">
-            <span class="st-brand"><img src="/icons/{r.icon}" alt="" width="24" height="24" /></span>
+    <div class="stage">
+      <ToolHeap tiles={found} bind:lit onpoke={poke} />
+      {#if none}
+        <div class="works">
+          <span class="st-hint arrive">Works with</span>
+          <ul>
+            {#each tools as t, i (t.id)}
+              <li class="arrive" style:animation-delay="{80 + i * 25}ms" title={t.name}><img src="/icons/{t.icon}" alt={t.name} width="22" height="22" /></li>
+            {/each}
+          </ul>
+        </div>
+      {/if}
+    </div>
+
+    {#if unfinished.length}
+      <ul class="todo st-card st-card--rows">
+        {#each unfinished as t (t.id)}
+          <li>
+            <span class="st-brand"><img src="/icons/{t.icon}" alt="" width="24" height="24" /></span>
             <div class="st-row-text">
-              <span class="st-label">{r.name}</span>
-              <span class="st-hint" title={s === 'stuck' && r.detail ? r.detail : undefined}>{hint(r, s)}</span>
+              <span class="st-label">{t.name}</span>
+              <span class="st-hint">{t.state === 'ask' && t.ask ? t.ask : capital(t.detail ?? 'I couldn’t connect this one by myself')}</span>
             </div>
-            <span class="mark" role="img" aria-label={s === 'done' ? 'Connected' : s === 'stuck' ? 'Not connected' : 'Connecting'}>
-              {#if s === 'done'}
-                <span class="tick"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg></span>
-              {:else if s === 'stuck'}
-                <span class="warn" aria-hidden="true">!</span>
-              {:else}
-                <span class="spinner" aria-hidden="true"></span>
-              {/if}
-            </span>
           </li>
         {/each}
       </ul>
     {/if}
 
-    {#if missing.length}
+    <!-- Its room is kept from the start, so nothing moves when it fills. -->
+    {#if !looked || missing.length}
       <div class="missing">
-        <span class="st-hint">Not installed on this computer</span>
-        <ul>
-          {#each missing as r (r.id)}
-            <li><span class="chip-logo"><img src="/icons/{r.icon}" alt="" width="14" height="14" /></span>{r.name}</li>
-          {/each}
-        </ul>
+        {#if looked && !none}
+          <span class="st-hint arrive">Not on this computer</span>
+          <ul class="arrive">
+            {#each missing as t (t.id)}
+              <li title={t.name}><img src="/icons/{t.icon}" alt={t.name} width="16" height="16" /></li>
+            {/each}
+          </ul>
+        {/if}
       </div>
     {/if}
   </div>
@@ -216,6 +224,9 @@
     <button class="btn btn--primary" class:waiting={!settled && !armed} class:skip={armed} type="button" onclick={proceed}>
       {#key armed}<span class="label">{armed ? 'Skip?' : 'Continue'}</span>{/key}
     </button>
+    {#if unfinished.length}
+      <button class="btn" type="button" disabled={running} onclick={again}>Try again</button>
+    {/if}
   </footer>
 </section>
 
@@ -274,140 +285,157 @@
     }
   }
 
-  .tools {
+  .su-step {
+    /* What's left of the window once everything else has its place, so nothing scrolls. */
+    --rest: 420px;
+    --pit-h: clamp(130px, calc(100vh - var(--rest) - var(--rows) * 65px), 300px);
+  }
+
+  .su-step.hand {
+    --rest: 500px;
+  }
+
+  /* Byte stands at the top of the column (see the welcome page). */
+  @media (max-width: 1179px), (max-height: 699px) {
+    .su-step {
+      --rest: 560px;
+    }
+
+    .su-step.hand {
+      --rest: 640px;
+    }
+
+  }
+
+  @media (max-width: 1179px), (max-height: 799px) {
+    .hand .missing {
+      display: none;
+    }
+  }
+
+  /* Room for two lines from the start, so finding more apps doesn't push the heap down. */
+  .names {
+    min-height: 3em;
+  }
+
+  .todo {
+    max-height: 200px;
     margin: 0;
+    overflow-y: auto;
     list-style: none;
   }
 
-  .tool {
+  .todo li {
     display: grid;
-    grid-template-columns: 44px minmax(0, 1fr) 28px;
+    grid-template-columns: 44px minmax(0, 1fr);
     align-items: center;
     gap: var(--s-4);
-    min-height: 72px;
-    padding: 14px 0;
+    min-height: 64px;
+    padding: 10px 0;
     border-top: 1px solid var(--line);
   }
 
-  .tool:first-child {
+  .todo li:first-child {
     border-top: 0;
   }
 
-  .looking {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 10px;
-    min-height: 72px;
-    font-size: 15px;
-    color: var(--muted);
+  .todo .st-hint {
+    overflow-wrap: anywhere;
   }
 
-  .mark {
-    display: grid;
-    place-items: center;
-    width: 28px;
-    height: 28px;
+  .arrive {
+    display: inline-block;
+    animation: arrive 360ms var(--ease-enter) both;
   }
 
-  .spinner {
-    width: 20px;
-    height: 20px;
-    border-radius: 50%;
-    border: 2.5px solid var(--faint);
-    border-top-color: var(--accent);
-    animation: spin 900ms linear infinite;
-  }
-
-  .tick {
-    display: grid;
-    place-items: center;
-    width: 26px;
-    height: 26px;
-    border-radius: 50%;
-    background: var(--ok);
-    color: #fff;
-    animation: tick-in 320ms var(--ease-enter) both;
-  }
-
-  .tick svg {
-    width: 15px;
-    height: 15px;
-  }
-
-  .warn {
-    display: grid;
-    place-items: center;
-    width: 26px;
-    height: 26px;
-    border-radius: 50%;
-    background: color-mix(in srgb, var(--off) 14%, transparent);
-    color: var(--off);
-    font-size: 15px;
-    font-weight: 700;
-    animation: tick-in 320ms var(--ease-enter) both;
-  }
-
-  @keyframes spin {
-    to {
-      transform: rotate(360deg);
-    }
-  }
-
-  @keyframes tick-in {
+  @keyframes arrive {
     from {
       opacity: 0;
-      transform: scale(0.5);
+      transform: translateY(6px);
     }
-    60% {
-      transform: scale(1.12);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .arrive {
+      animation: none;
     }
+  }
+
+  .stage {
+    position: relative;
+  }
+
+  /* What it could connect to, where the apps would have landed. */
+  .works {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--s-3);
+  }
+
+  .works ul {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: var(--s-2);
+    max-width: 480px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .works li {
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+    background: #fff;
+    box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.08);
+  }
+
+  .works img {
+    width: 22px;
+    height: 22px;
+    object-fit: contain;
   }
 
   .missing {
     display: grid;
+    align-content: start;
     justify-items: center;
     gap: var(--s-2);
-    padding: 0 2px;
+    min-height: 54px;
   }
 
   .missing ul {
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
-    gap: var(--s-2);
+    gap: 5px; /* all of them but one still fit in a row */
     margin: 0;
     padding: 0;
     list-style: none;
   }
 
-  .missing li {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    height: 32px;
-    padding: 0 12px 0 8px;
-    border-radius: 999px;
-    border: 1px solid var(--line);
-    font-size: 13px;
-    color: var(--muted);
-  }
-
   /* A white tile in both themes, as `.st-brand`, so the black marks still show in dark. */
-  .chip-logo {
+  .missing li {
     display: grid;
     place-items: center;
-    width: 20px;
-    height: 20px;
-    border-radius: 6px;
-    background: #fff;
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+    background: color-mix(in srgb, #fff 70%, var(--faint));
   }
 
-  .chip-logo img {
-    width: 14px;
-    height: 14px;
+  .missing img {
+    width: 16px;
+    height: 16px;
     object-fit: contain;
     filter: grayscale(1);
-    opacity: 0.75;
+    opacity: 0.6;
   }
 </style>
