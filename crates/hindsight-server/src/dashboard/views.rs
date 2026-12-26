@@ -105,8 +105,8 @@ fn f(n: u64) -> f64 {
 
 pub fn home_url(range: Range) -> String {
     match range {
-        Range::Week => "/".into(),
-        r => format!("/?range={}", r.id()),
+        Range::Week => "/dashboard".into(),
+        r => format!("/dashboard?range={}", r.id()),
     }
 }
 
@@ -1375,6 +1375,8 @@ pub fn project(m: &Model, name: &str, range: Range) -> String {
         <div title="AI-written lines still there a week later"><dt>AI code kept</dt><dd class="mono">{}</dd></div>
         <div title="Times you sent a file back to the agent"><dt>Rework rounds</dt><dd class="mono">{}</dd></div>
         <div title="A tool call failed, you told the agent what to do, and it then worked"><dt>Failures you steered through</dt><dd class="mono">{}</dd></div>
+        <div title="Tests, builds and lints your agents ran. They add no time"><dt>Checks run</dt><dd class="mono">{}</dd></div>
+        <div title="Failed checks that passed later the same day"><dt>Failures that later passed</dt><dd class="mono">{}</dd></div>
         <div title="Check-ins answered for Byte"><dt>Check-ins</dt><dd class="mono">{}</dd></div>
       </dl>
       <div class="ds-authors"><div class="ds-authors__head"><h3>Who wrote the code</h3><span class="mono">{}</span></div>
@@ -1432,6 +1434,11 @@ pub fn project(m: &Model, name: &str, range: Range) -> String {
         kept.map_or("–".into(), |k| format!("{k}%")),
         sum(&|r| r.p.rework_rounds, &sl),
         sum(&|r| r.p.fix_loops, &sl),
+        thousands(sum(&|r| r.p.checks, &sl)),
+        match sum(&|r| r.p.checks_failed, &sl) {
+            0 => "–".into(),
+            failed => format!("{} of {failed}", sum(&|r| r.p.checks_fixed, &sl)),
+        },
         sum(&|r| r.checkins, &sl),
         own_pct.map_or("–".into(), |p| format!("{p}% yours")),
         if own + agent > 0 {
@@ -2464,8 +2471,8 @@ mod tests {
 
     #[test]
     fn addresses_keep_only_what_differs_from_the_default() {
-        assert_eq!(home_url(Range::Week), "/");
-        assert_eq!(home_url(Range::All), "/?range=all");
+        assert_eq!(home_url(Range::Week), "/dashboard");
+        assert_eq!(home_url(Range::All), "/dashboard?range=all");
         assert_eq!(projects_url(Sort::Recent, " "), "/projects");
         assert_eq!(
             projects_url(Sort::Time, "a b"),

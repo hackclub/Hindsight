@@ -2,7 +2,8 @@
 //
 // Privacy: the daemon turns what is sent here into lengths, counts and keyed hashes and
 // stores nothing else. This file narrows it further: the text of a prompt is sent (the
-// daemon needs it to count and hash it), but shell commands, file reads and tool output are
+// daemon needs it to count and hash it), and so is a shell command, with its exit code (the
+// daemon looks for a test, build or lint in it and drops it). File reads and tool output are
 // never sent, and file contents only for the three tools that write files. Nothing here is
 // logged or written to disk.
 
@@ -26,6 +27,8 @@ export interface Payload {
   prompt?: string;
   tool_name?: string;
   tool_input?: Record<string, unknown>;
+  /** A shell command's, if it ran to its end. */
+  exit_code?: number;
   duration_ms?: number;
   agent_usage?: Usage;
 }
@@ -61,6 +64,9 @@ const FILE_TOOLS: Record<string, readonly string[]> = {
   patch: ["patchText"],
 };
 
+/** The shell tool, by its names in OpenCode 2 and before. */
+const SHELL_TOOLS = new Set(["shell", "bash"]);
+
 const MAX_TRACKED = 500;
 /** Payloads kept per session while its location is unknown; the oldest go first. */
 const MAX_WAITING = 50;
@@ -79,6 +85,22 @@ const obj = (v: unknown): Obj | undefined =>
 
 const num = (v: unknown): number =>
   typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0;
+
+/** The inputs that say what a shell command ran and where. */
+function shellInput(input: Obj): Obj {
+  const picked: Obj = {};
+  if (typeof input.command === "string") picked.command = input.command;
+  if (typeof input.workdir === "string") picked.workdir = input.workdir;
+  if (input.background === true) picked.background = true;
+  return picked;
+}
+
+/** The exit code in a shell call's result. One still running in the background has none. */
+function exitCode(result: unknown): number | undefined {
+  const metadata = obj(obj(result)?.metadata);
+  const exit = metadata?.status === "completed" ? metadata.exit : undefined;
+  return typeof exit === "number" && Number.isInteger(exit) ? exit : undefined;
+}
 
 /** Insert into a map, dropping the oldest entry beyond `MAX_TRACKED`. */
 function remember<K, V>(map: Map<K, V>, key: K, value: V): void {
@@ -104,6 +126,8 @@ export interface ToolCall {
   id: string;
   input: unknown;
   failed: boolean;
+  /** Read only for a shell command's exit code. */
+  result?: unknown;
 }
 
 interface Session {
@@ -186,6 +210,11 @@ export class Tracker {
       const picked: Obj = {};
       for (const k of keep) if (typeof input[k] === "string") picked[k] = input[k];
       payload.tool_input = picked;
+    }
+    if (SHELL_TOOLS.has(call.tool) && input) {
+      payload.tool_input = shellInput(input);
+      const exit = exitCode(call.result);
+      if (exit !== undefined) payload.exit_code = exit;
     }
     // Tool hooks only run in the session's own location: this call places the session.
     const out = this.place(call.sessionID, true);

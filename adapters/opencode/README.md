@@ -46,7 +46,7 @@ with a `daemon-path` file naming the daemon, which the plugin runs ahead of anyt
 | ----------------------------------------------------- | ------------------------------------- | ------------------------------------------------------------------------ |
 | a prompt the agent takes (`session.inbox.delivered`)  | `PromptSubmitted` + `AgentRunStarted` | prompt **length** and a keyed **hash**                                   |
 | a run nobody prompted (`session.execution.started`)   | `AgentRunStarted`                     | nothing else                                                             |
-| a finished tool call (`execute.after` tool hook)      | `ToolUsed`                            | tool name, duration, language, lines +/-, path **hash** (editing tools)  |
+| a finished tool call (`execute.after` tool hook)      | `ToolUsed`                            | tool name, duration, language, lines +/-, path **hash** (editing tools); a test, build or lint it ran and whether it passed (`shell`) |
 | a run's end (`session.execution.succeeded`, `failed`, `interrupted`) | `AgentRunFinished`     | token counts and the model id                                            |
 
 A prompt counts from when OpenCode hands it to the agent, not from when you send it. A
@@ -67,13 +67,16 @@ What the plugin sends to the daemon, on your computer only, over a pipe:
 - for the `edit`, `write` and `patch` tools: the path and the text written or replaced, so
   the daemon can count lines, name the language, hash the path and remember keyed hashes of
   the lines the agent wrote (to see later how many you kept, as with Claude Code);
-- for every other tool (`shell`, `read`, `grep`, MCP tools ...): only its name;
+- for the `shell` tool: the command, the folder it ran in and its exit code, so the daemon
+  can tell a [test, build or lint](../../docs/content/privacy/what-is-recorded.mdx#tests-builds-and-lints)
+  and whether it passed. It drops the command there and then; the output isn't sent;
+- for every other tool (`read`, `grep`, MCP tools ...): only its name;
 - the token counts OpenCode reports for the run, and the model id. Reasoning tokens are
   added to output tokens.
 
 The pure logic that decides this is in [`src/payload.ts`](src/payload.ts), and
-[`test/payload.test.ts`](test/payload.test.ts) checks that commands, file reads and tool
-arguments never reach the daemon. The daemon side is tested in
+[`test/payload.test.ts`](test/payload.test.ts) checks that file reads, tool output and other
+tools' arguments never reach the daemon. The daemon side is tested in
 `crates/hindsight-daemon/src/hook.rs`, including that none of it reaches the stored events.
 
 ## Commits

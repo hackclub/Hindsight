@@ -54,6 +54,7 @@ pub fn stored_rules(db: &Db) -> CreditRules {
             testing: false,
             previews: false,
             typing: false,
+            checks: false,
             ..CreditRules::default()
         })
 }

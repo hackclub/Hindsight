@@ -32,12 +32,13 @@ A reviewer's tool uses the Review API with a key an admin promoted, or an OAuth 
 | `review:events` | A day's events, one by one, with no text |
 | `review:claims` | Freeze a ship's time into a signed claim, and read claims back |
 
-The event timeline is the deepest one. It's built field by field from an allowed list, so a field added to events later never shows up in it by accident. For each event it gives the time, the kind, the tool, whether an agent made it, the app, project, tool name, the file's path inside its project, language, lengths, typed share, deleted keys, line and file counts, duration, whether a tool call failed, interrupts, the check-in kind, the model, output tokens and reply length.
+The event timeline is the deepest one. It's built field by field from an allowed list, so a field added to events later never shows up in it by accident. For each event it gives the time, the kind, the tool, whether an agent made it, the app, project, tool name, the file's path inside its project, language, lengths, typed share, deleted keys, line and file counts, duration, whether a tool call failed, which [tests, builds and lints](/privacy/what-is-recorded#tests-builds-and-lints) it ran and whether each passed, interrupts, the check-in kind, the model, output tokens and reply length.
 
 ## What a reviewer can't open through the API
 
 - Your prompts or code. They were never recorded.
 - Your Byte answers and notes. The timeline shows that a check-in happened and whether it was a question, a note or a snapshot, never what you wrote.
+- The commands your agent ran. They were never recorded either.
 - Hashes of any kind, and branch names on events. Branch names appear only on commit markers.
 - Snapshot pictures. Pictures are served only to you.
 - Your set-aside events, receipts and the contents of your batches.

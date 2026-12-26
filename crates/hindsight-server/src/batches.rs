@@ -572,6 +572,24 @@ mod tests {
     }
 
     #[test]
+    fn checks_are_accepted_as_a_tool_a_hash_and_a_result() {
+        let parse = |kind: &str, check: &str| {
+            serde_json::from_str::<Event>(&format!(
+                r#"{{"schema_version":1,"id":"01a21da4-6081-738d-b767-4e9a55c30b82","ts":1799999000000,"source":"claude_code","kind":"{kind}","meta":{{"checks":[{check}]}}}}"#
+            ))
+        };
+        let hash = "ab".repeat(32);
+        let check = format!(r#"{{"tool":"cargo_test","target":"{hash}","result":"failed"}}"#);
+        let e = parse("tool_used", &check).unwrap();
+        assert_eq!(validate_event(&e), Ok(()));
+        assert_eq!(set_aside_reason(&e, now()), None);
+        assert!(validate_event(&parse("prompt_submitted", &check).unwrap()).is_err());
+        let text = r#"{"tool":"cargo_test","target":"my command","result":"failed"}"#;
+        assert!(validate_event(&parse("tool_used", text).unwrap()).is_err());
+        assert!(parse("tool_used", r#"{"tool":"my command","result":"failed"}"#).is_err());
+    }
+
+    #[test]
     fn events_no_client_sends_are_accepted_but_set_aside() {
         let base = ev(1_799_999_000);
         let reason = |f: &dyn Fn(&mut Event)| {

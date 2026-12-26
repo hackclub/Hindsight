@@ -137,13 +137,17 @@ async fn opencode_events_upload_and_keep_their_source() {
     finished.meta.model = Some("claude-sonnet-5-5".into());
     finished.meta.input_tokens = Some(10);
     finished.meta.output_tokens = Some(20);
+    // A shell command that ran tests: checks upload and are stored like the rest.
+    let mut tested = at(20, EventKind::ToolUsed);
+    let check = json!({"tool": "cargo_test", "target": "ab".repeat(32), "result": "passed"});
+    tested.meta.checks = vec![serde_json::from_value(check.clone()).unwrap()];
     let batch = Batch::seal(
         1,
         GENESIS,
         vec![
             at(0, EventKind::PromptSubmitted),
             at(0, EventKind::AgentRunStarted),
-            at(20, EventKind::ToolUsed),
+            tested,
             at(30, EventKind::Commit),
             finished,
         ],
@@ -162,6 +166,15 @@ async fn opencode_events_upload_and_keep_their_source() {
     .await
     .unwrap();
     assert_eq!(sources, vec![r#"{"other": "opencode"}"#.to_string()]);
+    let (stored,): (Value,) = sqlx::query_as(
+        "SELECT body->'meta'->'checks' FROM events
+         WHERE user_id = $1 AND body->'meta' ? 'checks'",
+    )
+    .bind(user_id)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(stored, json!([check]));
     db.drop().await;
 }
 
@@ -368,7 +381,7 @@ async fn migrations_device_flow_uploads_and_stats() {
     assert!(head["hash"].is_null());
     assert_eq!(
         head["rules"],
-        json!({"window_s": 35, "confirm_s": 20, "contribution_s": 300, "testing": true, "previews": true, "typing": true})
+        json!({"window_s": 35, "confirm_s": 20, "contribution_s": 300, "testing": true, "previews": true, "typing": true, "checks": true})
     );
 
     let (st, resp) = call(
@@ -4054,11 +4067,33 @@ async fn the_leaderboard_ranks_who_is_on_it_and_shows_you_your_place() {
     );
     assert!(page.contains("ds-lb__row") && !page.contains("@kim"));
 
+    // `/` is the landing page for everyone, and knows whether you're signed in. Home is at
+    // `/dashboard`, and its old addresses still find it.
+    let (st, page) = web("/", None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(page.contains(r#"<html lang="en">"#));
+    let (st, page) = web("/", Some(session(&state, me))).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(page.contains(r#"<html lang="en" data-in>"#));
+    assert!(page.contains(r#"href="/dashboard">Open dashboard</a>"#));
+    let (st, page) = web("/", Some(session(&state, Uuid::now_v7()))).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(page.contains(r#"<html lang="en">"#));
+    let (st, page) = web("/dashboard", Some(session(&state, me))).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(page.contains(r#"<a href="/dashboard" aria-current="page">"#));
+    let (st, _) = web("/dashboard", None).await;
+    assert_eq!(st, StatusCode::SEE_OTHER);
+    let (st, _) = web("/?range=all", Some(session(&state, me))).await;
+    assert_eq!(st, StatusCode::SEE_OTHER);
+    let (st, _) = web("/?range=all", None).await;
+    assert_eq!(st, StatusCode::OK);
+
     // A suspended account is told so on the website, on every page, and nobody else is. The
     // app isn't told.
     let suspended = "Your account has been suspended for fraud.";
     assert!(!page.contains(suspended));
-    for uri in ["/", "/leaderboard", "/settings"] {
+    for uri in ["/dashboard", "/leaderboard", "/settings"] {
         let (st, page) = web(uri, Some(session(&state, held))).await;
         assert_eq!(st, StatusCode::OK);
         assert!(page.contains(suspended), "{uri}: {page}");
