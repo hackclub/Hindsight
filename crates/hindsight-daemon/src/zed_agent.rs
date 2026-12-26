@@ -24,8 +24,8 @@
 //! others, over ACP) keep their threads to themselves and aren't in this file.
 //!
 //! **Privacy:** as with the hooks, a prompt is read for its length and a keyed hash, a tool
-//! call for its name, line counts and a keyed hash of the file's path. Nothing from the
-//! thread is stored, and the file is only ever opened read-only.
+//! call for its name, line counts and a keyed hash of the file's path, and a command for
+//! whether it ran a test, build or lint (see `checks`). Nothing from the thread is stored, and the file is only ever opened read-only.
 
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
@@ -423,6 +423,14 @@ fn record(
                     .and_then(|p| absolute(p, &row.folders))
                 {
                     tool_input["path"] = Value::String(abs.to_string_lossy().into_owned());
+                }
+                // Its terminal names the folder to run in the same way.
+                if let Some(dir) = tool_input
+                    .get("cd")
+                    .and_then(Value::as_str)
+                    .and_then(|p| absolute(p, &row.folders))
+                {
+                    tool_input["cwd"] = Value::String(dir.to_string_lossy().into_owned());
                 }
                 input.tool_name = Some(name.clone());
                 input.tool_input = Some(tool_input);

@@ -206,6 +206,11 @@ async fn post_events(
         if matches!(e.kind, EventKind::TestStarted | EventKind::TestInput) {
             return Err(ApiError::bad_request("only Hindsight itself records tests"));
         }
+        if e.meta.input_secs.is_some() {
+            return Err(ApiError::bad_request(
+                "only Hindsight itself counts seconds of input",
+            ));
+        }
     }
     for e in &events {
         s.db.insert_event(e)?;
@@ -1449,6 +1454,21 @@ pub(crate) mod project_attribution_tests {
         e.meta.checkin_text = Some("my secret prompt".into());
         let body = serde_json::to_string(&vec![e]).unwrap();
         assert_eq!(post(&s, "/v1/events", &body).await, StatusCode::BAD_REQUEST);
+        assert_eq!(s.db.event_count().unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn external_events_cannot_say_how_long_you_typed() {
+        let s = state();
+        for (source, kind) in [
+            (Source::ClaudeCode, EventKind::PromptSubmitted),
+            (Source::Daemon, EventKind::UserActive),
+        ] {
+            let mut e = Event::new(Utc::now(), source, kind);
+            e.meta.input_secs = Some(15);
+            let body = serde_json::to_string(&vec![e]).unwrap();
+            assert_eq!(post(&s, "/v1/events", &body).await, StatusCode::BAD_REQUEST);
+        }
         assert_eq!(s.db.event_count().unwrap(), 0);
     }
 

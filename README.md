@@ -57,3 +57,6 @@ recorded, what gets uploaded and who can see it.
 ## License
 
 [GNU AGPLv3](LICENSE)
+
+Flag graphics are from [Twemoji](https://github.com/discord/twemoji), licensed under
+[CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/).

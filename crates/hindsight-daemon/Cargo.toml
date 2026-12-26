@@ -45,11 +45,17 @@ user-idle = "0.6.0"
 
 [target.'cfg(windows)'.dependencies]
 active-win-pos-rs = "0.11.0"
+# Only where the mouse pointer is, to tell typing from scrolling. It reads no keys.
+mouse_position = "0.1.4"
+# Reads whether a microphone is in use, which Windows notes for its own indicator.
+windows-registry = "0.6.1"
 
 # macOS asks the window server which window is in front (see src/presence/macos.rs).
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = "0.10.1"
 core-graphics = "0.25.0"
+# How long ago a key was last pressed (see src/presence/macos.rs).
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "CGEventSource", "CGEventTypes"] }
 
 # Linux presence talks to the desktop directly (all pure Rust, so building the daemon still
 # needs no system libraries): D-Bus for GNOME and KWin, the Wayland idle protocols (the

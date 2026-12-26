@@ -57,7 +57,7 @@ fn folder_name(dir: &Path) -> Option<String> {
 
 /// `p` with its `.` and `..` components folded away, without touching the disk (unlike
 /// `canonicalize`, which on Windows turns `C:\x` into `\\?\C:\x`).
-fn tidy(p: &Path) -> PathBuf {
+pub(crate) fn tidy(p: &Path) -> PathBuf {
     use std::path::Component;
     let mut out = PathBuf::new();
     for c in p.components() {

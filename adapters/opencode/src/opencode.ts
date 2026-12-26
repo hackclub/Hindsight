@@ -17,7 +17,8 @@ interface ToolCall {
 
 interface ToolHooks {
   "execute.before": ToolCall;
-  "execute.after": ToolCall & { readonly status: "completed" | "error" };
+  /** `result` is the tool's own; there is none when it failed. */
+  "execute.after": ToolCall & { readonly status: "completed" | "error"; readonly result?: unknown };
 }
 
 export interface Context {

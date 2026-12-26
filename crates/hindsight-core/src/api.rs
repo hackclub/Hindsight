@@ -115,6 +115,14 @@ pub struct CreditRules {
     /// it does, the daemon records none, for the same reason.
     #[serde(default)]
     pub previews: bool,
+    /// The server takes how long you typed ([`crate::EventMeta::input_secs`]) or dictated
+    /// ([`crate::EventMeta::dictated_secs`]) on prompts and on input in agent apps. Until it does, the daemon leaves it off, for the same reason.
+    #[serde(default)]
+    pub typing: bool,
+    /// The server takes checks on tool calls ([`crate::EventMeta::checks`]). Until it does,
+    /// the daemon stores none, for the same reason.
+    #[serde(default)]
+    pub checks: bool,
 }
 
 fn default_contribution_s() -> i64 {
@@ -144,6 +152,8 @@ impl From<AttentionConfig> for CreditRules {
             contribution_s: cfg.contribution_within.map_or(0, |d| d.num_seconds()),
             testing: true,
             previews: true,
+            typing: true,
+            checks: true,
         }
     }
 }
@@ -801,6 +811,16 @@ pub struct FlagSummary {
     pub resolved: std::collections::BTreeMap<String, u64>,
 }
 
+/// A test, build or lint in a [`TimelineEvent`]: which tool and how it ended. The hash of
+/// what it ran on stays out, like every other hash.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TimelineCheck {
+    /// `cargo_test`, `pytest`, `eslint`...
+    pub tool: String,
+    /// `passed`, `failed` or `unknown`.
+    pub result: String,
+}
+
 /// One event in `GET /users/{id}/timeline`: what happened and how much, never any text.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TimelineEvent {
@@ -843,6 +863,9 @@ pub struct TimelineEvent {
     pub duration_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_failed: Option<bool>,
+    /// The tests, builds and lints a tool call ran.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<TimelineCheck>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub interrupts: Option<u32>,
     /// `question`, `note` or `snapshot`, for check-ins: never what was written.
@@ -893,6 +916,14 @@ impl TimelineEvent {
             lines_typed: m.typed_lines,
             duration_ms: m.duration_ms,
             tool_failed: m.tool_failed,
+            checks: m
+                .checks
+                .iter()
+                .map(|c| TimelineCheck {
+                    tool: snake_name(&c.tool),
+                    result: snake_name(&c.result),
+                })
+                .collect(),
             interrupts: m.interrupts,
             checkin_kind: m.checkin_kind.map(|k| snake_name(&k)),
             model: m.model.clone(),
@@ -973,10 +1004,12 @@ mod tests {
 
         // Rules saved before the contribution rule existed get the default.
         let old: CreditRules = serde_json::from_str(r#"{"window_s":35,"confirm_s":20}"#).unwrap();
-        // They came from a server that doesn't take tests.
+        // They came from a server that doesn't take tests or typing times.
         let expected = CreditRules {
             testing: false,
             previews: false,
+            typing: false,
+            checks: false,
             ..rules
         };
         assert_eq!(old, expected);
@@ -1014,6 +1047,19 @@ mod tests {
         assert!(json.contains(r#""type":"checkin_answered""#), "{json}");
         assert!(json.contains(r#""checkin_kind":"note""#), "{json}");
         assert!(json.contains(r#""tool":"desktop""#), "{json}");
+
+        // A check goes out as its tool and result, without the target's hash.
+        let mut run = Event::new(Utc::now(), Source::ClaudeCode, EventKind::ToolUsed);
+        run.meta.checks = vec![crate::Check {
+            tool: crate::CheckTool::CargoTest,
+            target: Some("ab".repeat(32)),
+            result: crate::CheckResult::Failed,
+        }];
+        let json = serde_json::to_value(TimelineEvent::from_event(&run)).unwrap();
+        assert_eq!(
+            json["checks"],
+            serde_json::json!([{"tool": "cargo_test", "result": "failed"}])
+        );
 
         let codex = Event::new(Utc::now(), Source::codex(), EventKind::ToolUsed);
         let t = TimelineEvent::from_event(&codex);

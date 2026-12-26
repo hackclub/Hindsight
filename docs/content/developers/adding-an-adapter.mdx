@@ -68,6 +68,8 @@ The payload follows Claude Code's hook format. These fields are read, and anythi
 | `cwd` | Names the project: the directory of the nearest `.git` above it, else its own name. |
 | `prompt` | Only its length and a keyed hash are kept. |
 | `tool_name`, `tool_input` | The tool's name, plus the file's path (hashed, and inside the project as `file_path`), a language and lines added and removed. |
+| `tool_input.command` | For a shell tool, read for [tests, builds and lints](/privacy/what-is-recorded#tests-builds-and-lints) and dropped. |
+| `tool_response`, `exit_code` | Only whether a shell command's exit status can be trusted (Claude Code), and what it was (OpenCode). Any other agent's results are `unknown` until its module sets `exit`. |
 | `duration_ms`, `is_interrupt` | Tool timing, and whether a failed call was aborted. |
 | `transcript_path` | Where a run's token counts and your Esc presses are read from, on `Stop`. |
 | `agent_usage` | For tools with no transcript: `model`, `reply_chars`, `input`, `output`, `cache_read`, `cache_write`. |

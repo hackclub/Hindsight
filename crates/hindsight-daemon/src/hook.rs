@@ -23,10 +23,13 @@
 //! `token_usage` (see `codex`). A subagent's events carry its `agent_id`.
 //!
 //! **Privacy:** the prompt, file paths, file contents and tool output are read only to
-//! compute a length, a line count or a keyed hash. None of them is stored. A failed call's
-//! `error` is never read. On `Stop` the session transcript (or the usage the agent reports)
+//! compute a length, a line count or a keyed hash. None of them is stored. A shell command is
+//! read only to see whether it ran a test, build or lint (see `checks`), and a call's
+//! response only for whether its exit status can be trusted. A failed call's `error` is never
+//! read. On `Stop` the session transcript (or the usage the agent reports)
 //! is read for its token counts and model id, and on `Stop` and each prompt for when you
-//! stopped the agent (Esc fires no hook); nothing else in it is kept.
+//! stopped the agent (Esc fires no hook) and when you sent a prompt that had to wait (see
+//! [`queued_at`]); nothing else in it is kept.
 //!
 //! Keyed hashes of the lines the agent adds are kept in a local-only table (never
 //! uploaded), so the daemon can later tell how much of the agent's code you kept.
@@ -41,6 +44,8 @@ use hindsight_core::privacy::Hasher;
 use hindsight_core::{Event, EventKind, EventMeta, Source};
 use serde::Deserialize;
 use serde_json::Value;
+
+use crate::checks::{self, Exit};
 
 /// The subset of the hook payload we read. Unknown fields are ignored.
 #[derive(Debug, Default, Deserialize)]
@@ -57,6 +62,15 @@ pub struct HookInput {
     pub duration_ms: Option<u64>,
     // PostToolUseFailure: the call was aborted rather than failing on its own.
     pub is_interrupt: Option<bool>,
+    // PostToolUse: only whether Claude Code vouches for the exit status, never the output.
+    #[serde(default, deserialize_with = "plain_success")]
+    pub tool_response: Option<bool>,
+    // PostToolUse, from the OpenCode plugin: a shell command's exit code.
+    pub exit_code: Option<i64>,
+    /// How a shell command ended, for agents whose own payloads say it (`cursor`,
+    /// `antigravity`). Otherwise see [`exit`].
+    #[serde(skip)]
+    pub exit: Option<Exit>,
     // Every hook: where Claude Code keeps the session transcript (read on Stop for tokens).
     pub transcript_path: Option<String>,
     // Stop, from agents with no transcript to read (the OpenCode plugin): the run's usage.
@@ -106,6 +120,62 @@ pub fn is_headless(attended: Option<&str>, entrypoint: Option<&str>) -> bool {
 fn char_count<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
     let text: Option<String> = Option::deserialize(d)?;
     Ok(text.map(|t| t.chars().count() as u64))
+}
+
+/// Whether Claude Code's response to a shell command is that of one that ran to its end and
+/// exited 0. It says otherwise with a field of its own: sent to the background (by you, by
+/// the agent or by a time limit), aborted, a non-zero exit it doesn't take for a failure
+/// (`grep` finding nothing), or a failure it noticed behind a pipe. The rest of the response,
+/// which holds the output, is dropped here.
+fn plain_success<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<bool>, D::Error> {
+    const DOUBTS: [&str; 6] = [
+        "backgroundTaskId",
+        "interrupted",
+        "timedOutAfterMs",
+        "returnCodeInterpretation",
+        "exitMeaning",
+        "hiddenRunFailure",
+    ];
+    let response = Value::deserialize(d)?;
+    let doubted = |k: &str| {
+        response
+            .get(k)
+            .is_some_and(|v| !matches!(v, Value::Null | Value::Bool(false)))
+    };
+    Ok(response
+        .is_object()
+        .then(|| !DOUBTS.iter().any(|k| doubted(k))))
+}
+
+/// How the shell command of a tool call ended, as far as its agent says (the table in
+/// [`checks`]).
+fn exit(input: &HookInput, source: &Source, failed: bool) -> Exit {
+    let flag = |k: &str| {
+        let v = input.tool_input.as_ref().and_then(|ti| ti.get(k));
+        v == Some(&Value::Bool(true))
+    };
+    if flag("run_in_background") || flag("background") || input.is_interrupt == Some(true) {
+        return Exit::Unknown;
+    }
+    if let Some(exit) = input.exit {
+        return exit;
+    }
+    if *source == Source::ClaudeCode {
+        return match (failed, input.tool_response) {
+            (true, _) => Exit::Failed,
+            (false, Some(true)) => Exit::Ok,
+            (false, _) => Exit::Unknown,
+        };
+    }
+    if *source == Source::opencode() && !failed {
+        return match input.exit_code {
+            Some(0) => Exit::Ok,
+            // -1, which Windows shows as the largest u32: killed, not finished.
+            Some(n) if n > 0 && n != i64::from(u32::MAX) => Exit::Failed,
+            _ => Exit::Unknown,
+        };
+    }
+    Exit::Unknown
 }
 
 /// Token use an agent counted itself over a run. Numbers and the model id only.
@@ -689,6 +759,113 @@ fn reply_chars(msg: &Value) -> u64 {
     }
 }
 
+/// Most of a transcript's end read to find when a queued prompt was sent.
+const MAX_QUEUE_READ: u64 = 4 * 1024 * 1024;
+
+/// A prompt that left the queue by itself did so at most this long before its hook ran.
+const LEFT_QUEUE_SECS: i64 = 3;
+
+/// When you sent `prompt`, if Claude Code had queued it because the agent was busy. Its hook
+/// runs once the agent gets to it, half a minute later or ten, and the transcript at `path`
+/// has when it went into the queue:
+///
+/// * `enqueue`, usually without its text;
+/// * `dequeue` once the run is over, right before the hook runs;
+/// * `remove`, with its text, when it joins the running turn. That's written after the hook
+///   ran, so then the prompt is still waiting.
+///
+/// First in, first out; `after` is when the last prompt found this way was sent, so two that
+/// join a turn together aren't taken for the same one. Older than [`crate::writing::MAX_LATE`]
+/// is not believed, as dating an event that far back looks forged. The queued text is only
+/// compared with the prompt.
+pub fn queued_at(
+    path: &Path,
+    prompt: &str,
+    now: DateTime<Utc>,
+    after: Option<DateTime<Utc>>,
+) -> std::io::Result<Option<DateTime<Utc>>> {
+    #[derive(Deserialize)]
+    struct Entry {
+        #[serde(rename = "type")]
+        kind: String,
+        operation: String,
+        timestamp: DateTime<Utc>,
+        content: Option<String>,
+    }
+    let mut f = std::fs::File::open(path)?;
+    let len = f.metadata()?.len();
+    f.seek(SeekFrom::Start(len.saturating_sub(MAX_QUEUE_READ)))?;
+    let mut buf = Vec::new();
+    f.take(MAX_QUEUE_READ).read_to_end(&mut buf)?;
+
+    let marker = b"\"queue-operation\"";
+    let entries = buf
+        .split(|&b| b == b'\n')
+        .filter(|l| l.windows(marker.len()).any(|w| w == marker))
+        .filter_map(|l| serde_json::from_slice::<Entry>(l).ok())
+        .filter(|e| e.kind == "queue-operation");
+    // When you sent a message, and its text.
+    type Sent = (DateTime<Utc>, Option<String>);
+    let mut waiting: Vec<Sent> = Vec::new();
+    // What the last `dequeue`s in a row took out, and when they did.
+    let mut left: Vec<(DateTime<Utc>, Sent)> = Vec::new();
+    for e in entries {
+        if e.operation != "dequeue" {
+            left.clear();
+        }
+        match e.operation.as_str() {
+            "enqueue" => waiting.push((e.timestamp, e.content)),
+            "dequeue" if !waiting.is_empty() => {
+                left.push((e.timestamp, waiting.remove(0)));
+            }
+            "remove" => {
+                let i = waiting
+                    .iter()
+                    .position(|(_, text)| text.is_some() && *text == e.content)
+                    .or_else(|| waiting.iter().position(|(_, text)| text.is_none()));
+                if let Some(i) = i {
+                    waiting.remove(i);
+                }
+            }
+            // You took the queue back to edit it, or something newer than this knows.
+            _ => waiting.clear(),
+        }
+    }
+
+    let is_it = |text: &Option<String>| text.as_ref().is_none_or(|t| t.trim() == prompt.trim());
+    let believed = |at: DateTime<Utc>| {
+        at <= now && now - at <= crate::writing::MAX_LATE && after.is_none_or(|a| at > a)
+    };
+    // Two can leave before the first one's hook gets here.
+    left.retain(|(when, (_, text))| {
+        now - *when <= chrono::Duration::seconds(LEFT_QUEUE_SECS) && is_it(text)
+    });
+    if !left.is_empty() {
+        return Ok(left.iter().map(|(_, (at, _))| *at).find(|&at| believed(at)));
+    }
+    waiting.retain(|(at, text)| believed(*at) && is_it(text));
+    let with_text = waiting.iter().find(|(_, text)| text.is_some());
+    Ok(with_text.or(waiting.first()).map(|(at, _)| *at))
+}
+
+/// Date the prompt in `events` when you sent it, `at`. The agent was at work then and still is,
+/// and a prompt ends the run before it, so a run starts there too.
+pub fn date_prompt(events: &mut Vec<Event>, at: DateTime<Utc>) {
+    let Some(i) = events
+        .iter()
+        .position(|e| e.kind == EventKind::PromptSubmitted)
+    else {
+        return;
+    };
+    events[i].ts = at;
+    let mut run = Event::new(at, events[i].source.clone(), EventKind::AgentRunStarted)
+        .with_project(events[i].project.clone());
+    run.meta
+        .session_hash
+        .clone_from(&events[i].meta.session_hash);
+    events.insert(i + 1, run);
+}
+
 /// How old an interrupt may be when the daemon finds it and still be recorded when it
 /// happened. Claude Code fires no hook on Esc, so the daemon only finds it at your next
 /// prompt (or the session's next `Stop`); that is usually seconds later. An interrupt found
@@ -833,6 +1010,16 @@ pub fn map_hook(
                 if !failed {
                     (meta.lines_added, meta.lines_removed) = edit_lines(&tool, ti);
                 }
+                if let Some(command) = str_field(ti, "command").filter(|_| checks::is_shell(&tool))
+                {
+                    meta.checks = checks::find(
+                        command,
+                        input.cwd.as_deref().map(Path::new),
+                        str_any(ti, &["cwd", "workdir"]),
+                        exit(input, &source, failed),
+                        hasher,
+                    );
+                }
             }
             vec![new_event(EventKind::ToolUsed, meta)]
         }
@@ -856,6 +1043,7 @@ pub fn map_hook(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hindsight_core::{CheckResult, CheckTool};
     use serde_json::json;
 
     #[test]
@@ -886,6 +1074,120 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(input.last_message_chars, Some(15));
+    }
+
+    /// The checks of the one event a payload makes, which holds nothing of the command, the
+    /// output or the error.
+    fn checks_of(source: Source, payload: Value) -> Vec<(CheckTool, CheckResult)> {
+        let input: HookInput = serde_json::from_value(payload).unwrap();
+        let events = map_hook(&input, source, Utc::now(), &Hasher::new([7; 32]));
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].check_text(), Ok(()));
+        let json = serde_json::to_string(&events).unwrap();
+        for text in ["secret", "cargo", "npm", "exited"] {
+            // The tool's own name is on the list, not taken from the command.
+            let json = json.replace("cargo_test", "").replace("npm_test", "");
+            assert!(!json.contains(text), "{text}: {json}");
+        }
+        let checks = events[0].meta.checks.iter();
+        checks.map(|c| (c.tool, c.result)).collect()
+    }
+
+    #[test]
+    fn claude_code_says_whether_a_check_passed() {
+        let ran = |event: &str, command: &str, extra: Value| {
+            let mut v = json!({"hook_event_name": event, "session_id": "s", "tool_name": "Bash",
+                "tool_input": {"command": command, "description": "secret plan"}});
+            for (k, val) in extra.as_object().unwrap() {
+                v[k] = val.clone();
+            }
+            checks_of(Source::ClaudeCode, v)
+        };
+        let test = "TOKEN=secret cargo test secret_test";
+        let plain = json!({"stdout": "secret", "stderr": "", "interrupted": false,
+            "isImage": false, "noOutputExpected": false});
+        let with = |k: &str, v: Value| {
+            let mut r = plain.clone();
+            r[k] = v;
+            json!({ "tool_response": r })
+        };
+        let passed = [(CheckTool::CargoTest, CheckResult::Passed)];
+        let failed = [(CheckTool::CargoTest, CheckResult::Failed)];
+        let unknown = [(CheckTool::CargoTest, CheckResult::Unknown)];
+
+        let ok = json!({ "tool_response": plain });
+        assert_eq!(ran("PostToolUse", test, ok.clone()), passed);
+        assert_eq!(
+            ran("PostToolUse", "cargo test secret | tail", ok.clone()),
+            unknown
+        );
+        assert_eq!(ran("PostToolUse", "echo cargo test", ok), []);
+        // Sent to the background, aborted, or a failure it noticed itself.
+        for (k, v) in [
+            ("backgroundTaskId", json!("b1")),
+            ("interrupted", json!(true)),
+            ("timedOutAfterMs", json!(120_000)),
+            ("returnCodeInterpretation", json!("secret")),
+            ("hiddenRunFailure", json!({"exitCode": 1})),
+        ] {
+            assert_eq!(ran("PostToolUse", test, with(k, v)), unknown, "{k}");
+        }
+        // A response of a shape it doesn't have, or none at all, vouches for nothing.
+        for extra in [
+            json!({"tool_response": "secret"}),
+            json!({"tool_response": [1]}),
+            json!({"tool_response": null}),
+            json!({}),
+        ] {
+            assert_eq!(ran("PostToolUse", test, extra), unknown);
+        }
+
+        let error = json!({"error": "Exit code 101\nsecret", "is_interrupt": false});
+        assert_eq!(ran("PostToolUseFailure", test, error), failed);
+        let stopped = json!({"error": "secret", "is_interrupt": true});
+        assert_eq!(ran("PostToolUseFailure", test, stopped), unknown);
+    }
+
+    #[test]
+    fn a_background_command_has_no_result() {
+        let v = json!({"hook_event_name": "PostToolUse", "tool_name": "Bash",
+            "tool_input": {"command": "npm test", "run_in_background": true},
+            "tool_response": {"stdout": "", "interrupted": false}});
+        let unknown = [(CheckTool::NpmTest, CheckResult::Unknown)];
+        assert_eq!(checks_of(Source::ClaudeCode, v), unknown);
+    }
+
+    #[test]
+    fn codex_and_zed_never_say_whether_a_check_passed() {
+        let codex = json!({"hook_event_name": "PostToolUse", "tool_name": "Bash",
+            "tool_input": {"command": "npm test"}, "tool_response": "secret output"});
+        let zed = json!({"hook_event_name": "PostToolUse", "tool_name": "terminal",
+            "tool_input": {"command": "npm test", "cd": "secret"}});
+        let unknown = [(CheckTool::NpmTest, CheckResult::Unknown)];
+        assert_eq!(checks_of(Source::codex(), codex), unknown);
+        assert_eq!(checks_of(Source::zed_agent(), zed), unknown);
+    }
+
+    #[test]
+    fn opencode_passes_on_the_exit_code() {
+        for (code, result) in [
+            (json!(0), CheckResult::Passed),
+            (json!(1), CheckResult::Failed),
+            (json!(101), CheckResult::Failed),
+            // Killed, still running, or an older plugin.
+            (json!(-1), CheckResult::Unknown),
+            (json!(4_294_967_295u32), CheckResult::Unknown),
+            (json!(null), CheckResult::Unknown),
+        ] {
+            let v = json!({"hook_event_name": "PostToolUse", "tool_name": "shell",
+                "tool_input": {"command": "npm test"}, "exit_code": code});
+            let found = checks_of(Source::opencode(), v);
+            assert_eq!(found, [(CheckTool::NpmTest, result)], "{code}");
+        }
+        let background = json!({"hook_event_name": "PostToolUse", "tool_name": "shell",
+            "tool_input": {"command": "npm test", "background": true}, "exit_code": 0});
+        let unknown = [(CheckTool::NpmTest, CheckResult::Unknown)];
+        assert_eq!(checks_of(Source::opencode(), background), unknown);
     }
 
     #[test]
@@ -974,6 +1276,126 @@ mod tests {
         let again = transcript_usage(&path, u.next_offset, None).unwrap();
         assert_eq!(again.tokens, Tokens::default());
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// When a prompt was sent, from these queue entries (`(second, operation, text)`) in a
+    /// transcript, with its hook running at second 100.
+    fn queued(
+        entries: &[(i64, &str, Option<&str>)],
+        prompt: &str,
+        after: Option<i64>,
+    ) -> Option<i64> {
+        let path =
+            std::env::temp_dir().join(format!("hindsight-tx-{}.jsonl", uuid::Uuid::now_v7()));
+        let at = |s: i64| DateTime::from_timestamp(1_790_000_000 + s, 0).unwrap();
+        let mut lines = vec![json!({"type": "user", "message": {"content": "queue-operation"}})];
+        for &(s, operation, content) in entries {
+            let mut v = json!({"type": "queue-operation", "operation": operation,
+                               "timestamp": at(s).to_rfc3339(), "sessionId": "s"});
+            if let Some(c) = content {
+                v["content"] = c.into();
+            }
+            lines.push(v);
+        }
+        let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        std::fs::write(&path, text).unwrap();
+        let sent = queued_at(&path, prompt, at(100), after.map(at)).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        sent.map(|t| (t - at(0)).num_seconds())
+    }
+
+    #[test]
+    fn a_queued_prompt_was_sent_when_it_went_into_the_queue() {
+        // The run ended and the prompt just left the queue.
+        let left = [(60, "enqueue", None), (99, "dequeue", None)];
+        assert_eq!(queued(&left, "fix it", None), Some(60));
+        // It joins the running turn: its hook runs before it's taken out.
+        assert_eq!(queued(&[(70, "enqueue", None)], "fix it", None), Some(70));
+        // Two at once, in order, each with its own time.
+        let two = [(40, "enqueue", None), (70, "enqueue", None)];
+        assert_eq!(queued(&two, "first", None), Some(40));
+        assert_eq!(queued(&two, "second", Some(40)), Some(70));
+        // Both had left by the time the first one's hook ran.
+        let gone = [
+            (40, "enqueue", None),
+            (70, "enqueue", None),
+            (99, "dequeue", None),
+            (99, "dequeue", None),
+        ];
+        assert_eq!(queued(&gone, "first", None), Some(40));
+        assert_eq!(queued(&gone, "second", Some(40)), Some(70));
+        // Notices Claude Code queues for itself carry their text.
+        let notice = [
+            (30, "enqueue", Some("<task-notification>")),
+            (50, "enqueue", None),
+        ];
+        assert_eq!(queued(&notice, "fix it", None), Some(50));
+        assert_eq!(
+            queued(&[(50, "enqueue", Some("fix it"))], "fix it\n", None),
+            Some(50)
+        );
+    }
+
+    #[test]
+    fn a_prompt_that_did_not_wait_keeps_its_time() {
+        assert_eq!(queued(&[], "fix it", None), None);
+        // Others came and went.
+        let gone = [
+            (20, "enqueue", None),
+            (30, "remove", Some("another")),
+            (40, "enqueue", None),
+            (60, "dequeue", None),
+        ];
+        assert_eq!(queued(&gone, "fix it", None), None);
+        // Another prompt's text, or taken back out to edit.
+        assert_eq!(
+            queued(&[(50, "enqueue", Some("other"))], "fix it", None),
+            None
+        );
+        let edited = [(50, "enqueue", None), (60, "popAll", None)];
+        assert_eq!(queued(&edited, "fix it", None), None);
+        // Too long ago to believe.
+        assert_eq!(queued(&[(-501, "enqueue", None)], "fix it", None), None);
+        assert_eq!(
+            queued(&[(-499, "enqueue", None)], "fix it", None),
+            Some(-499)
+        );
+    }
+
+    #[test]
+    fn a_prompt_dated_back_leaves_the_agent_working() {
+        use hindsight_core::attention::{unattended_runs, AttentionConfig};
+        let h = Hasher::new([1; 32]);
+        let at = |s: i64| DateTime::from_timestamp(1_790_000_000 + s, 0).unwrap();
+        let hook = |name: &str, s: i64| {
+            let input =
+                parse(json!({"hook_event_name": name, "session_id": "s", "prompt": "go on"}));
+            map_hook(&input, Source::ClaudeCode, at(s), &h)
+        };
+        let mut queued = hook("UserPromptSubmit", 90);
+        date_prompt(&mut queued, at(50));
+        let kinds: Vec<_> = queued
+            .iter()
+            .map(|e| (e.kind, (e.ts - at(0)).num_seconds()))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                (EventKind::PromptSubmitted, 50),
+                (EventKind::AgentRunStarted, 50),
+                (EventKind::AgentRunStarted, 90),
+            ]
+        );
+        assert!(queued
+            .iter()
+            .all(|e| e.meta.session_hash == queued[0].meta.session_hash));
+        // Nobody's there, so the whole run is unattended, with no hole while the prompt waited.
+        let mut events = hook("UserPromptSubmit", 0);
+        events.extend(queued);
+        events.extend(hook("Stop", 120));
+        let runs = unattended_runs(&events, &AttentionConfig::default(), at(1_000));
+        let total: i64 = runs.iter().map(|r| (r.end - r.start).num_seconds()).sum();
+        assert_eq!(total, 120);
     }
 
     #[test]

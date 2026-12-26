@@ -16,12 +16,12 @@ use crate::event::{
     KIMI_CODE, OPENCODE, PI, QWEN_CODE, ZED_AGENT,
 };
 use crate::pricing::Tokens;
-use crate::{recap, Event, EventKind, Source};
+use crate::{recap, CheckResult, CheckTool, Event, EventKind, Source};
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 
 /// Bump when the rollup's shape or rules change, so cached days are recomputed.
-pub const VERSION: i64 = 12;
+pub const VERSION: i64 = 13;
 /// Events from this long before a day go into [`compute`] too, so runs that started before
 /// midnight are complete.
 pub const LOOKBEHIND: Duration = Duration::hours(6);
@@ -81,6 +81,15 @@ pub struct ProjectDay {
     /// Failed tool calls you steered the agent through (see [`fix_loops`]).
     #[serde(default)]
     pub fix_loops: u64,
+    /// Tests, builds and lints the agents ran, how many failures there were (failing again
+    /// before it passes is the same one), and how many of those later passed (see
+    /// [`checks`]). Shown, never credited.
+    #[serde(default)]
+    pub checks: u64,
+    #[serde(default)]
+    pub checks_failed: u64,
+    #[serde(default)]
+    pub checks_fixed: u64,
     /// Lines this day's commits added to code files: not typed by you (the agent's, pasted
     /// or generated), and typed by you. Only commits that say what you typed count.
     #[serde(default)]
@@ -216,8 +225,8 @@ pub struct DayRollup {
     /// iteration you drove, as opposed to a one-shot.
     #[serde(default)]
     pub rework_rounds: u64,
-    /// Failed tool calls you steered the agent through: a command failed, you wrote it a
-    /// real prompt, and the same tool then worked. Shown, never credited.
+    /// Failed tool calls you steered the agent through: a check or an edit failed, you wrote
+    /// it a real prompt, and the same one then worked. Shown, never credited.
     #[serde(default)]
     pub fix_loops: u64,
     /// Lines this day's commits added to code files: not typed by you (the agent's, pasted
@@ -328,6 +337,9 @@ impl ProjectDay {
         self.ai_lines_kept += o.ai_lines_kept;
         self.rework_rounds += o.rework_rounds;
         self.fix_loops += o.fix_loops;
+        self.checks += o.checks;
+        self.checks_failed += o.checks_failed;
+        self.checks_fixed += o.checks_fixed;
         self.agent_lines += o.agent_lines;
         self.own_lines += o.own_lines;
         self.tokens.add(&o.tokens);
@@ -584,31 +596,83 @@ fn rework_rounds<'a>(events: impl Iterator<Item = &'a Event>) -> HashMap<Option<
     out
 }
 
+/// What a tool call tried to do, so a later success can be told to be of the same thing.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Attempt<'a> {
+    /// A check on a target (`None`: the whole suite), in a project.
+    Check(Option<&'a str>, CheckTool, Option<&'a str>),
+    /// A tool used on a file.
+    File(&'a str, &'a str),
+}
+
+impl<'a> Attempt<'a> {
+    /// What `e` tried, and whether it worked. Nothing for a call that says neither which
+    /// check it ran nor which file it touched: a shell command that worked is no sign that
+    /// the one that failed before it would now.
+    fn of(e: &'a Event) -> Vec<(Attempt<'a>, bool)> {
+        let m = &e.meta;
+        if !m.checks.is_empty() {
+            let project = e.project.as_deref();
+            return m
+                .checks
+                .iter()
+                .filter(|c| c.result != CheckResult::Unknown)
+                .map(|c| {
+                    let attempt = Attempt::Check(project, c.tool, c.target.as_deref());
+                    (attempt, c.result == CheckResult::Passed)
+                })
+                .collect();
+        }
+        match (m.tool_name.as_deref(), m.entity_hash.as_deref()) {
+            (Some(tool), Some(file)) => {
+                vec![(Attempt::File(tool, file), m.tool_failed != Some(true))]
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Whether this working means `failed` works now: it's the same thing, or this was the
+    /// whole suite of the same tool.
+    fn clears(&self, failed: &Attempt) -> bool {
+        match (self, failed) {
+            (Attempt::Check(p, t, None), Attempt::Check(fp, ft, _)) => (p, t) == (fp, ft),
+            _ => self == failed,
+        }
+    }
+}
+
 /// Fix loops per project: Jadud's Error Quotient, adapted to agents. A tool call fails in
 /// a session, you write a real prompt in that session (not a quick "try again", see
-/// [`attention::is_quick_reply`]), and later the same tool works there: a failure you
-/// steered through. A failure the agent gets past on its own before you write anything
-/// doesn't count, and several failures of one tool before the fix make one loop. Counted
-/// on the day of the success, for its project.
+/// [`attention::is_quick_reply`]), and later the same thing works there (see
+/// [`Attempt::clears`]): a failure you steered through. A failure the agent gets past on its
+/// own before you write anything doesn't count, and several failures of one thing before the
+/// fix make one loop. Counted on the day of the success, for its project.
 fn fix_loops<'a>(events: impl Iterator<Item = &'a Event>) -> HashMap<Option<String>, u64> {
-    #[derive(PartialEq)]
+    #[derive(Clone, Copy, PartialEq)]
     enum Stage {
         Failed,
         Steered,
     }
-    let mut open: HashMap<(Option<&str>, &str), Stage> = HashMap::new();
+    let mut open: HashMap<(Option<&str>, Attempt), Stage> = HashMap::new();
     let mut out: HashMap<Option<String>, u64> = HashMap::new();
     for e in events {
         let session = e.meta.session_hash.as_deref();
         match e.kind {
             EventKind::ToolUsed => {
-                let Some(tool) = e.meta.tool_name.as_deref() else {
-                    continue;
-                };
-                if e.meta.tool_failed == Some(true) {
-                    open.entry((session, tool)).or_insert(Stage::Failed);
-                } else if open.remove(&(session, tool)) == Some(Stage::Steered) {
-                    *out.entry(e.project.clone()).or_default() += 1;
+                for (attempt, worked) in Attempt::of(e) {
+                    if !worked {
+                        open.entry((session, attempt)).or_insert(Stage::Failed);
+                        continue;
+                    }
+                    let mut steered = false;
+                    open.retain(|(s, failed), stage| {
+                        let cleared = *s == session && attempt.clears(failed);
+                        steered |= cleared && *stage == Stage::Steered;
+                        !cleared
+                    });
+                    if steered {
+                        *out.entry(e.project.clone()).or_default() += 1;
+                    }
                 }
             }
             EventKind::PromptSubmitted if !attention::is_quick_reply(e) => {
@@ -619,6 +683,35 @@ fn fix_loops<'a>(events: impl Iterator<Item = &'a Event>) -> HashMap<Option<Stri
                 }
             }
             _ => {}
+        }
+    }
+    out
+}
+
+#[derive(Debug, Default, PartialEq)]
+struct CheckCounts {
+    run: u64,
+    failed: u64,
+    fixed: u64,
+}
+
+/// The checks run per project, their failures and how many of those later passed, whichever
+/// agent or session ran them. Failing again before it passes is the same failure, and a
+/// result nobody knows neither fails nor passes.
+fn checks<'a>(events: impl Iterator<Item = &'a Event>) -> HashMap<Option<String>, CheckCounts> {
+    let mut open: HashSet<Attempt> = HashSet::new();
+    let mut out: HashMap<Option<String>, CheckCounts> = HashMap::new();
+    for e in events.filter(|e| !e.meta.checks.is_empty()) {
+        let counts = out.entry(e.project.clone()).or_default();
+        counts.run += e.meta.checks.len() as u64;
+        for (attempt, passed) in Attempt::of(e) {
+            if passed {
+                let before = open.len();
+                open.retain(|failed| !attempt.clears(failed));
+                counts.fixed += (before - open.len()) as u64;
+            } else if open.insert(attempt) {
+                counts.failed += 1;
+            }
         }
     }
     out
@@ -742,6 +835,12 @@ pub fn compute(
     for (project, n) in fix_loops(today.iter().copied()) {
         day.fix_loops += n;
         day.project_mut(&project).fix_loops = n;
+    }
+
+    // Tests, builds and lints. Shown, never credited.
+    for (project, c) in checks(today.iter().copied()) {
+        let pd = day.project_mut(&project);
+        (pd.checks, pd.checks_failed, pd.checks_fixed) = (c.run, c.failed, c.fixed);
     }
 
     // Counts, tokens, markers.
@@ -941,6 +1040,7 @@ pub fn compute(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Check;
     use crate::EventMeta;
     use chrono::TimeZone;
 
@@ -1118,6 +1218,11 @@ mod tests {
             let mut e = ev(EventKind::ToolUsed, secs, "a", session);
             e.meta.tool_name = Some(name.into());
             e.meta.tool_failed = failed.then_some(true);
+            if name == "Bash" {
+                e.meta.checks = vec![check(CheckTool::CargoTest, None, !failed)];
+            } else {
+                e.meta.entity_hash = Some("a.rs".into());
+            }
             e
         };
         let prompt = |secs, session: &str, len: u32| {
@@ -1126,7 +1231,7 @@ mod tests {
             e
         };
         let events = [
-            // Bash fails twice, you explain what's wrong, and it works: one loop.
+            // The tests fail twice, you explain what's wrong, and they pass: one loop.
             tool(100, "s1", "Bash", true),
             tool(110, "s1", "Bash", true),
             prompt(120, "s1", 60),
@@ -1155,10 +1260,130 @@ mod tests {
         let mut succeeded = events.to_vec();
         for e in &mut succeeded {
             e.meta.tool_failed = None;
+            for c in &mut e.meta.checks {
+                c.result = CheckResult::Passed;
+            }
         }
         let plain = day(&succeeded);
         assert_eq!(plain.fix_loops, 0);
         assert_eq!((plain.hand, plain.ai, plain.away), (d.hand, d.ai, d.away));
+    }
+
+    #[test]
+    fn an_unrelated_success_is_no_fix() {
+        let mut failed = ev(EventKind::ToolUsed, 100, "a", "s1");
+        failed.meta.tool_name = Some("Bash".into());
+        failed.meta.tool_failed = Some(true);
+        let mut prompt = ev(EventKind::PromptSubmitted, 120, "a", "s1");
+        prompt.meta.text_len = Some(60);
+        // `ls`, say: all the event has is that a shell command worked.
+        let mut ls = ev(EventKind::ToolUsed, 130, "a", "s1");
+        ls.meta.tool_name = Some("Bash".into());
+        assert_eq!(day(&[failed, prompt, ls]).fix_loops, 0);
+    }
+
+    fn check(tool: CheckTool, target: Option<&str>, passed: bool) -> Check {
+        Check {
+            tool,
+            target: target.map(str::to_string),
+            result: if passed {
+                CheckResult::Passed
+            } else {
+                CheckResult::Failed
+            },
+        }
+    }
+
+    /// A shell command that ran one check.
+    fn ran(secs: i64, session: &str, c: Check) -> Event {
+        let mut e = ev(EventKind::ToolUsed, secs, "a", session);
+        e.meta.tool_name = Some("Bash".into());
+        e.meta.tool_failed = (c.result == CheckResult::Failed).then_some(true);
+        e.meta.checks = vec![c];
+        e
+    }
+
+    #[test]
+    fn a_pass_clears_failures_of_the_same_tool_and_target_or_the_whole_suite() {
+        use CheckTool::*;
+        let counts = |events: &[Event]| {
+            let p = &day(events).projects[0];
+            (p.checks, p.checks_failed, p.checks_fixed)
+        };
+        let (core, server) = (Some("core"), Some("server"));
+        let failed = ran(100, "s1", check(CargoTest, core, false));
+
+        let then = |c: Check| counts(&[failed.clone(), ran(200, "s1", c)]);
+        assert_eq!(then(check(CargoTest, core, true)), (2, 1, 1));
+        assert_eq!(then(check(CargoTest, None, true)), (2, 1, 1), "whole suite");
+        assert_eq!(then(check(CargoTest, server, true)), (2, 1, 0));
+        assert_eq!(then(check(CargoBuild, None, true)), (2, 1, 0));
+        assert_eq!(
+            then(check(CargoTest, core, false)),
+            (2, 1, 0),
+            "the same one"
+        );
+        let mut unknown = check(CargoTest, core, true);
+        unknown.result = CheckResult::Unknown;
+        assert_eq!(then(unknown), (2, 1, 0), "nobody knows");
+
+        // Part of the suite passing says nothing about all of it.
+        let whole = ran(100, "s1", check(CargoTest, None, false));
+        let part = ran(200, "s1", check(CargoTest, core, true));
+        assert_eq!(counts(&[whole, part]), (2, 1, 0));
+        // One full pass clears both failures, whichever session ran it.
+        let other = ran(150, "s1", check(CargoTest, server, false));
+        let all = ran(200, "s2", check(CargoTest, None, true));
+        assert_eq!(counts(&[failed.clone(), other, all]), (3, 2, 2));
+        // Broken again after it was fixed: a new failure.
+        let fixed = ran(200, "s1", check(CargoTest, core, true));
+        let again = ran(300, "s1", check(CargoTest, core, false));
+        assert_eq!(counts(&[failed.clone(), fixed, again]), (3, 2, 1));
+
+        // Another project's pass is no sign of this one's.
+        let mut elsewhere = ran(200, "s1", check(CargoTest, None, true));
+        elsewhere.project = Some("b".into());
+        let d = day(&[failed, elsewhere]);
+        assert!(d.projects.iter().all(|p| p.checks_fixed == 0));
+    }
+
+    #[test]
+    fn steering_through_a_failed_check_needs_the_same_check_to_pass() {
+        use CheckTool::*;
+        let mut prompt = ev(EventKind::PromptSubmitted, 120, "a", "s1");
+        prompt.meta.text_len = Some(60);
+        let loops = |c: Check| {
+            let failed = ran(100, "s1", check(CargoTest, Some("core"), false));
+            day(&[failed, prompt.clone(), ran(130, "s1", c)]).fix_loops
+        };
+        assert_eq!(loops(check(CargoTest, Some("core"), true)), 1);
+        assert_eq!(loops(check(CargoTest, None, true)), 1);
+        assert_eq!(loops(check(CargoTest, Some("server"), true)), 0);
+        assert_eq!(loops(check(Eslint, None, true)), 0);
+    }
+
+    #[test]
+    fn checks_change_no_counted_time() {
+        let mut events = vec![ev(EventKind::PromptSubmitted, 100, "a", "s1")];
+        events[0].meta.text_len = Some(60);
+        for i in 0..20 {
+            let c = check(CheckTool::CargoTest, None, i % 3 == 0);
+            events.push(ran(110 + i * 25, "s1", c));
+        }
+        events.push(ev(EventKind::AgentRunFinished, 700, "a", "s1"));
+        let mut with = day(&events);
+        assert!(with.hand + with.ai + with.away > 0);
+        assert!(with.projects[0].checks_fixed > 0);
+        for e in &mut events {
+            e.meta.checks.clear();
+        }
+        // Everything but the checks' own three numbers is the same.
+        let p = &mut with.projects[0];
+        (p.checks, p.checks_failed, p.checks_fixed) = (0, 0, 0);
+        assert_eq!(
+            serde_json::to_value(&with).unwrap(),
+            serde_json::to_value(day(&events)).unwrap()
+        );
     }
 
     #[test]

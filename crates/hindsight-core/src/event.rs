@@ -261,6 +261,62 @@ pub enum TestKind {
     Preview,
 }
 
+/// A test, build or lint tool the daemon recognises in an agent's shell command. Only a name
+/// from this list is ever stored, never the command. A server refuses a name it doesn't
+/// know, so adding one needs a flag of its own in [`crate::api::CreditRules`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckTool {
+    CargoTest,
+    CargoBuild,
+    CargoClippy,
+    Pytest,
+    GoTest,
+    GoBuild,
+    Jest,
+    Vitest,
+    NpmTest,
+    NpmBuild,
+    PnpmTest,
+    PnpmBuild,
+    YarnTest,
+    YarnBuild,
+    BunTest,
+    BunBuild,
+    Tsc,
+    Eslint,
+    Ruff,
+    Make,
+    Gradle,
+    Maven,
+}
+
+/// How a check ended, as far as its exit status says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckResult {
+    Passed,
+    Failed,
+    /// The agent doesn't say, the status may be another command's, or the call was aborted.
+    Unknown,
+}
+
+/// A test, build or lint run in an agent's shell command: context for you and reviewers,
+/// never credited.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Check {
+    pub tool: CheckTool,
+    /// Keyed hash of what it ran on (a package, a file, a folder), to tell targets apart.
+    /// Absent when it was the project's whole suite.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    pub result: CheckResult,
+}
+
+/// Most checks one tool call may carry.
+pub const MAX_CHECKS: usize = 8;
+
 /// Privacy-safe event metadata. There is deliberately **no** field that can hold prompt
 /// text, code or file contents. A file's path travels only inside its project
 /// ([`Self::file_path`]). Unknown fields are rejected on deserialize so a buggy producer
@@ -316,6 +372,9 @@ pub struct EventMeta {
     /// Code aborts calls itself too, so this is no sign of you.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interrupted: Option<bool>,
+    /// Tool calls only: the tests, builds and lints the call's command ran (see [`Check`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<Check>,
     /// Finished agent runs only: how many times you stopped the agent (Esc in Claude Code)
     /// to end this run. See [`Event::is_interrupt`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -381,10 +440,19 @@ pub struct EventMeta {
     /// were of the same one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub test_kind: Option<TestKind>,
-    /// Input in a test only: in how many of the seconds since the test's last event there
-    /// was input. A count, never what the input was.
+    /// A count of seconds with input, never what the input was. On a test's input: in how many
+    /// of the seconds since the test's last event there was any. On a prompt: how many you
+    /// spent typing or dictating before you sent it, short pauses included, as the computer it
+    /// was sent from saw it. On input in an agent app: how many of those since the last such event, for
+    /// prompts sent to an agent on another computer. Absent where it wasn't measured, which
+    /// isn't the same as 0. See [`crate::attention`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input_secs: Option<u32>,
+    /// How many of a prompt's (or presence's) `input_secs` you were dictating: a microphone
+    /// was in use, which you turned on in the agent app. Never what was said, which Hindsight
+    /// can't hear. Absent if none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dictated_secs: Option<u32>,
     /// The start of a test of a program only: how many seconds before it the program's file
     /// was last written, which is when it was built.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -507,6 +575,7 @@ impl Event {
         if m.interrupted.is_some() && m.tool_failed != Some(true) {
             return Err("only a failed tool call may say it was aborted");
         }
+        self.check_checks()?;
         if m.interrupts.is_some() && self.kind != EventKind::AgentRunFinished {
             return Err("only a finished agent run may count interrupts");
         }
@@ -555,6 +624,25 @@ impl Event {
         Ok(())
     }
 
+    /// Checks only on tool calls, only a few, and a target only as a hash.
+    fn check_checks(&self) -> Result<(), &'static str> {
+        let checks = &self.meta.checks;
+        if checks.is_empty() {
+            return Ok(());
+        }
+        if self.kind != EventKind::ToolUsed {
+            return Err("only tool calls may carry checks");
+        }
+        if checks.len() > MAX_CHECKS {
+            return Err("too many checks on one tool call");
+        }
+        let hashed = |c: &Check| c.target.as_deref().is_none_or(crate::evidence::is_hash);
+        if !checks.iter().all(hashed) {
+            return Err("a check's target may only be a hash, as 64 hex characters");
+        }
+        Ok(())
+    }
+
     /// A file's path only on tool calls and editor events, and only inside its project
     /// ([`is_project_path`]).
     fn check_file_path(&self) -> Result<(), &'static str> {
@@ -584,10 +672,15 @@ impl Event {
     fn check_test(&self) -> Result<(), &'static str> {
         let m = &self.meta;
         if !matches!(self.kind, EventKind::TestStarted | EventKind::TestInput) {
-            let none = m.test_kind.is_none()
-                && m.input_secs.is_none()
-                && m.build_age_s.is_none()
-                && m.code_hash.is_none();
+            let measured = self.kind == EventKind::PromptSubmitted
+                || (self.kind == EventKind::UserActive && self.source == Source::Daemon);
+            if m.input_secs.is_some() && !measured {
+                return Err("only prompts, presence and tests may count seconds of input");
+            }
+            if m.dictated_secs > m.input_secs {
+                return Err("dictation is part of the seconds of input");
+            }
+            let none = m.test_kind.is_none() && m.build_age_s.is_none() && m.code_hash.is_none();
             return if none {
                 Ok(())
             } else {
@@ -681,6 +774,39 @@ mod tests {
     }
 
     #[test]
+    fn checks_hold_a_tool_a_hash_and_a_result_on_a_tool_call_only() {
+        let check = Check {
+            tool: CheckTool::CargoTest,
+            target: Some("ab".repeat(32)),
+            result: CheckResult::Failed,
+        };
+        let mut e = Event::new(Utc::now(), Source::ClaudeCode, EventKind::ToolUsed);
+        assert!(!serde_json::to_string(&e).unwrap().contains("checks"));
+        e.meta.checks = vec![check.clone(); MAX_CHECKS];
+        assert_eq!(e.check_text(), Ok(()));
+        let back: Event = serde_json::from_str(&serde_json::to_string(&e).unwrap()).unwrap();
+        assert_eq!(back.meta, e.meta);
+
+        let mut many = e.clone();
+        many.meta.checks.push(check.clone());
+        assert!(many.check_text().is_err());
+        let mut text = e.clone();
+        text.meta.checks[0].target = Some("cargo test my_secret".into());
+        assert!(text.check_text().is_err());
+        let mut elsewhere = e.clone();
+        elsewhere.kind = EventKind::PromptSubmitted;
+        assert!(elsewhere.check_text().is_err());
+
+        // Neither a tool off the list nor another field gets in.
+        let parse = |json: &str| serde_json::from_str::<Check>(json).is_ok();
+        assert!(parse(r#"{"tool":"cargo_test","result":"passed"}"#));
+        assert!(!parse(r#"{"tool":"rm -rf","result":"passed"}"#));
+        assert!(!parse(
+            r#"{"tool":"cargo_test","result":"passed","output":"x"}"#
+        ));
+    }
+
+    #[test]
     fn a_receipt_rides_only_on_a_receipt_event_which_carries_nothing_else() {
         let token = format!("1795000000000.{}", "a".repeat(64));
         let mut e = Event::new(Utc::now(), Source::Daemon, EventKind::Receipt);
@@ -738,6 +864,46 @@ mod tests {
         assert!(with(UserActive, &|_| ()).is_err());
         // It isn't a sign of you in your agent's app: it vouches for no prompt.
         assert!(!TestInput.is_human_signal() && !TestInput.is_agent_signal());
+    }
+
+    #[test]
+    fn only_prompts_presence_and_tests_count_seconds_of_input() {
+        let with = |source, kind| {
+            let mut e = Event::new(Utc::now(), source, kind);
+            e.meta.input_secs = Some(0);
+            e.check_text()
+        };
+        assert_eq!(with(Source::ClaudeCode, EventKind::PromptSubmitted), Ok(()));
+        assert_eq!(with(Source::Daemon, EventKind::UserActive), Ok(()));
+        // A WakaTime heartbeat for moving the cursor is no measurement.
+        assert!(with(Source::Editor, EventKind::UserActive).is_err());
+        assert!(with(Source::Editor, EventKind::EditorActivity).is_err());
+        assert!(with(Source::Daemon, EventKind::FocusLost).is_err());
+
+        // Dictation is some of a prompt's or presence's seconds, and nothing else's.
+        let dictated = |source, kind, secs, dictated| {
+            let mut e = Event::new(Utc::now(), source, kind);
+            e.meta.input_secs = secs;
+            e.meta.dictated_secs = Some(dictated);
+            e.check_text()
+        };
+        use EventKind::{PromptSubmitted, UserActive};
+        assert_eq!(
+            dictated(Source::codex(), PromptSubmitted, Some(9), 9),
+            Ok(())
+        );
+        assert_eq!(dictated(Source::Daemon, UserActive, Some(9), 5), Ok(()));
+        assert!(dictated(Source::codex(), PromptSubmitted, Some(9), 10).is_err());
+        assert!(dictated(Source::codex(), PromptSubmitted, None, 1).is_err());
+        assert!(dictated(Source::Editor, EventKind::EditorActivity, None, 1).is_err());
+
+        // A measured zero is written down; no measurement leaves the field out.
+        let mut e = Event::new(Utc::now(), Source::ClaudeCode, EventKind::PromptSubmitted);
+        assert!(!serde_json::to_string(&e).unwrap().contains("input_secs"));
+        e.meta.input_secs = Some(0);
+        let json = serde_json::to_string(&e).unwrap();
+        assert!(json.contains(r#""input_secs":0"#), "{json}");
+        assert_eq!(serde_json::from_str::<Event>(&json).unwrap().meta, e.meta);
     }
 
     #[test]

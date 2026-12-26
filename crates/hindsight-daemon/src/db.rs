@@ -155,6 +155,23 @@ impl Db {
         Ok(())
     }
 
+    /// Set `key` only if it still holds `old` (`None`: only if there is none), so two
+    /// processes that both read it can't undo each other's change. Says whether it did.
+    pub fn kv_swap(&self, key: &str, old: Option<&str>, new: &str) -> Result<bool> {
+        let conn = self.conn();
+        let changed = match old {
+            Some(old) => conn.execute(
+                "UPDATE kv SET value = ?3 WHERE key = ?1 AND value = ?2",
+                params![key, old, new],
+            )?,
+            None => conn.execute(
+                "INSERT OR IGNORE INTO kv(key, value) VALUES(?1, ?2)",
+                params![key, new],
+            )?,
+        };
+        Ok(changed == 1)
+    }
+
     pub fn kv_delete(&self, key: &str) -> Result<()> {
         self.conn()
             .execute("DELETE FROM kv WHERE key = ?1", [key])?;
@@ -212,6 +229,18 @@ impl Db {
     // ---- events ---------------------------------------------------------------
 
     pub fn insert_event(&self, e: &Event) -> Result<()> {
+        // A server that doesn't know checks refuses the whole upload over one, and a sealed
+        // event can't be changed, so they're left out until it says it takes them (see
+        // `CreditRules`).
+        let bare;
+        let e = if e.meta.checks.is_empty() || crate::sync::stored_rules(self).checks {
+            e
+        } else {
+            let mut without = e.clone();
+            without.meta.checks.clear();
+            bare = without;
+            &bare
+        };
         let json = serde_json::to_string(e)?;
         let kind = serde_json::to_value(e.kind)?;
         self.conn().execute(
@@ -543,6 +572,82 @@ impl Db {
         )? as u64)
     }
 
+    /// Add how long you typed to the prompts that don't say and aren't sealed yet.
+    /// `typed` is asked for each; `None` leaves it as it is. A prompt found late (it waited in
+    /// a queue) takes its typing back from the next one, unless that one is sealed already:
+    /// then it only gets what's left ([`Prompt::taken_from`](crate::writing::Prompt)).
+    pub fn measure_prompts(
+        &self,
+        typed: impl Fn(&crate::writing::Prompt) -> Option<crate::writing::Written>,
+    ) -> Result<()> {
+        use hindsight_core::attention::{EDIT_BATCH_SECS, WRITING_LOOKBACK_SECS};
+        let conn = self.conn();
+        let pending: Vec<(String, i64, String)> = conn
+            .prepare_cached(
+                "SELECT id, ts, json FROM events
+                 WHERE batch_seq IS NULL AND kind = 'prompt_submitted' ORDER BY ts",
+            )?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        // The last prompt measured just now: the one after it was measured without it.
+        let mut found: Option<i64> = None;
+        for (id, ts, json) in pending {
+            let mut e: Event = serde_json::from_str(&json)?;
+            if e.meta.input_secs.is_some() && found.is_none() {
+                continue;
+            }
+            let previous: Option<i64> = conn
+                .query_row(
+                    "SELECT ts FROM events WHERE kind = 'prompt_submitted' AND ts < ?1
+                 ORDER BY ts DESC LIMIT 1",
+                    [ts],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if e.meta.input_secs.is_some() && previous != found {
+                continue;
+            }
+            let next: Option<(i64, bool)> = conn
+                .query_row(
+                    "SELECT ts, batch_seq IS NOT NULL
+                         AND json_extract(json, '$.meta.input_secs') IS NOT NULL
+                     FROM events WHERE kind = 'prompt_submitted' AND ts > ?1
+                     ORDER BY ts LIMIT 1",
+                    [ts],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            let lookback = WRITING_LOOKBACK_SECS * 1000;
+            let edits = conn
+                .prepare_cached(
+                    "SELECT ts FROM events
+                     WHERE kind = 'editor_activity' AND ts > ?1 AND ts < ?2
+                       AND json_extract(json, '$.meta.typed_permille') > 0",
+                )?
+                .query_map(params![ts - lookback, ts + EDIT_BATCH_SECS * 1000], |r| {
+                    r.get(0)
+                })?
+                .collect::<rusqlite::Result<Vec<i64>>>()?;
+            let Some(written) = typed(&crate::writing::Prompt {
+                at: ts,
+                previous,
+                taken_from: next.and_then(|(at, taken)| taken.then_some(at - lookback)),
+                edits,
+            }) else {
+                continue;
+            };
+            if e.meta.input_secs.is_none() {
+                found = Some(ts);
+            }
+            written.note(&mut e.meta);
+            conn.execute(
+                "UPDATE events SET json = ?2 WHERE id = ?1 AND batch_seq IS NULL",
+                params![id, serde_json::to_string(&e)?],
+            )?;
+        }
+        Ok(())
+    }
+
     // ---- hash chain -------------------------------------------------------------
 
     /// Seal all pending events into a new batch linked to the previous one.
@@ -762,6 +867,16 @@ mod tests {
     use super::*;
     use hindsight_core::{EventKind, Source};
 
+    #[test]
+    fn a_swap_only_replaces_what_was_read() {
+        let db = Db::open_in_memory().unwrap();
+        assert!(db.kv_swap("k", None, "a").unwrap());
+        assert!(!db.kv_swap("k", None, "b").unwrap());
+        assert!(!db.kv_swap("k", Some("x"), "b").unwrap());
+        assert!(db.kv_swap("k", Some("a"), "b").unwrap());
+        assert_eq!(db.kv_get("k").unwrap().as_deref(), Some("b"));
+    }
+
     fn ev(secs: i64, kind: EventKind) -> Event {
         Event::new(
             Utc.timestamp_opt(secs, 0).unwrap(),
@@ -785,6 +900,38 @@ mod tests {
         let a = db.hasher().unwrap().hash("x");
         let b = db.hasher().unwrap().hash("x");
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn checks_wait_for_a_server_that_takes_them() {
+        use hindsight_core::{Check, CheckResult, CheckTool};
+        let db = Db::open_in_memory().unwrap();
+        let mut e = ev(100, EventKind::ToolUsed);
+        e.meta.tool_name = Some("Bash".into());
+        e.meta.checks = vec![Check {
+            tool: CheckTool::CargoTest,
+            target: None,
+            result: CheckResult::Passed,
+        }];
+        let stored = |db: &Db, e: &Event| {
+            db.insert_event(e).unwrap();
+            let all = db.events_since(Utc.timestamp_opt(50, 0).unwrap()).unwrap();
+            all.into_iter().find(|s| s.id == e.id).unwrap()
+        };
+        let mut without = e.clone();
+        without.meta.checks.clear();
+        // Before the first sync, and with a server from before checks.
+        assert_eq!(stored(&db, &e), without);
+        let older = r#"{"window_s":35,"confirm_s":20,"testing":true,"previews":true}"#;
+        crate::sync::save_rules(&db, serde_json::from_str(older).unwrap()).unwrap();
+        e.id = uuid::Uuid::now_v7();
+        without.id = e.id;
+        assert_eq!(stored(&db, &e), without);
+        assert!(!serde_json::to_string(&without).unwrap().contains("checks"));
+        // Once it says it takes them.
+        crate::sync::save_rules(&db, hindsight_core::api::CreditRules::default()).unwrap();
+        e.id = uuid::Uuid::now_v7();
+        assert_eq!(stored(&db, &e), e);
     }
 
     #[test]
