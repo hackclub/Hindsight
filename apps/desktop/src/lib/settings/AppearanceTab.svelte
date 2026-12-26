@@ -1,7 +1,4 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
-  import { getMenuBarIcon, setMenuBarIcon, type MenuBarIcon } from '#lib/api.ts';
-  import { preview } from './account.svelte';
   import { setTheme, theme, type ThemeChoice } from '#lib/theme.svelte.ts';
 
   const choices: { id: ThemeChoice; label: string }[] = [
@@ -10,44 +7,15 @@
     { id: 'system', label: 'System' }
   ];
 
-  const icons: { id: MenuBarIcon; label: string }[] = [
-    { id: 'body', label: 'Full Byte' },
-    { id: 'solid', label: 'Solid' },
-    { id: 'outline', label: 'Outline' },
-    { id: 'color', label: 'Color' }
-  ];
-
-  /** Null where there is no menu bar (Windows, Linux). */
-  let icon = $state<MenuBarIcon | null>(null);
-  let iconError = $state<string | null>(null);
-
-  onMount(() => {
-    if (preview) icon = 'body';
-    else getMenuBarIcon().then((i) => (icon = i)).catch(() => {});
-  });
-
-  async function pickIcon(next: MenuBarIcon) {
-    const before = icon;
-    icon = next;
-    iconError = null;
-    if (preview) return;
-    try {
-      await setMenuBarIcon(next);
-    } catch (e) {
-      icon = before;
-      iconError = String(e);
-    }
-  }
-
-  // Arrow keys move through the choices, as in any radio group.
-  function onKey<T extends string>(e: KeyboardEvent, choices: { id: T }[], current: T | null, pick: (id: T) => void, prefix: string) {
-    const i = choices.findIndex((c) => c.id === current);
+  // Arrow keys move through the three, as in any radio group.
+  function onKey(e: KeyboardEvent) {
+    const i = choices.findIndex((c) => c.id === theme.choice);
     const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
     if (!step) return;
     e.preventDefault();
     const next = choices[(i + step + choices.length) % choices.length];
-    pick(next.id);
-    document.getElementById(`${prefix}-${next.id}`)?.focus();
+    setTheme(next.id);
+    (document.getElementById(`theme-${next.id}`) as HTMLElement | null)?.focus();
   }
 </script>
 
@@ -55,7 +23,7 @@
   <section class="st-group" aria-labelledby="theme-h">
     <h2 id="theme-h" class="st-group-title">Theme</h2>
     <div class="st-card">
-      <div class="themes" role="radiogroup" aria-labelledby="theme-h" tabindex="-1" onkeydown={(e) => onKey(e, choices, theme.choice, setTheme, 'theme')}>
+      <div class="themes" role="radiogroup" aria-labelledby="theme-h" tabindex="-1" onkeydown={onKey}>
         {#each choices as c (c.id)}
           {@const on = theme.choice === c.id}
           <button
@@ -83,33 +51,6 @@
       </div>
     </div>
   </section>
-
-  {#if icon}
-    <section class="st-group" aria-labelledby="icon-h">
-      <h2 id="icon-h" class="st-group-title">Menu bar icon</h2>
-      <div class="st-card">
-        <div class="themes icons" role="radiogroup" aria-labelledby="icon-h" tabindex="-1" onkeydown={(e) => onKey(e, icons, icon, pickIcon, 'icon')}>
-          {#each icons as c (c.id)}
-            {@const on = icon === c.id}
-            <button id="icon-{c.id}" type="button" role="radio" class="theme" aria-checked={on} tabindex={on ? 0 : -1} onclick={() => pickIcon(c.id)}>
-              <span class="shot bar" aria-hidden="true">
-                {#if c.id === 'color'}
-                  <img src="/favicon.png" alt="" />
-                {:else}
-                  <span class="glyph" style:mask-image="url(/menu-bar/{c.id}.svg)" style:-webkit-mask-image="url(/menu-bar/{c.id}.svg)"></span>
-                {/if}
-              </span>
-              <span class="theme-label">
-                <span class="radio" aria-hidden="true"></span>
-                {c.label}
-              </span>
-            </button>
-          {/each}
-        </div>
-        {#if iconError}<p class="st-status st-status--error" role="alert">{iconError}</p>{/if}
-      </div>
-    </section>
-  {/if}
 </div>
 
 <style>
@@ -120,17 +61,9 @@
     outline: none;
   }
 
-  .icons {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-
   @container (max-width: 480px) {
     .themes {
       grid-template-columns: minmax(0, 1fr);
-    }
-
-    .icons {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
     }
   }
 
@@ -281,29 +214,6 @@
 
   .m-card em.a {
     background: var(--a);
-  }
-
-  .bar {
-    display: grid;
-    place-items: center;
-    aspect-ratio: auto;
-    height: 72px;
-    background: var(--raised);
-  }
-
-  .bar img {
-    width: 36px;
-    height: 36px;
-  }
-
-  .glyph {
-    width: 44px;
-    height: 36px;
-    background: var(--ink);
-    mask-repeat: no-repeat;
-    mask-size: contain;
-    -webkit-mask-repeat: no-repeat;
-    -webkit-mask-size: contain;
   }
 
   .theme-label {

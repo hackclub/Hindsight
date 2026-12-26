@@ -6,8 +6,6 @@
 //! and updates itself in the background (see `updates`).
 
 mod focus;
-#[cfg(target_os = "macos")]
-mod menu_bar;
 mod pictures;
 mod supervisor;
 mod updates;
@@ -931,36 +929,6 @@ fn set_start_at_login(app: AppHandle, on: bool) -> Result<bool, String> {
     Ok(set_login_item(&app, on))
 }
 
-/// The menu bar icon's style; none where there is no menu bar to blend into.
-#[cfg(target_os = "macos")]
-#[tauri::command]
-fn get_menu_bar_icon() -> Option<menu_bar::MenuBarIcon> {
-    Some(data_dir().map(|d| menu_bar::load(&d)).unwrap_or_default())
-}
-
-#[cfg(not(target_os = "macos"))]
-#[tauri::command]
-fn get_menu_bar_icon() -> Option<String> {
-    None
-}
-
-#[cfg(target_os = "macos")]
-#[tauri::command]
-fn set_menu_bar_icon(app: AppHandle, icon: menu_bar::MenuBarIcon) -> Result<(), String> {
-    let dir = data_dir().ok_or("no data folder")?;
-    let tray = app.tray_by_id("main").ok_or("no menu bar icon")?;
-    let (image, template) = icon.image(&app).ok_or("no picture for that icon")?;
-    tray.set_icon_with_as_template(Some(image), template)
-        .map_err(|e| e.to_string())?;
-    menu_bar::save(&dir, icon).map_err(|e| e.to_string())
-}
-
-#[cfg(not(target_os = "macos"))]
-#[tauri::command]
-fn set_menu_bar_icon() -> Result<(), String> {
-    Err("only macOS has a menu bar icon".into())
-}
-
 /// Mirrors `SnapshotTaken` in `src/lib/api.ts`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SnapshotTaken {
@@ -1101,9 +1069,12 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         .menu(&menu)
         .show_menu_on_left_click(true)
         .on_menu_event(handle_menu);
+    // One color, drawn in icons/menu-bar.svg: macOS shows it white or black to suit the menu bar.
     #[cfg(target_os = "macos")]
-    if let Some((icon, template)) = get_menu_bar_icon().unwrap_or_default().image(app) {
-        tray = tray.icon(icon).icon_as_template(template);
+    {
+        tray = tray
+            .icon(tauri::include_image!("icons/menu-bar.png"))
+            .icon_as_template(true);
     }
     #[cfg(not(target_os = "macos"))]
     if let Some(icon) = app.default_window_icon() {
@@ -1323,8 +1294,6 @@ pub fn run() {
             sync_now,
             get_start_at_login,
             set_start_at_login,
-            get_menu_bar_icon,
-            set_menu_bar_icon,
             connect_tools
         ])
         // Closing a window only hides it: the app lives in the tray until "Quit".
