@@ -911,6 +911,7 @@ mod tests {
         e.meta.checks = vec![Check {
             tool: CheckTool::CargoTest,
             target: None,
+            apart: false,
             result: CheckResult::Passed,
         }];
         let stored = |db: &Db, e: &Event| {

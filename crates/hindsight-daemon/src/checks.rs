@@ -42,16 +42,39 @@ pub fn is_shell(tool: &str) -> bool {
     )
 }
 
-/// The checks `command` ran. `cwd` is where the agent works and `dir` the folder it gave the
+/// Which shell reads a command, where that changes what it says: a backslash escapes a quote in
+/// bash, and is a plain character in PowerShell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shell {
+    Bash,
+    Pwsh,
+    /// Either, on Windows: the agent doesn't say.
+    Unknown,
+}
+
+impl Shell {
+    /// The shell behind an agent's tool (see [`is_shell`]).
+    pub fn of(tool: &str) -> Shell {
+        match tool.to_ascii_lowercase().as_str() {
+            "powershell" => Shell::Pwsh,
+            "bash" => Shell::Bash,
+            _ if cfg!(windows) => Shell::Unknown,
+            _ => Shell::Bash,
+        }
+    }
+}
+
+/// The checks `command` ran in `shell`. `cwd` is where the agent works and `dir` the folder it gave the
 /// command, if any.
 pub fn find(
     command: &str,
+    shell: Shell,
     cwd: Option<&Path>,
     dir: Option<&str>,
     exit: Exit,
     hasher: &Hasher,
 ) -> Vec<Check> {
-    let script = split(command);
+    let script = split(command, shell);
     let mut place = Place::new(cwd);
     if let Some(dir) = dir.filter(|d| !d.is_empty()) {
         place.enter(dir);
@@ -67,7 +90,8 @@ pub fn find(
             }
         } else if let Some(run) = recognise(words) {
             let target = place.target(&run, hasher);
-            found.push((run, target));
+            let apart = target.is_some() && place.is_apart(&run);
+            found.push((run, target, apart));
         } else {
             others += 1;
         }
@@ -76,9 +100,10 @@ pub fn find(
     found
         .into_iter()
         .take(MAX_CHECKS)
-        .map(|(run, target)| Check {
+        .map(|(run, target, apart)| Check {
             tool: run.tool,
             target,
+            apart,
             result: match exit {
                 _ if !script.status_is_shared => CheckResult::Unknown,
                 // `a && b` works only if both did.
@@ -148,9 +173,10 @@ impl Reader {
 /// need real parsing (heredocs, here-strings, subshells, blocks, substitutions other than a
 /// plain `$(nproc)`), dropping the command it's in: what follows may be text, such as a
 /// commit message that says "cargo test".
-fn split(line: &str) -> Script {
+fn split(line: &str, shell: Shell) -> Script {
     let c: Vec<char> = line.chars().collect();
     let at = |i: usize| c.get(i).copied().unwrap_or('\0');
+    let carries_on = |ch: char| ch == '`' || shell != Shell::Pwsh;
     let mut r = Reader {
         script: Script {
             commands: Vec::new(),
@@ -186,6 +212,11 @@ fn split(line: &str) -> Script {
                     }
                     if ch == '"' {
                         match q {
+                            '\\' if shell == Shell::Pwsh => {}
+                            // The end of the text, or a quote in it?
+                            '\\' if shell == Shell::Unknown && at(i) == '"' => {
+                                return r.give_up();
+                            }
                             '\\' if matches!(at(i), '"' | '\\' | '$' | '`') => {
                                 r.word().push(at(i));
                                 i += 1;
@@ -207,9 +238,10 @@ fn split(line: &str) -> Script {
                 }
             }
             // A line carried on, bash's way and PowerShell's.
-            '\\' | '`' if at(i) == '\n' => i += 1,
-            '\\' | '`' if at(i) == '\r' && at(i + 1) == '\n' => i += 2,
+            '\\' | '`' if carries_on(ch) && at(i) == '\n' => i += 1,
+            '\\' | '`' if carries_on(ch) && at(i) == '\r' && at(i + 1) == '\n' => i += 2,
             '`' => return r.give_up(),
+            '\\' if shell == Shell::Pwsh => r.word().push('\\'),
             '\\' => {
                 // Bash escapes these. Before anything else it's part of a Windows path.
                 let escaped = matches!(at(i), ' ' | '"' | '\'' | '\\' | '$' | '&' | '|' | ';')
@@ -365,6 +397,16 @@ impl Place {
         Some(hasher.hash(&format!("check\0{:?}\0{folder}\0{picks}", run.tool)))
     }
 
+    /// Whether `run` does something the tool's whole suite, run from the project's own folder,
+    /// leaves out: a stricter lint, ignored tests, another folder's own script.
+    fn is_apart(&self, run: &Run) -> bool {
+        let elsewhere = self
+            .root
+            .as_ref()
+            .is_none_or(|r| inside(r, &self.dir).is_none_or(|folder| !folder.is_empty()));
+        run.apart || (run.own_folder_only && elsewhere)
+    }
+
     /// The root `Cargo.toml` is both a package and a workspace: there a plain `cargo test`
     /// leaves the other members out.
     fn root_is_a_package_of_many(&self) -> bool {
@@ -389,9 +431,17 @@ fn inside(root: &Path, dir: &Path) -> Option<String> {
     dir.strip_prefix(root.as_slice()).map(|d| d.join("/"))
 }
 
-/// A path as this platform writes it: Git Bash on Windows spells `C:\x` as `/c/x`.
+/// A path as this platform writes it, with `~` as your home folder: Git Bash on Windows spells `C:\x` as `/c/x`.
 fn native(path: &str) -> PathBuf {
     let b = path.as_bytes();
+    if let Some(rest) = path.strip_prefix('~') {
+        let home = directories::BaseDirs::new().map(|d| d.home_dir().to_path_buf());
+        match (home, rest.strip_prefix(['/', '\\'])) {
+            (Some(home), _) if rest.is_empty() => return home,
+            (Some(home), Some(rest)) => return home.join(rest),
+            _ => {}
+        }
+    }
     let git_bash = cfg!(windows)
         && b.len() >= 2
         && b[0] == b'/'
@@ -415,6 +465,10 @@ struct Run {
     /// With no `picks` it runs everything it could. Never so for `make`, Gradle and Maven,
     /// whose default says nothing about their other goals.
     whole: bool,
+    /// Its `picks` ask for more than, or something other than, a part of everything.
+    apart: bool,
+    /// It covers its own folder only: the project's root script needn't run `web`'s.
+    own_folder_only: bool,
     /// Cargo without `--workspace`: see [`Place::root_is_a_package_of_many`].
     package_only: bool,
     /// Its status doesn't say whether it passed: `! cargo test`, `ruff check --exit-zero`.
@@ -431,6 +485,9 @@ struct Args {
     noise_with_value: &'static [&'static str],
     /// With one of these it checks nothing (`--version`, `--no-run`).
     not_a_check: &'static [&'static str],
+    /// Pick a part of what it would run on anyway, as a name or a path does (`-p core`). Any
+    /// other argument may ask for more, such as a stricter lint.
+    part: &'static [&'static str],
 }
 
 const CARGO: Args = Args {
@@ -464,6 +521,19 @@ const CARGO: Args = Args {
         "--no-run",
         "--list",
         "--build-plan",
+    ],
+    part: &[
+        "-p",
+        "--package",
+        "--exclude",
+        "--lib",
+        "--bin",
+        "--bins",
+        "--test",
+        "--tests",
+        "--doc",
+        "--exact",
+        "--skip",
     ],
 };
 const PYTEST: Args = Args {
@@ -503,11 +573,22 @@ const PYTEST: Args = Args {
         "--fixtures",
         "--markers",
     ],
+    part: &[
+        "-k",
+        "-m",
+        "--lf",
+        "--last-failed",
+        "--ff",
+        "--failed-first",
+        "--ignore",
+        "--deselect",
+    ],
 };
 const GO: Args = Args {
     noise: &["-v", "-x", "-cover"],
     noise_with_value: &["-count", "-timeout", "-o", "-p", "-parallel"],
     not_a_check: &["-h", "-help", "--help", "-list", "-n", "-c"],
+    part: &["-run", "-skip", "-short"],
 };
 const JS_TESTS: Args = Args {
     noise: &[
@@ -536,6 +617,17 @@ const JS_TESTS: Args = Args {
         "--showConfig",
         "--clearCache",
     ],
+    part: &[
+        "-t",
+        "--testNamePattern",
+        "-o",
+        "--onlyChanged",
+        "--changed",
+        "--changedSince",
+        "--testPathPattern",
+        "--testPathPatterns",
+        "--project",
+    ],
 };
 const TSC: Args = Args {
     noise: &["--noEmit", "--pretty", "true", "false"],
@@ -549,6 +641,7 @@ const TSC: Args = Args {
         "--showConfig",
         "--listFilesOnly",
     ],
+    part: &[],
 };
 const ESLINT: Args = Args {
     noise: &["--fix", "--quiet", "--cache", "--color", "--no-color", "."],
@@ -562,6 +655,7 @@ const ESLINT: Args = Args {
         "--print-config",
         "--inspect-config",
     ],
+    part: &[],
 };
 const RUFF: Args = Args {
     noise: &[
@@ -583,11 +677,18 @@ const RUFF: Args = Args {
         "--show-files",
         "--show-settings",
     ],
+    part: &[],
 };
 const SCRIPT: Args = Args {
     noise: &["-s", "--silent"],
     noise_with_value: &["--loglevel", "--reporter"],
     not_a_check: &["-h", "--help", "-v", "--version"],
+    part: &[
+        "-t",
+        "--testNamePattern",
+        "--testPathPattern",
+        "--testPathPatterns",
+    ],
 };
 const MAKE: Args = Args {
     noise: &[
@@ -611,6 +712,7 @@ const MAKE: Args = Args {
         "-p",
         "-q",
     ],
+    part: &[],
 };
 const GRADLE: Args = Args {
     noise: &[
@@ -639,6 +741,7 @@ const GRADLE: Args = Args {
         "--status",
         "--stop",
     ],
+    part: &[],
 };
 const MAVEN: Args = Args {
     noise: &[
@@ -654,6 +757,7 @@ const MAVEN: Args = Args {
     ],
     noise_with_value: &["-T", "--threads"],
     not_a_check: &["-h", "--help", "-v", "--version"],
+    part: &[],
 };
 
 /// Arguments that make a tool succeed whatever it finds.
@@ -665,26 +769,27 @@ const FORGIVING: [&str; 5] = [
     "--fail-never",
 ];
 
-/// What `make`, Gradle and Maven are asked for that tests and builds nothing.
-const OTHER_GOALS: [&str; 17] = [
-    "clean",
-    "distclean",
-    "help",
-    "run",
-    "serve",
-    "start",
-    "dev",
-    "watch",
-    "deploy",
-    "install",
-    "uninstall",
-    "format",
-    "fmt",
-    "docs",
-    "tasks",
-    "dependencies",
-    "bootrun",
+/// Words in the name of a `make` goal that tests, builds or lints.
+const CHECK_GOALS: [&str; 16] = [
+    "all",
+    "build",
+    "builds",
+    "check",
+    "checks",
+    "ci",
+    "clippy",
+    "compile",
+    "lint",
+    "test",
+    "tests",
+    "typecheck",
+    "unittest",
+    "unittests",
+    "verify",
+    "vet",
 ];
+/// Words that make it something else, whatever the rest says: `clean-build`, `watch-tests`.
+const OTHER_GOALS: [&str; 6] = ["clean", "deploy", "install", "publish", "push", "watch"];
 /// Maven's `install` is a build: it tests and packages on the way.
 const MAVEN_GOALS: [&str; 7] = [
     "compile",
@@ -705,7 +810,11 @@ fn picks(args: &[String], kind: &Args) -> Option<Vec<String>> {
         if kind.not_a_check.contains(&w) {
             return None;
         }
-        if w == "--" || kind.noise.contains(&w) {
+        // `-j4` is `-j 4`.
+        let jobs = kind.noise_with_value.contains(&"-j")
+            && w.strip_prefix("-j")
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+        if w == "--" || jobs || kind.noise.contains(&w) {
             continue;
         }
         if kind.noise_with_value.contains(&w) {
@@ -765,6 +874,7 @@ fn recognise(words: &[String]) -> Option<Run> {
             _ if !through.is_empty() => break,
             "!" => unsure = true,
             "env" | "time" | "command" | "exec" => {}
+            "sudo" if !second.starts_with('-') => {}
             "timeout" => {
                 timed = true;
                 let flags = rest.iter().take_while(|a| a.starts_with('-')).count();
@@ -808,8 +918,14 @@ fn recognise(words: &[String]) -> Option<Run> {
             return None;
         }
     }
-    let (tool, picks, whole) = tool(&name, rest)?;
+    let Found {
+        tool,
+        picks,
+        whole,
+        apart,
+    } = tool(&name, rest)?;
     unsure |= rest.iter().any(|a| FORGIVING.contains(&a.as_str()))
+        || (tool == CheckTool::Maven && rest.iter().any(|a| ignores_failures(a)))
         || (tool == CheckTool::Make && rest.iter().any(|a| a == "-i"));
     let cargo = matches!(
         tool,
@@ -819,16 +935,45 @@ fn recognise(words: &[String]) -> Option<Run> {
         tool,
         picks,
         whole,
+        apart,
+        own_folder_only: matches!(
+            tool,
+            CheckTool::NpmTest
+                | CheckTool::NpmBuild
+                | CheckTool::PnpmTest
+                | CheckTool::PnpmBuild
+                | CheckTool::YarnTest
+                | CheckTool::YarnBuild
+                | CheckTool::BunTest
+                | CheckTool::BunBuild
+                | CheckTool::Tsc
+        ),
         package_only: cargo && !rest.iter().any(|a| a == "--workspace" || a == "--all"),
         unsure,
         timed,
     })
 }
 
-/// The check `name args...` is, what it picks, and whether picking nothing means everything.
-fn tool(name: &str, args: &[String]) -> Option<(CheckTool, Vec<String>, bool)> {
+/// What [`tool`] makes of a command: the fields of [`Run`] with the same names.
+struct Found {
+    tool: CheckTool,
+    picks: Vec<String>,
+    whole: bool,
+    apart: bool,
+}
+
+/// The check `name args...` is.
+fn tool(name: &str, args: &[String]) -> Option<Found> {
     use CheckTool::*;
-    let whole = |tool, args: &[String], kind: &Args| Some((tool, picks(args, kind)?, true));
+    let whole = |tool, args: &[String], kind: &Args| {
+        let picks = picks(args, kind)?;
+        Some(Found {
+            tool,
+            apart: asks_for_more(&picks, kind),
+            picks,
+            whole: true,
+        })
+    };
     match name {
         "cargo" => {
             let toolchain = args.first().is_some_and(|a| a.starts_with('+'));
@@ -839,7 +984,14 @@ fn tool(name: &str, args: &[String]) -> Option<(CheckTool, Vec<String>, bool)> {
                 "clippy" => CargoClippy,
                 _ => return None,
             };
-            whole(tool, rest, &CARGO)
+            let mut found = whole(tool, rest, &CARGO)?;
+            // Only `cargo test` runs these anyway.
+            found.apart |= tool != CargoTest
+                && found
+                    .picks
+                    .iter()
+                    .any(|p| matches!(p.as_str(), "--test" | "--tests"));
+            Some(found)
         }
         "pytest" | "py.test" => whole(Pytest, args, &PYTEST),
         "go" => {
@@ -851,9 +1003,12 @@ fn tool(name: &str, args: &[String]) -> Option<(CheckTool, Vec<String>, bool)> {
             };
             let picks = picks(rest, &GO)?;
             // Without `./...` it's only the package in this folder.
-            Some(match picks.as_slice() {
-                [all] if all == "./..." => (tool, Vec::new(), true),
-                _ => (tool, picks, false),
+            let all = matches!(picks.as_slice(), [all] if all == "./...");
+            Some(Found {
+                tool,
+                apart: asks_for_more(&picks, &GO),
+                picks: if all { Vec::new() } else { picks },
+                whole: all,
             })
         }
         "jest" => whole(Jest, args, &JS_TESTS),
@@ -870,20 +1025,25 @@ fn tool(name: &str, args: &[String]) -> Option<(CheckTool, Vec<String>, bool)> {
             match sub.as_str() {
                 "check" => whole(Ruff, rest, &RUFF),
                 // Without `--check` it rewrites files and checks nothing.
-                "format" if dry => Some((Ruff, picks(args, &RUFF)?, false)),
+                "format" if dry => Some(Found {
+                    tool: Ruff,
+                    picks: picks(args, &RUFF)?,
+                    whole: false,
+                    apart: true,
+                }),
                 _ => None,
             }
         }
         "npm" | "pnpm" | "yarn" | "bun" => script(name, args),
-        "make" | "gmake" | "mingw32-make" => goals(Make, args, &MAKE, |g| {
-            !OTHER_GOALS.contains(&g.to_ascii_lowercase().as_str())
-        }),
+        "make" | "gmake" | "mingw32-make" => goals(Make, args, &MAKE, is_make_check),
         "gradle" | "gradlew" => goals(Gradle, args, &GRADLE, |g| {
-            // `:app:testDebug` is a task of the `app` project.
-            let task = g.rsplit(':').next().unwrap_or(g).to_ascii_lowercase();
-            ["test", "build", "check", "assemble", "compile", "lint"]
-                .iter()
-                .any(|t| task.starts_with(t))
+            // `:app:testDebug` is a task of the `app` project, and `testDebug` one kind of `test`.
+            let task = g.rsplit(':').next().unwrap_or(g);
+            task != "buildEnvironment"
+                && ["test", "build", "check", "assemble", "compile", "lint"]
+                    .iter()
+                    .filter_map(|t| task.strip_prefix(t))
+                    .any(|kind| !kind.starts_with(|c: char| c.is_ascii_lowercase()))
         }),
         "mvn" | "mvnw" => goals(Maven, args, &MAVEN, |g| MAVEN_GOALS.contains(&g)),
         _ => None,
@@ -891,9 +1051,11 @@ fn tool(name: &str, args: &[String]) -> Option<(CheckTool, Vec<String>, bool)> {
 }
 
 /// A package manager's `test` or `build`: `npm test`, `pnpm --filter web run build`.
-fn script(manager: &str, args: &[String]) -> Option<(CheckTool, Vec<String>, bool)> {
+fn script(manager: &str, args: &[String]) -> Option<Found> {
     use CheckTool::*;
     let mut at = 0;
+    // Another package's script, which the project's own needn't run.
+    let mut elsewhere = false;
     while let Some(a) = args.get(at) {
         // Which package it's for.
         let takes_value = matches!(
@@ -901,6 +1063,7 @@ fn script(manager: &str, args: &[String]) -> Option<(CheckTool, Vec<String>, boo
             "--prefix" | "-C" | "--dir" | "--cwd" | "--filter" | "-F" | "-w" | "--workspace"
         ) || (manager == "yarn" && a == "workspace");
         if takes_value {
+            elsewhere = true;
             at += 2;
         } else if a.starts_with('-') {
             at += 1;
@@ -926,7 +1089,13 @@ fn script(manager: &str, args: &[String]) -> Option<(CheckTool, Vec<String>, boo
         _ => return None,
     };
     let all: Vec<String> = options.iter().chain(rest).cloned().collect();
-    Some((tool, picks(&all, &SCRIPT)?, true))
+    let picks = picks(&all, &SCRIPT)?;
+    Some(Found {
+        tool,
+        apart: elsewhere || asks_for_more(&picks, &SCRIPT),
+        picks,
+        whole: true,
+    })
 }
 
 /// `make`, Gradle and Maven: a check if one of its goals `is_check` (`make` alone builds).
@@ -935,7 +1104,7 @@ fn goals(
     args: &[String],
     kind: &Args,
     is_check: impl Fn(&str) -> bool,
-) -> Option<(CheckTool, Vec<String>, bool)> {
+) -> Option<Found> {
     let mut picks = picks(args, kind)?;
     // `clean test` checks what `test` does.
     picks.retain(|p| !p.eq_ignore_ascii_case("clean") && !is_parallel(p));
@@ -956,7 +1125,36 @@ fn goals(
     } else {
         named.iter().any(|g| is_check(g))
     };
-    checks.then_some((tool, picks, false))
+    checks.then_some(Found {
+        tool,
+        picks,
+        whole: false,
+        apart: false,
+    })
+}
+
+/// Whether a `make` goal tests, builds or lints, by the words in its name: `unit-tests` and
+/// `build/linux` do, `migrate` and `docker-push` don't.
+fn is_make_check(goal: &str) -> bool {
+    let goal = goal.to_ascii_lowercase();
+    let mut words = goal.split(|c: char| !c.is_ascii_alphanumeric());
+    let is = |list: &[&str]| words.clone().any(|w| list.contains(&w));
+    let other = is(&OTHER_GOALS);
+    !other && words.any(|w| CHECK_GOALS.contains(&w))
+}
+
+/// `-Dmaven.test.failure.ignore`: failed tests don't fail the build.
+fn ignores_failures(arg: &str) -> bool {
+    arg.strip_prefix("-Dmaven.test.failure.ignore")
+        .is_some_and(|value| value.is_empty() || value == "=true")
+}
+
+/// Whether any of `picks` may ask a tool for more than a part of what it runs on anyway.
+fn asks_for_more(picks: &[String], kind: &Args) -> bool {
+    picks.iter().any(|p| {
+        let flag = p.split_once('=').map_or(p.as_str(), |(f, _)| f);
+        flag.starts_with('-') && !kind.part.contains(&flag)
+    })
 }
 
 /// `-j8`, `-j$(nproc)`, or what follows a `-j` on its own.
@@ -974,7 +1172,7 @@ mod tests {
     }
 
     fn run(command: &str, exit: Exit) -> Vec<Check> {
-        find(command, None, None, exit, &hasher())
+        find(command, Shell::Bash, None, None, exit, &hasher())
     }
 
     fn tools(command: &str) -> Vec<CheckTool> {
@@ -1024,6 +1222,9 @@ mod tests {
             ("make", Make),
             ("make -j8 test", Make),
             ("make -C sub", Make),
+            ("make run-tests", Make),
+            ("make build/linux", Make),
+            ("sudo make test", Make),
             ("./gradlew :app:testDebug", Gradle),
             ("gradlew.bat clean build", Gradle),
             ("mvn -q clean verify", Maven),
@@ -1066,6 +1267,10 @@ mod tests {
             "tsc --version",
             "make clean",
             "make install",
+            "make migrate",
+            "make docker-push",
+            "make watch-tests",
+            "./gradlew buildEnvironment",
             "make -n test",
             "./gradlew tasks",
             "./gradlew bootRun -x test",
@@ -1109,6 +1314,11 @@ mod tests {
             ("npm test --if-present", Unknown, Unknown),
             ("make -i test", Unknown, Unknown),
             ("mvn -fn test", Unknown, Unknown),
+            (
+                "mvn test -Dmaven.test.failure.ignore=true",
+                Unknown,
+                Unknown,
+            ),
             ("cargo test && echo `date`", Unknown, Unknown),
         ] {
             assert_eq!(result(command, Exit::Ok), ok, "{command:?} worked");
@@ -1135,7 +1345,7 @@ mod tests {
         std::fs::create_dir_all(root.join("web")).unwrap();
         let h = hasher();
         let target = |command: &str, dir: Option<&str>| {
-            let found = find(command, Some(root), dir, Exit::Failed, &h);
+            let found = find(command, Shell::Bash, Some(root), dir, Exit::Failed, &h);
             assert_eq!(found.len(), 1, "{command}");
             (found[0].target.clone(), found[0].result)
         };
@@ -1145,6 +1355,7 @@ mod tests {
         for command in [
             "cargo test",
             "cargo test -q -- --nocapture",
+            "cargo test -j4",
             "go test ./...",
         ] {
             assert_eq!(of(command), None, "{command}");
@@ -1158,6 +1369,44 @@ mod tests {
         assert_eq!(of("pytest tests/a.py"), of("pytest ./tests/a.py -v"));
         assert!(of("go test").is_some(), "only the package here");
         assert!(of("make").is_some(), "says nothing about `make test`");
+
+        // Whether the whole suite passing would say it passes too.
+        let apart = |command: &str| {
+            let found = find(command, Shell::Bash, Some(root), None, Exit::Failed, &h);
+            assert_eq!(found.len(), 1, "{command}");
+            found[0].apart
+        };
+        for command in [
+            "cargo test",
+            "cargo test -p core some_test",
+            "cargo test --lib",
+            "cd web && cargo clippy",
+            "cd web && pytest -k slow",
+            "go test ./...",
+            "go test -run One ./web",
+            "eslint src",
+            "npm test -- a.test.js",
+        ] {
+            assert!(!apart(command), "{command}");
+        }
+        for command in [
+            "cargo clippy -- -D warnings",
+            "cargo clippy --all-targets",
+            "cargo clippy --tests",
+            "cargo test -- --ignored",
+            "cargo test --features x",
+            "go test -race ./...",
+            "eslint . --max-warnings 0",
+            "ruff check --select ALL",
+            "ruff format --check .",
+            "tsc -p web",
+            "npm --prefix web test",
+            "yarn workspace web test",
+            "cd web && npm test",
+        ] {
+            assert!(apart(command), "{command}");
+            assert!(of(command).is_some(), "{command}");
+        }
 
         // Another folder of the project, by whichever way there.
         let web = target("cd web && npm test", None);
@@ -1173,6 +1422,26 @@ mod tests {
         assert!(of("cargo test").is_some());
         assert_eq!(of("cargo test --workspace"), None);
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_backslash_ends_a_powershell_folder_and_escapes_a_quote_in_bash() {
+        let line = r#"cd "C:\proj\"; git commit -m "fix; cargo test; more""#;
+        let checks = |line: &str, shell| find(line, shell, None, None, Exit::Ok, &hasher()).len();
+        assert_eq!(checks(line, Shell::Pwsh), 0);
+        assert_eq!(checks(line, Shell::Unknown), 0);
+        assert_eq!(checks(r"cd C:\proj\ ; cargo test", Shell::Pwsh), 1);
+        let bash = r#"echo "a \"; cargo test; \"" && npm test"#;
+        assert_eq!(checks(bash, Shell::Bash), 1);
+        assert_eq!(checks(bash, Shell::Unknown), 0);
+    }
+
+    #[test]
+    fn a_tilde_is_your_home_folder() {
+        let home = directories::BaseDirs::new().unwrap().home_dir().to_owned();
+        assert_eq!(native("~"), home);
+        assert_eq!(native("~/proj"), home.join("proj"));
+        assert_eq!(native("~someone/proj"), PathBuf::from("~someone/proj"));
     }
 
     #[test]

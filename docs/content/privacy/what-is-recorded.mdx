@@ -72,7 +72,7 @@ An event's `meta` is a closed struct. A field that isn't on this list is rejecte
 | `lines_added`, `lines_removed` | Line counts | Tool calls, commits |
 | `duration_ms` | How long a tool call took | Tool calls |
 | `tool_failed`, `interrupted` | Whether a call failed, and whether it was aborted. Never why | Tool calls |
-| `checks`                     | The tests, builds and lints a shell command ran: which tool from a fixed list, a keyed hash of what it ran on, and `passed`, `failed` or `unknown`. [More below](#tests-builds-and-lints) | Tool calls |
+| `checks`                     | The tests, builds and lints a shell command ran: which tool from a fixed list, a keyed hash of what it ran on, whether the whole suite covers that, and `passed`, `failed` or `unknown`. [More below](#tests-builds-and-lints) | Tool calls |
 | `interrupts` | How many times you stopped the agent to end this run | Finished agent runs |
 | `model` | The model's id, like `claude-opus-5-5`. Letters, digits and `-._[]` only, 64 characters at most | Finished agent runs |
 | `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens` | How many tokens the run used | Finished agent runs |
@@ -138,9 +138,10 @@ When an agent runs a shell command, the daemon reads the command on your compute
 
 - **Which tool**, from this list and nothing else: `cargo test`, `cargo build`, `cargo clippy`, `pytest`, `go test`, `go build`, `jest`, `vitest`, the `test` and `build` scripts of npm, pnpm, yarn and bun, `tsc`, `eslint`, `ruff`, `make`, Gradle and Maven.
 - **A keyed hash of what it ran on**: the folder inside the project and the arguments. It tells `cargo test -p a` from `cargo test -p b`, and nobody can turn it back into either. A run of the whole suite has no hash.
+- **Whether the whole suite covers it.** `cargo clippy` passing says nothing about `cargo clippy -- -D warnings`, so the second is marked as something of its own.
 - **Whether it passed, failed, or nobody knows.**
 
-A command that only mentions a tool (`echo cargo test`, a commit message) isn't a check. When the command's exit status might not be the check's own, the result is `unknown`: behind a pipe or `|| true`, in a chain with `;`, in the background, or when the command was stopped. A chain with `&&` that worked means every check in it passed. If it failed, any of its commands could have been the one.
+A command that only mentions a tool (`echo cargo test`, a commit message) isn't a check. When the command's exit status might not be the check's own, the result is `unknown`: behind a pipe or `|| true`, in a chain with `;`, in the background, or when the command was stopped or may have run out of time. A chain with `&&` that worked means every check in it passed. If it failed, any of its commands could have been the one.
 
 What Hindsight can know depends on what the agent tells its hooks:
 
