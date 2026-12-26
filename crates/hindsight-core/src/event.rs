@@ -263,6 +263,10 @@ pub struct Check {
     /// Absent when it was the project's whole suite.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
+    /// It did something the project's whole suite doesn't (`cargo clippy -- -D warnings`,
+    /// `cargo test -- --ignored`), so the suite passing says nothing about it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub apart: bool,
     pub result: CheckResult,
 }
 
@@ -716,6 +720,7 @@ mod tests {
         let check = Check {
             tool: CheckTool::CargoTest,
             target: Some("ab".repeat(32)),
+            apart: false,
             result: CheckResult::Failed,
         };
         let mut e = Event::new(Utc::now(), Source::ClaudeCode, EventKind::ToolUsed);
@@ -738,6 +743,7 @@ mod tests {
         // Neither a tool off the list nor another field gets in.
         let parse = |json: &str| serde_json::from_str::<Check>(json).is_ok();
         assert!(parse(r#"{"tool":"cargo_test","result":"passed"}"#));
+        assert!(!serde_json::to_string(&check).unwrap().contains("apart"));
         assert!(!parse(r#"{"tool":"rm -rf","result":"passed"}"#));
         assert!(!parse(
             r#"{"tool":"cargo_test","result":"passed","output":"x"}"#

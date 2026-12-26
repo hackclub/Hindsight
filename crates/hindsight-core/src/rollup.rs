@@ -593,8 +593,9 @@ fn rework_rounds<'a>(events: impl Iterator<Item = &'a Event>) -> HashMap<Option<
 /// What a tool call tried to do, so a later success can be told to be of the same thing.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Attempt<'a> {
-    /// A check on a target (`None`: the whole suite), in a project.
-    Check(Option<&'a str>, CheckTool, Option<&'a str>),
+    /// A check on a target (`None`: the whole suite), in a project, and whether that's
+    /// something the whole suite leaves out ([`Check::apart`](crate::Check::apart)).
+    Check(Option<&'a str>, CheckTool, Option<&'a str>, bool),
     /// A tool used on a file.
     File(&'a str, &'a str),
 }
@@ -612,7 +613,7 @@ impl<'a> Attempt<'a> {
                 .iter()
                 .filter(|c| c.result != CheckResult::Unknown)
                 .map(|c| {
-                    let attempt = Attempt::Check(project, c.tool, c.target.as_deref());
+                    let attempt = Attempt::Check(project, c.tool, c.target.as_deref(), c.apart);
                     (attempt, c.result == CheckResult::Passed)
                 })
                 .collect();
@@ -626,10 +627,10 @@ impl<'a> Attempt<'a> {
     }
 
     /// Whether this working means `failed` works now: it's the same thing, or this was the
-    /// whole suite of the same tool.
+    /// whole suite of the same tool and `failed` a part of it.
     fn clears(&self, failed: &Attempt) -> bool {
         match (self, failed) {
-            (Attempt::Check(p, t, None), Attempt::Check(fp, ft, _)) => (p, t) == (fp, ft),
+            (Attempt::Check(p, t, None, _), Attempt::Check(fp, ft, _, false)) => (p, t) == (fp, ft),
             _ => self == failed,
         }
     }
@@ -1280,6 +1281,7 @@ mod tests {
         Check {
             tool,
             target: target.map(str::to_string),
+            apart: false,
             result: if passed {
                 CheckResult::Passed
             } else {
@@ -1333,6 +1335,17 @@ mod tests {
         let fixed = ran(200, "s1", check(CargoTest, core, true));
         let again = ran(300, "s1", check(CargoTest, core, false));
         assert_eq!(counts(&[failed.clone(), fixed, again]), (3, 2, 1));
+
+        // `cargo clippy` passing doesn't mean `cargo clippy -- -D warnings` does now.
+        let strict = |passed| Check {
+            apart: true,
+            ..check(CargoClippy, Some("strict"), passed)
+        };
+        let failed_strict = ran(100, "s1", strict(false));
+        let plain = ran(200, "s1", check(CargoClippy, None, true));
+        assert_eq!(counts(&[failed_strict.clone(), plain]), (2, 1, 0));
+        let passed_strict = ran(200, "s1", strict(true));
+        assert_eq!(counts(&[failed_strict, passed_strict]), (2, 1, 1));
 
         // Another project's pass is no sign of this one's.
         let mut elsewhere = ran(200, "s1", check(CargoTest, None, true));

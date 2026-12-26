@@ -121,7 +121,8 @@ fn replacement(e: &Value) -> Value {
 }
 
 /// A tool call's arguments in the shapes `hook::map_hook` counts lines from: a file's path,
-/// a written file's `content`, an edit's `edits`, and the `command` it looks for checks in.
+/// a written file's `content`, an edit's `edits`, and the `command` it looks for checks in, with
+/// the folder it ran in.
 /// Nothing else is kept (a search, a message).
 fn tool_input(name: &str, args: &Value) -> Value {
     let mut input = json!({});
@@ -143,6 +144,9 @@ fn tool_input(name: &str, args: &Value) -> Value {
         }
         "run_command" => {
             input["command"] = text(args, "CommandLine").unwrap_or("").into();
+            if let Some(dir) = text(args, "Cwd") {
+                input["cwd"] = dir.into();
+            }
         }
         _ => {}
     }
@@ -533,6 +537,19 @@ mod tests {
             assert_eq!(e[0].meta.checks[0].result, expected, "{result}");
             assert!(!serde_json::to_string(&e).unwrap().contains("secret"));
         }
+    }
+
+    #[test]
+    fn a_command_is_told_apart_by_the_folder_it_ran_in() {
+        let target = |dir: &str| {
+            let dir = Path::new(CWD).join(dir);
+            let args = json!({"CommandLine": "npm test", "Cwd": dir});
+            map(&tool("run_command", args, ""))[0].meta.checks[0]
+                .target
+                .clone()
+        };
+        assert!(target("web").is_some());
+        assert_ne!(target("web"), target("api"));
     }
 
     fn map(v: &Value) -> Vec<Event> {
