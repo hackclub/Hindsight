@@ -1,16 +1,15 @@
 <script lang="ts">
   import { setProfile } from '#lib/api.ts';
-  import { live } from '#lib/live.svelte.ts';
   import { keepProfile, preview, profile, reachable, signedIn, wait } from '#lib/settings/account.svelte.ts';
   import { next, say } from './flow.svelte';
-  import { change, current } from './settings.svelte';
+  import { change, current, ready } from './settings.svelte';
 
   say('agent', 'You decide what you share. You can change all of this later, under Privacy in Settings.');
 
   const p = $derived(profile());
   const isIn = $derived(signedIn());
   const canAct = $derived(reachable());
-  const ready = $derived(preview || !!live.history);
+  const canChange = $derived(ready());
   const settings = $derived(current());
 
   let shareBusy = $state(false);
@@ -91,7 +90,7 @@
         </div>
         <div class="st-control">
           <button type="button" role="switch" class="st-switch" aria-checked={settings.upload_pictures} aria-labelledby="su-pics-label"
-            aria-describedby="su-pics-hint" disabled={!ready || picturesBusy} onclick={togglePictures}><span class="knob"></span></button>
+            aria-describedby="su-pics-hint" disabled={!canChange || picturesBusy} onclick={togglePictures}><span class="knob"></span></button>
         </div>
       </div>
 

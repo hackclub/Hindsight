@@ -12,7 +12,7 @@ mod updates;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use hindsight_core::api::{
@@ -91,8 +91,16 @@ impl BytePrompt {
     }
 }
 
+/// What Byte is showing, and what he'll show after it.
+#[derive(Default)]
+struct Showing {
+    now: Option<BytePrompt>,
+    /// The latest message that came while a question or note was open.
+    next: Option<BytePrompt>,
+}
+
 struct AppState {
-    prompt: Mutex<Option<BytePrompt>>,
+    showing: Mutex<Showing>,
     client: reqwest::Client,
     /// For requests that can take a while: the first history request rolls up every day.
     slow_client: reqwest::Client,
@@ -110,22 +118,40 @@ impl AppState {
             .build()
             .unwrap_or_default();
         Self {
-            prompt: Mutex::new(None),
+            showing: Mutex::default(),
             supervisor: Supervisor::new(data_dir()),
             client,
             slow_client,
         }
     }
 
-    fn prompt(&self) -> Option<BytePrompt> {
-        self.prompt
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
+    fn showing(&self) -> MutexGuard<'_, Showing> {
+        self.showing.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn set_prompt(&self, p: Option<BytePrompt>) {
-        *self.prompt.lock().unwrap_or_else(|e| e.into_inner()) = p;
+    fn prompt(&self) -> Option<BytePrompt> {
+        self.showing().now.clone()
+    }
+
+    /// Make `p` what Byte shows. An open question or note stays, as you may be typing in it:
+    /// then this is false, and a message waits until it closes.
+    fn offer(&self, p: &BytePrompt) -> bool {
+        let mut showing = self.showing();
+        if showing.now.as_ref().is_some_and(|n| n.mode != Mode::Info) {
+            if p.mode == Mode::Info {
+                showing.next = Some(p.clone());
+            }
+            return false;
+        }
+        showing.now = Some(p.clone());
+        true
+    }
+
+    /// Close what's showing. A message that waited for that is showing now, and returned.
+    fn close(&self) -> Option<BytePrompt> {
+        let mut showing = self.showing();
+        showing.now = showing.next.take();
+        showing.now.clone()
     }
 }
 
@@ -328,19 +354,28 @@ fn anchor_byte(_w: &WebviewWindow) -> bool {
 /// Show Byte. Notes and questions take the keyboard; confirmations must not steal it.
 fn show_byte(app: &AppHandle, prompt: BytePrompt) {
     let focus = prompt.mode != Mode::Info;
-    present_byte(app, prompt, focus);
+    if !present_byte(app, &prompt, focus) && focus {
+        // You asked for a note with one (or a question) already open: go to that.
+        if let Some(w) = app.get_webview_window("byte") {
+            focus::remember();
+            let _ = w.show();
+            let _ = w.set_focus();
+        }
+    }
 }
 
-/// Show Byte, taking the keyboard if `focus`.
-fn present_byte(app: &AppHandle, prompt: BytePrompt, focus: bool) {
-    app.state::<AppState>().set_prompt(Some(prompt.clone()));
+/// Show Byte, taking the keyboard if `focus`. False if an open question or note kept its place.
+fn present_byte(app: &AppHandle, prompt: &BytePrompt, focus: bool) -> bool {
+    if !app.state::<AppState>().offer(prompt) {
+        return false;
+    }
     let Some(w) = app.get_webview_window("byte") else {
-        return;
+        return true;
     };
     if !BYTE_ANCHORED.load(Ordering::Relaxed) {
         position_bottom_right(&w);
     }
-    let _ = app.emit_to("byte", "byte:prompt", &prompt);
+    let _ = app.emit_to("byte", "byte:prompt", prompt);
     focus::remember();
     let _ = w.show();
     if focus {
@@ -349,13 +384,19 @@ fn present_byte(app: &AppHandle, prompt: BytePrompt, focus: bool) {
     if BYTE_ANCHORED.load(Ordering::Relaxed) && !BYTE_SHOWN_ONCE.swap(true, Ordering::Relaxed) {
         show_again_later(w, focus);
     }
+    true
 }
 
+/// Close what Byte is showing: he goes away, unless a message was waiting for its turn.
 fn hide_byte(app: &AppHandle) {
-    app.state::<AppState>().set_prompt(None);
+    let next = app.state::<AppState>().close();
     // Before hiding: hiding first would hand the keyboard to the dashboard (if it's open),
     // which could flash to the front before focus goes back.
     focus::give_back();
+    if let Some(next) = next {
+        let _ = app.emit_to("byte", "byte:prompt", &next);
+        return;
+    }
     if let Some(w) = app.get_webview_window("byte") {
         let _ = w.hide();
     }
@@ -433,7 +474,8 @@ fn get_byte_prompt(state: State<'_, AppState>) -> Option<BytePrompt> {
     state.prompt()
 }
 
-/// Send the user's text: records a check-in (question) or a note, then hides Byte.
+/// Send the user's text: records a check-in (question) or a note, then hides Byte. When that
+/// fails Byte stays, with what was typed and the reason, for another try.
 #[tauri::command]
 async fn byte_submit(
     app: AppHandle,
@@ -443,26 +485,19 @@ async fn byte_submit(
     let Some(prompt) = state.prompt() else {
         return Ok(());
     };
-    let result = match prompt.mode {
+    match prompt.mode {
         Mode::Question => {
             let body = CheckinRequest {
                 question_id: prompt.id,
                 skipped: false,
                 answer: text,
             };
-            post_json(&state.client, "/v1/checkins", Some(&body)).await
+            post_json(&state.client, "/v1/checkins", Some(&body)).await?;
         }
-        Mode::Note => post_json(&state.client, "/v1/notes", Some(&NoteRequest { text })).await,
-        Mode::Info => Ok(()),
-    };
-    match result {
-        Ok(()) => hide_byte(&app),
-        // Keep the user informed instead of silently dropping what they wrote.
-        Err(e) => show_byte(
-            &app,
-            BytePrompt::info(format!("Could not save that: {e}"), "dumb"),
-        ),
+        Mode::Note => post_json(&state.client, "/v1/notes", Some(&NoteRequest { text })).await?,
+        Mode::Info => {}
     }
+    hide_byte(&app);
     Ok(())
 }
 
@@ -491,7 +526,8 @@ fn byte_dismiss(app: AppHandle) {
 
 #[tauri::command]
 async fn get_recap(state: State<'_, AppState>) -> Result<Recap, String> {
-    get_json(&state.client, "/v1/recap/today").await
+    // It can wait on the server before it falls back to this computer's own count.
+    get_json(&state.slow_client, "/v1/recap/today").await
 }
 
 /// Every day since tracking started, rolled up by the daemon. Passed through untouched;
@@ -514,23 +550,52 @@ async fn get_summary_agents(state: State<'_, AppState>) -> Result<serde_json::Va
     get_json(&state.slow_client, "/v1/summary-agents").await
 }
 
-/// Mirrors `Settings` in the daemon and `src/lib/api.ts`.
+/// The settings that changed (`Partial<Settings>` in `src/lib/api.ts`). One that's missing
+/// isn't sent, and the daemon keeps it as it is; `null` is a value of its own.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct DashboardSettings {
-    pub plan_monthly_usd: Option<f64>,
-    pub summaries: bool,
-    pub upload_pictures: bool,
-    /// Which agent writes the summaries; `None` (sent as `null`) is the one you use most.
-    #[serde(default)]
-    pub summary_agent: Option<String>,
+pub struct SettingsChange {
+    /// `null`: no plan.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub plan_monthly_usd: Option<Option<f64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summaries: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upload_pictures: Option<bool>,
+    /// Which agent writes the summaries; `null` is the one you use most.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub summary_agent: Option<Option<String>>,
 }
 
+/// A field that's there, even as `null`, so `null` and missing differ.
+fn present<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(d).map(Some)
+}
+
+/// Save what changed; answers with every setting as saved (`Settings` in `src/lib/api.ts`).
 #[tauri::command]
 async fn set_settings(
     state: State<'_, AppState>,
-    settings: DashboardSettings,
-) -> Result<(), String> {
-    post_json(&state.client, "/v1/settings", Some(&settings)).await
+    change: SettingsChange,
+) -> Result<serde_json::Value, String> {
+    // A daemon from before an update runs a little longer (`restart_old_daemon`). It takes a
+    // missing plan price for "no plan", so it mustn't get only what changed.
+    let status: DaemonStatus = get_json(&state.client, "/v1/status").await?;
+    if updates::is_older(&status.version, env!("CARGO_PKG_VERSION")) {
+        return Err("Hindsight’s tracker is still the old version. Try again in a minute.".into());
+    }
+    post_for(&state.client, "/v1/settings", Some(&change)).await
 }
 
 // ---- profile and computers (daemon `profile.rs`, which asks the server) --------------------
@@ -976,7 +1041,8 @@ async fn snapshot(app: &AppHandle) -> Result<SnapshotTaken, String> {
             .and_then(|r| r),
         Err(e) => Err(e),
     };
-    let client = app.state::<AppState>().client.clone();
+    // The daemon asks git about the repo first, which can be slow in a big one.
+    let client = app.state::<AppState>().slow_client.clone();
     let full = encoded.as_ref().map(|p| p.full.clone()).unwrap_or_default();
     let recorded: SnapshotRecorded = post_bytes(&client, "/v1/snapshot", "image/jpeg", full)
         .await?
@@ -1190,18 +1256,20 @@ fn spawn_poller(app: AppHandle) {
                 Ok(ByteNextResponse { question: Some(q) }) => {
                     warned = false;
                     // Fetching a question counts as asking it, so it is shown either way.
-                    let focus = wait_to_ask(&app).await;
-                    present_byte(
-                        &app,
-                        BytePrompt {
-                            mode: Mode::Question,
-                            id: Some(q.id),
-                            text: q.text,
-                            mood: q.mood,
-                            project: q.project,
-                        },
-                        focus,
-                    );
+                    let question = BytePrompt {
+                        mode: Mode::Question,
+                        id: Some(q.id),
+                        text: q.text,
+                        mood: q.mood,
+                        project: q.project,
+                    };
+                    loop {
+                        let focus = wait_to_ask(&app).await;
+                        // A note opened in that very moment goes first.
+                        if present_byte(&app, &question, focus) {
+                            break;
+                        }
+                    }
                 }
                 Ok(_) => warned = false,
                 Err(e) => {
@@ -1319,8 +1387,8 @@ pub fn run() {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 if window.label() == "byte" {
-                    window.app_handle().state::<AppState>().set_prompt(None);
-                    focus::give_back(); // before hiding, as in `hide_byte`
+                    hide_byte(window.app_handle());
+                    return;
                 }
                 let _ = window.hide();
                 #[cfg(target_os = "macos")]
@@ -1469,9 +1537,45 @@ mod tests {
     fn prompt_state_roundtrip() {
         let s = AppState::new();
         assert!(s.prompt().is_none());
-        s.set_prompt(Some(BytePrompt::info("hi", "happy")));
+        assert!(s.offer(&BytePrompt::info("hi", "happy")));
         assert_eq!(s.prompt().unwrap().text, "hi");
-        s.set_prompt(None);
+        assert!(s.close().is_none());
         assert!(s.prompt().is_none());
+    }
+
+    #[test]
+    fn an_open_question_or_note_keeps_its_place() {
+        let question = BytePrompt {
+            mode: Mode::Question,
+            ..BytePrompt::note()
+        };
+        for open in [BytePrompt::note(), question.clone()] {
+            let s = AppState::new();
+            // A message gives way to either.
+            assert!(s.offer(&BytePrompt::info("hi", "happy")));
+            assert!(s.offer(&open));
+            assert!(!s.offer(&BytePrompt::note()));
+            assert!(!s.offer(&question));
+            assert!(!s.offer(&BytePrompt::info("Snapshot saved.", "happy")));
+            assert_eq!(s.prompt(), Some(open));
+            // The message has its turn once that closes, and only once.
+            assert_eq!(s.close().unwrap().text, "Snapshot saved.");
+            assert_eq!(s.prompt().unwrap().text, "Snapshot saved.");
+            assert!(s.close().is_none());
+            assert!(s.prompt().is_none());
+        }
+    }
+
+    #[test]
+    fn only_the_settings_that_changed_are_sent() {
+        for change in [
+            r#"{"upload_pictures":false}"#,
+            r#"{"plan_monthly_usd":null}"#,
+            r#"{"plan_monthly_usd":20.0}"#,
+            r#"{"summaries":true,"summary_agent":null}"#,
+        ] {
+            let read: SettingsChange = serde_json::from_str(change).unwrap();
+            assert_eq!(serde_json::to_string(&read).unwrap(), change);
+        }
     }
 }

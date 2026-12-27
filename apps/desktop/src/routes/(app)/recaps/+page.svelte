@@ -51,12 +51,14 @@
   // A round gridline above the tallest day: 1h, 2h, 3h…
   const ceiling = $derived(Math.max(1, Math.ceil(peak / 3600)) * 3600);
 
-  // The same stretch of the period before: "this point last week", or the whole week before.
+  // The same stretch of the period before: "this point last week", or the whole week before. A
+  // month still going stops at the end of the one before when that one is shorter.
   const delta = $derived.by(() => {
     if (!dash || recs.length === 0) return null;
     const prev = periodOf(unit, offset - 1, end);
-    const same = dash.recaps(prev.from, addDays(prev.from, recs.length - 1));
-    if (same.length < recs.length) return null;
+    if (prev.from < since) return null;
+    const point = addDays(prev.from, recs.length - 1);
+    const same = dash.recaps(prev.from, offset === 0 && point < prev.to ? point : prev.to);
     return total - same.reduce((t, r) => t + effort(r), 0);
   });
 

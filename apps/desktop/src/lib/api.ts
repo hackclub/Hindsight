@@ -332,7 +332,8 @@ export const getRecap = () => invoke<Recap>('get_recap');
 export const getStatus = () => invoke<DaemonStatus>('get_status');
 export const getHistory = () => invoke<History>('get_history');
 export const getConnections = () => invoke<Connection[]>('get_connections');
-export const setSettings = (settings: Settings) => invoke<void>('set_settings', { settings });
+/** Send only what changed; answers with every setting as saved. */
+export const setSettings = (change: Partial<Settings>) => invoke<Settings>('set_settings', { change });
 export const getSummaryAgents = () => invoke<SummaryAgents>('get_summary_agents');
 export const getProfile = () => invoke<Profile>('get_profile');
 export const setProfile = (change: ProfileChange) => invoke<Profile>('set_profile', { change });

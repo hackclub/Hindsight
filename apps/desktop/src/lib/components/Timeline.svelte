@@ -29,7 +29,8 @@
     const ends = sessions.map((s) => clockMinutes(s.end));
     if (now) ends.push(clockMinutes(now));
     const first = Math.floor(Math.min(...starts) / 60);
-    const last = Math.max(first + 6, Math.ceil(Math.max(...ends) / 60) + 1);
+    // At least six hours and some room after the last thing, but never past midnight.
+    const last = Math.min(24, Math.max(first + 6, Math.ceil(Math.max(...ends) / 60) + 1));
     return { first, last, minutes: (last - first) * 60 };
   });
 

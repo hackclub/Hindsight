@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { setProfile, setSettings, type Settings } from '#lib/api.ts';
-  import { live, loadHistory } from '#lib/live.svelte.ts';
+  import { setProfile } from '#lib/api.ts';
+  import { change, current, ready } from '#lib/setup/settings.svelte.ts';
   import { keepProfile, preview, profile, reachable, signedIn, wait } from './account.svelte';
 
   const p = $derived(profile());
@@ -32,24 +32,16 @@
   }
 
   // ---- snapshot pictures ----
-  let previewSettings = $state<Settings>({ plan_monthly_usd: 20, summaries: true, upload_pictures: true, summary_agent: null });
-  const settings = $derived(
-    preview ? previewSettings : (live.history?.settings ?? { plan_monthly_usd: null, summaries: true, upload_pictures: true, summary_agent: null })
-  );
+  const settings = $derived(current());
+  const canChange = $derived(ready());
   let picturesBusy = $state(false);
   let picturesError = $state<string | null>(null);
 
   async function togglePictures() {
-    const next = { ...settings, upload_pictures: !settings.upload_pictures };
-    if (preview) {
-      previewSettings = next;
-      return;
-    }
     picturesBusy = true;
     picturesError = null;
     try {
-      await setSettings(next);
-      await loadHistory();
+      await change({ upload_pictures: !settings.upload_pictures });
     } catch (e) {
       picturesError = String(e);
     } finally {
@@ -95,7 +87,7 @@
         </div>
         <div class="st-control">
           <button type="button" role="switch" class="st-switch" aria-checked={settings.upload_pictures} aria-labelledby="pictures-label" aria-describedby="pictures-hint"
-            disabled={picturesBusy} onclick={togglePictures}><span class="knob"></span></button>
+            disabled={!canChange || picturesBusy} onclick={togglePictures}><span class="knob"></span></button>
         </div>
       </div>
       {#if picturesError}<p class="st-status st-status--error" role="alert">{picturesError}</p>{/if}

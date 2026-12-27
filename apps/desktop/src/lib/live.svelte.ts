@@ -7,10 +7,12 @@ import {
   getProfile,
   getStatus,
   inTauri,
+  setSettings,
   type DaemonStatus,
   type History,
   type Profile,
-  type Recap
+  type Recap,
+  type Settings
 } from './api';
 import { fromHistory, fromMock, type Dashboard } from './dashboard';
 
@@ -19,6 +21,7 @@ export const live = $state({
   inApp: false,
   loaded: false,
   recap: null as Recap | null,
+  recapError: null as string | null,
   status: null as DaemonStatus | null,
   /** Every day since tracking started; null until the first load finishes. */
   history: null as History | null,
@@ -41,13 +44,17 @@ export async function refresh(): Promise<void> {
     live.updated = new Date();
     return;
   }
+  // Each on its own: the recap can wait on the server and the history on a first roll-up, and
+  // neither says whether the daemon is running. Only the status does.
+  void loadRecap();
+  void loadHistory();
   try {
-    const [recap, status] = await Promise.all([getRecap(), getStatus()]);
-    live.recap = recap;
+    const status = await getStatus();
     live.status = status;
+    // Back after being down: what failed meanwhile is being loaded again.
+    if (live.error) live.historyError = live.recapError = null;
     live.error = null;
     void loadProfile(status.logged_in);
-    void loadHistory();
   } catch (e) {
     live.error = String(e);
   } finally {
@@ -56,20 +63,49 @@ export async function refresh(): Promise<void> {
   }
 }
 
+let recapLoading = false;
+
+async function loadRecap(): Promise<void> {
+  if (recapLoading) return;
+  recapLoading = true;
+  try {
+    live.recap = await getRecap();
+    live.recapError = null;
+  } catch (e) {
+    live.recapError = String(e);
+  } finally {
+    recapLoading = false;
+  }
+}
+
 let historyLoading = false;
+/** How many settings changes were saved, so a history asked for before one can't undo it. */
+let settingsSaved = 0;
 
 /** History can take a few seconds the very first time (every day is rolled up once). */
 export async function loadHistory(): Promise<void> {
   if (historyLoading) return;
   historyLoading = true;
+  const saved = settingsSaved;
   try {
-    live.history = await getHistory();
+    const history = await getHistory();
+    if (live.history && saved !== settingsSaved) history.settings = live.history.settings;
+    live.history = history;
     live.historyError = null;
   } catch (e) {
     live.historyError = String(e);
   } finally {
     historyLoading = false;
   }
+}
+
+/** Save the settings that changed. Only those are sent: the copy here can be older than what
+ * the daemon has, and sending it whole would undo a change made elsewhere. */
+export async function saveSettings(change: Partial<Settings>): Promise<void> {
+  const settings = await setSettings(change);
+  settingsSaved += 1;
+  if (live.history) live.history.settings = settings;
+  void loadHistory();
 }
 
 /** What the pages show. Read it inside `$derived` so pages update as data arrives. Null while

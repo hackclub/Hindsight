@@ -25,13 +25,17 @@
 
   const d = $derived(dashboard());
   /** Every snapshot, newest first, each with its picture when this computer has one. */
-  const all = $derived.by<Snapshot[]>(() =>
-    (d?.snapshots ?? []).map((s) => {
+  const all = $derived.by<Snapshot[]>(() => {
+    const list = d?.snapshots ?? [];
+    const times = new Set(list.map((s) => s.ts));
+    return list.map((s) => {
       if (s.picture || !live.inApp) return s;
-      const p = pictures.find((t) => Math.abs(t - s.ts) < MATCH_MS);
+      // Its own picture has its exact time; one with another snapshot's exact time is that one's.
+      const near = pictures.filter((t) => t === s.ts || (!times.has(t) && Math.abs(t - s.ts) < MATCH_MS));
+      const p = near.sort((a, b) => Math.abs(a - s.ts) - Math.abs(b - s.ts))[0];
       return { ...s, picture: p === undefined ? null : String(p) };
-    })
-  );
+    });
+  });
 
   // ---- sorting into projects ----
 
@@ -159,10 +163,12 @@
   // ---- viewer ----
 
   let viewer = $state<HTMLDialogElement>();
-  let at = $state(0);
+  /** Which snapshot is open, by its time: a new one arriving moves every position in the list. */
+  let openTs = $state<number | null>(null);
   let confirming = $state(false);
   /** The viewer steps through the snapshots the page shows. */
   const order = $derived(snapshots);
+  const at = $derived(order.findIndex((s) => s.ts === openTs));
   const shown = $derived(order[at] ?? null);
 
   // ---- verifying a picture kept on this computer ----
@@ -191,7 +197,7 @@
   }
 
   function open(ts: number) {
-    at = Math.max(0, order.findIndex((s) => s.ts === ts));
+    openTs = ts;
     confirming = false;
     verifyNote = null;
     viewer?.showModal();
@@ -200,7 +206,7 @@
   function step(by: number) {
     const n = order.length;
     if (n === 0) return;
-    at = (at + by + n) % n;
+    openTs = order[(Math.max(0, at) + by + n) % n].ts;
     confirming = false;
     verifyNote = null;
   }
