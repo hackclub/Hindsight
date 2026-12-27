@@ -13,6 +13,7 @@ use chrono::{DateTime, Duration, DurationRound, Utc};
 use hindsight_core::api::{MinuteBucket, Recap};
 use hindsight_core::attention::{self, AttentionConfig, Device};
 use hindsight_core::files::{self, FileTime};
+use hindsight_core::rollup::RECOMPUTE_DAYS;
 use hindsight_core::{recap, testing, Event};
 use serde::Deserialize;
 use sqlx::types::Json as SqlJson;
@@ -50,11 +51,20 @@ pub fn affected_ranges<'a>(
     events: impl Iterator<Item = &'a Event>,
     now: DateTime<Utc>,
 ) -> Vec<Range> {
-    let mut ranges = vec![(now - RECENT, now)];
-    let bounds = events.fold(None, |acc: Option<Range>, e| match acc {
+    ranges_around(bounds(events), now)
+}
+
+/// When the first and the last of `events` happened.
+fn bounds<'a>(events: impl Iterator<Item = &'a Event>) -> Option<Range> {
+    events.fold(None, |acc, e| match acc {
         None => Some((e.ts, e.ts)),
         Some((lo, hi)) => Some((lo.min(e.ts), hi.max(e.ts))),
-    });
+    })
+}
+
+/// [`affected_ranges`] for events of which the first and the last are at `bounds`.
+fn ranges_around(bounds: Option<Range>, now: DateTime<Utc>) -> Vec<Range> {
+    let mut ranges = vec![(now - RECENT, now)];
     if let Some((lo, hi)) = bounds {
         ranges.push((lo - LOOKBEHIND, (hi + REACH_FORWARD).min(now)));
     }
@@ -155,13 +165,13 @@ async fn load_events(
         // registered first. An event that reached the server before it happened earns
         // nothing (see [`CLOCK_TOLERANCE`]).
         "SELECT device_id, body FROM (
-             SELECT DISTINCT ON (e.id) e.device_id, e.body, e.ts FROM events e
+             SELECT DISTINCT ON (e.id) e.id, e.device_id, e.body, e.ts FROM events e
              JOIN chain_batches b ON b.device_id = e.device_id AND b.seq = e.batch_seq
              WHERE e.user_id = $1 AND e.ts >= $2 AND e.ts < $3
                AND e.ts <= b.received_at + make_interval(secs => $4)
              ORDER BY e.id, e.device_id
          ) e
-         ORDER BY ts",
+         ORDER BY ts, id",
     )
     .bind(user_id)
     .bind(from)
@@ -253,6 +263,86 @@ pub async fn recompute(
     Ok(())
 }
 
+/// Writes down, in the transaction that stores them, that `events` are still to be credited.
+/// Crediting happens after it commits, and a device never uploads the same events again, so
+/// without this a failure in between would leave their time out for good.
+pub async fn note_pending(
+    tx: &mut sqlx::PgConnection,
+    user_id: Uuid,
+    events: &[Event],
+) -> sqlx::Result<()> {
+    let Some((first, last)) = bounds(events.iter()) else {
+        return Ok(());
+    };
+    sqlx::query("INSERT INTO credit_pending (user_id, first_ts, last_ts) VALUES ($1, $2, $3)")
+        .bind(user_id)
+        .bind(first)
+        .bind(last)
+        .execute(tx)
+        .await?;
+    Ok(())
+}
+
+/// Whether any of `user_id`'s stored events are still to be credited.
+pub async fn is_pending(pool: &PgPool, user_id: Uuid) -> sqlx::Result<bool> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM credit_pending WHERE user_id = $1)")
+        .bind(user_id)
+        .fetch_one(pool)
+        .await
+}
+
+/// Credits everything [`note_pending`] wrote down for `user_id`, and the last few minutes.
+/// Each note goes once its hours are done, so a long backlog that is interrupted goes on
+/// from there.
+pub async fn settle(
+    pool: &PgPool,
+    user_id: Uuid,
+    cfg: &AttentionConfig,
+    now: DateTime<Utc>,
+) -> AppResult<()> {
+    let pending: Vec<(i64, DateTime<Utc>, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT id, first_ts, last_ts FROM credit_pending WHERE user_id = $1 ORDER BY id",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await?;
+    if pending.is_empty() {
+        return recompute(pool, user_id, &ranges_around(None, now), cfg, now).await;
+    }
+    for (id, first, last) in pending {
+        // Old events (an offline stretch, or a whole history re-uploaded after logging in
+        // again) can change days the rollup cache already holds as finished.
+        if first < now - Duration::days(RECOMPUTE_DAYS) {
+            crate::rollups::forget_user(pool, user_id).await?;
+        }
+        recompute(
+            pool,
+            user_id,
+            &ranges_around(Some((first, last)), now),
+            cfg,
+            now,
+        )
+        .await?;
+        sqlx::query("DELETE FROM credit_pending WHERE id = $1")
+            .bind(id)
+            .execute(pool)
+            .await?;
+    }
+    Ok(())
+}
+
+/// Credits what uploads left behind when the server stopped. Returns how many people had
+/// something.
+pub async fn settle_all(pool: &PgPool, cfg: &AttentionConfig) -> AppResult<usize> {
+    let users: Vec<Uuid> = sqlx::query_scalar("SELECT DISTINCT user_id FROM credit_pending")
+        .fetch_all(pool)
+        .await?;
+    for &user_id in &users {
+        settle(pool, user_id, cfg, Utc::now()).await?;
+    }
+    Ok(users.len())
+}
+
 /// The id of each of the user's projects named in `names` (already normalized with
 /// [`project_name`]), creating the ones that don't exist yet. Sorted names, so concurrent
 /// transactions lock rows in the same order.
@@ -287,7 +377,9 @@ async fn recompute_span(
     let mut tx = pool.begin().await?;
     // One recompute per user at a time: two devices uploading together must not interleave
     // their delete-and-insert.
-    sqlx::query("SELECT 1 FROM users WHERE id = $1 FOR UPDATE")
+    // NO KEY, so it doesn't stop (or deadlock with) writes that only refer to the user, like
+    // an upload's events or another device's extras.
+    sqlx::query("SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE")
         .bind(user_id)
         .execute(&mut *tx)
         .await?;
@@ -482,31 +574,23 @@ pub async fn get_recap(
 mod tests {
     use super::*;
     use chrono::TimeZone;
-    use hindsight_core::event::{EventKind, Source};
 
     fn t(h: u32, m: u32) -> DateTime<Utc> {
         Utc.with_ymd_and_hms(2026, 11, 21, h, m, 0).unwrap()
-    }
-    fn ev(ts: DateTime<Utc>) -> Event {
-        Event::new(ts, Source::ClaudeCode, EventKind::UserActive)
     }
 
     #[test]
     fn an_empty_upload_recomputes_only_the_recent_past() {
         let now = t(12, 0);
-        assert_eq!(
-            affected_ranges(std::iter::empty(), now),
-            vec![(t(11, 30), now)]
-        );
+        assert_eq!(ranges_around(None, now), vec![(t(11, 30), now)]);
     }
 
     #[test]
     fn new_events_reach_back_to_runs_that_started_earlier() {
         let now = t(15, 0);
-        let events = [ev(t(9, 0)), ev(t(9, 10))];
         // And forward for as long as testing a change made then counts.
         assert_eq!(
-            affected_ranges(events.iter(), now),
+            ranges_around(Some((t(9, 0), t(9, 10))), now),
             vec![(t(3, 0), t(13, 10)), (t(14, 30), now)]
         );
     }
@@ -514,8 +598,10 @@ mod tests {
     #[test]
     fn overlapping_ranges_merge_and_never_pass_now() {
         let now = t(12, 0);
-        let events = [ev(t(11, 50))];
-        assert_eq!(affected_ranges(events.iter(), now), vec![(t(5, 50), now)]);
+        assert_eq!(
+            ranges_around(Some((t(11, 50), t(11, 50))), now),
+            vec![(t(5, 50), now)]
+        );
     }
 
     #[test]

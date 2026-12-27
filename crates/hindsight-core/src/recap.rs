@@ -153,7 +153,11 @@ mod tests {
         Utc.timestamp_opt(secs, 0).unwrap()
     }
     fn ev(kind: EventKind, secs: i64, project: &str) -> Event {
-        Event::new(ts(secs), Source::ClaudeCode, kind).with_project(Some(project.into()))
+        let source = match kind {
+            EventKind::UserActive => Source::Daemon,
+            _ => Source::ClaudeCode,
+        };
+        Event::new(ts(secs), source, kind).with_project(Some(project.into()))
     }
     fn run(events: &[Event], cfg: &AttentionConfig, start: i64) -> Recap {
         compute(events, cfg, ts(start), ts(100_000), "test")

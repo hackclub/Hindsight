@@ -1091,6 +1091,7 @@ mod tests {
                 ..DayRollup::default()
             });
             history.push(HistoryDay {
+                unattended_seconds: None,
                 date: iso,
                 projects: vec![HistoryProject {
                     project: Some("hindsight".into()),

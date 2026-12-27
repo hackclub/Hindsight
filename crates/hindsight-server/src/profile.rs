@@ -235,11 +235,17 @@ pub async fn patch(
     let mut tx = s.pool.begin().await?;
 
     if let Some(raw) = &change.display_name {
-        sqlx::query("UPDATE users SET display_name = $2, updated_at = now() WHERE id = $1")
-            .bind(auth.user_id)
-            .bind(display_name(raw)?)
-            .execute(&mut *tx)
-            .await?;
+        // A name they chose: the first copy from Slack, if it hasn't happened yet, must not
+        // replace it.
+        sqlx::query(
+            "UPDATE users SET display_name = $2, updated_at = now(),
+                    slack_copied_at = COALESCE(slack_copied_at, now())
+             WHERE id = $1",
+        )
+        .bind(auth.user_id)
+        .bind(display_name(raw)?)
+        .execute(&mut *tx)
+        .await?;
     }
     if let Some(raw) = &change.country {
         sqlx::query("UPDATE users SET country = $2, updated_at = now() WHERE id = $1")

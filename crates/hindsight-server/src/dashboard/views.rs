@@ -1082,7 +1082,7 @@ pub fn projects(m: &Model, sort: Sort, q: &str) -> String {
             r#"<section class="ds-card" aria-label="All projects">
     <div class="ds-tools">
       <form class="ds-search" role="search" action="/projects" method="get" data-search>{ICON_GLASS}<label class="sr-only" for="ds-search">Search projects</label><input id="ds-search" name="q" type="search" placeholder="Name, language or tool" autocomplete="off" spellcheck="false" value="{}"><kbd aria-hidden="true">/</kbd>{}</form>
-      {}
+      <div data-sorts>{}</div>
     </div>
     <p class="sr-only" role="status" data-match-status></p>
     <div data-plist>{}</div>
@@ -1671,9 +1671,10 @@ pub fn recaps_page(m: &Model, unit: Unit, back: i64) -> String {
     let unit_word = if unit == Unit::Week { "week" } else { "month" };
     let mut delta: Option<i64> = None;
     if !recs.is_empty() {
-        let (pf, _) = model::period(unit, back + 1, m.end);
-        let same = recaps(m, pf, add_days(pf, recs.len() as i64 - 1));
-        if same.len() >= recs.len() {
+        let (pf, pt) = model::same_stretch_before(unit, back, m.end);
+        // Nothing to compare with when tracking began partway through it.
+        if pf >= m.since {
+            let same = recaps(m, pf, pt);
             delta = Some(total as i64 - same.iter().map(|r| r.effort()).sum::<u64>() as i64);
         }
     }
@@ -2386,6 +2387,7 @@ mod tests {
         };
         let history = HistoryResponse {
             days: vec![HistoryDay {
+                unattended_seconds: None,
                 date: "2026-11-26".into(),
                 projects: vec![HistoryProject {
                     project: Some("my <app>".into()),

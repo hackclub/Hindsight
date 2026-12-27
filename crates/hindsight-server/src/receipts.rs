@@ -6,7 +6,10 @@
 //! - **Holding to them**: an event sealed after a receipt the server issued to this device,
 //!   but dated more than [`RECEIPT_SLACK_SECS`] before it, was made up after the fact. It
 //!   is set aside (`before_receipt`) and earns nothing. A receipt that doesn't check out
-//!   (another device's, or made up) is set aside too (`receipt_invalid`) and holds nothing.
+//!   (made up, or another person's) is set aside too (`receipt_invalid`) and holds nothing.
+//!   One issued to another of the same person's devices is genuine: signing in again makes a
+//!   computer a new device, which uploads its whole history, old receipts included. It is
+//!   kept, and holds nothing either.
 //! - **Missing ones**: a client that leaves its receipts out of its chain escapes the rule
 //!   above, so the server counts, per device, the uploads in a row that carried events made
 //!   after it handed out a receipt but not that receipt (`devices.receipts_missed`). A
@@ -19,6 +22,7 @@ use hindsight_core::receipt::{self, RECEIPT_SLACK_SECS};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use crate::auth::DeviceAuth;
 use crate::credit::CLOCK_TOLERANCE;
 
 /// A receipt is handed out at most this often. Room enough for backdating stays small
@@ -55,6 +59,15 @@ pub async fn lock(conn: &mut PgConnection, device: Uuid) -> sqlx::Result<DeviceR
     })
 }
 
+/// The other devices `auth`'s user ever signed in, whose receipts their history may hold.
+pub async fn other_devices(conn: &mut PgConnection, auth: &DeviceAuth) -> sqlx::Result<Vec<Uuid>> {
+    sqlx::query_scalar("SELECT id FROM devices WHERE user_id = $1 AND id <> $2")
+        .bind(auth.user_id)
+        .bind(auth.device_id)
+        .fetch_all(conn)
+        .await
+}
+
 pub async fn save(conn: &mut PgConnection, device: Uuid, r: &DeviceReceipts) -> sqlx::Result<()> {
     sqlx::query(
         "UPDATE devices SET receipt_issued_at = $2, receipt_chained_at = $3, receipts_missed = $4
@@ -74,23 +87,23 @@ pub async fn save(conn: &mut PgConnection, device: Uuid, r: &DeviceReceipts) -> 
 pub struct Check<'a> {
     key: &'a [u8; 32],
     device: Uuid,
+    /// The same person's other devices.
+    others: Vec<Uuid>,
     before: DeviceReceipts,
     /// The newest valid receipt so far, before this upload or in it.
     floor: Option<DateTime<Utc>>,
-    /// The newest valid receipt in this upload.
-    chained: Option<DateTime<Utc>>,
     /// The newest event in this upload, receipts left out.
     newest: Option<DateTime<Utc>>,
 }
 
 impl<'a> Check<'a> {
-    pub fn new(key: &'a [u8; 32], device: Uuid, before: DeviceReceipts) -> Self {
+    pub fn new(key: &'a [u8; 32], device: Uuid, before: DeviceReceipts, others: Vec<Uuid>) -> Self {
         Check {
             key,
             device,
+            others,
             before,
             floor: before.chained_at,
-            chained: None,
             newest: None,
         }
     }
@@ -104,18 +117,18 @@ impl<'a> Check<'a> {
             return (e.ts < floor - Duration::seconds(RECEIPT_SLACK_SECS))
                 .then_some("before_receipt");
         }
-        let issued = e
-            .meta
-            .receipt
-            .as_deref()
-            .and_then(|r| receipt::verify(self.key, self.device, r))
-            .and_then(DateTime::from_timestamp_millis);
-        let Some(issued) = issued else {
-            return Some("receipt_invalid");
-        };
-        self.floor = self.floor.max(Some(issued));
-        self.chained = self.chained.max(Some(issued));
-        None
+        let token = e.meta.receipt.as_deref().unwrap_or_default();
+        let issued =
+            receipt::verify(self.key, self.device, token).and_then(DateTime::from_timestamp_millis);
+        if issued.is_some() {
+            self.floor = self.floor.max(issued);
+            return None;
+        }
+        let from_other = self
+            .others
+            .iter()
+            .any(|d| receipt::verify(self.key, *d, token).is_some());
+        (!from_other).then_some("receipt_invalid")
     }
 
     /// The device's receipts after this upload, and the receipt to hand it now, if it gets
@@ -126,7 +139,8 @@ impl<'a> Check<'a> {
             ..self.before
         };
         if let Some(issued) = self.before.issued_at {
-            if self.chained.is_some_and(|c| c >= issued) {
+            // In this upload or an earlier one.
+            if self.floor.is_some_and(|c| c >= issued) {
                 after.missed = 0;
             } else if self.newest.is_some_and(|t| t > issued + CLOCK_TOLERANCE) {
                 // Made after the receipt reached the device (by a clock no more than a
@@ -175,7 +189,7 @@ mod tests {
     #[test]
     fn events_sealed_after_a_receipt_cant_be_dated_long_before_it() {
         let device = Uuid::now_v7();
-        let mut check = Check::new(&KEY, device, DeviceReceipts::default());
+        let mut check = Check::new(&KEY, device, DeviceReceipts::default(), vec![]);
         let slack = RECEIPT_SLACK_SECS;
         let got = reasons(
             &mut check,
@@ -214,7 +228,7 @@ mod tests {
             chained_at: Some(at(0)),
             missed: 0,
         };
-        let mut check = Check::new(&KEY, device, before);
+        let mut check = Check::new(&KEY, device, before, vec![]);
         assert_eq!(
             reasons(&mut check, &[ev(100), ev(-3_600)]),
             [None, Some("before_receipt")]
@@ -226,7 +240,7 @@ mod tests {
         let (device, other) = (Uuid::now_v7(), Uuid::now_v7());
         let mut forged = Event::new(at(0), Source::Daemon, EventKind::Receipt);
         forged.meta.receipt = Some(format!("{}.{}", at(0).timestamp_millis(), "a".repeat(64)));
-        let mut check = Check::new(&KEY, device, DeviceReceipts::default());
+        let mut check = Check::new(&KEY, device, DeviceReceipts::default(), vec![]);
         let got = reasons(
             &mut check,
             &[receipt_event(other, 0, 0), forged, ev(-86_400)],
@@ -239,17 +253,41 @@ mod tests {
     }
 
     #[test]
+    fn a_receipt_from_the_same_persons_other_device_is_kept_and_holds_nothing() {
+        let (device, old) = (Uuid::now_v7(), Uuid::now_v7());
+        let mut check = Check::new(&KEY, device, DeviceReceipts::default(), vec![old]);
+        assert_eq!(
+            reasons(&mut check, &[receipt_event(old, 0, 0), ev(-86_400)]),
+            [None, None]
+        );
+        assert_eq!(check.finish(at(60)).0.chained_at, None);
+    }
+
+    #[test]
+    fn a_break_after_a_receipt_was_sealed_misses_nothing() {
+        let device = Uuid::now_v7();
+        let before = DeviceReceipts {
+            issued_at: Some(at(0)),
+            chained_at: Some(at(0)),
+            missed: 0,
+        };
+        let mut check = Check::new(&KEY, device, before, vec![]);
+        check.event(&ev(3_600));
+        assert_eq!(check.finish(at(3_610)).0.missed, 0);
+    }
+
+    #[test]
     fn receipts_are_handed_out_for_new_events_at_most_every_five_minutes() {
         let device = Uuid::now_v7();
         // Nothing new: nothing to hand out.
-        let check = Check::new(&KEY, device, DeviceReceipts::default());
+        let check = Check::new(&KEY, device, DeviceReceipts::default(), vec![]);
         assert_eq!(check.finish(at(0)).1, None);
         // An upload holding only a receipt doesn't earn another one.
-        let mut check = Check::new(&KEY, device, DeviceReceipts::default());
+        let mut check = Check::new(&KEY, device, DeviceReceipts::default(), vec![]);
         check.event(&receipt_event(device, 0, 0));
         assert_eq!(check.finish(at(0)).1, None);
 
-        let mut check = Check::new(&KEY, device, DeviceReceipts::default());
+        let mut check = Check::new(&KEY, device, DeviceReceipts::default(), vec![]);
         check.event(&ev(0));
         let (after, token) = check.finish(at(0));
         let token = token.unwrap();
@@ -259,10 +297,10 @@ mod tests {
         );
         assert_eq!(after.issued_at, Some(at(0)));
 
-        let mut check = Check::new(&KEY, device, after);
+        let mut check = Check::new(&KEY, device, after, vec![]);
         check.event(&ev(60));
         assert_eq!(check.finish(at(RECEIPT_EVERY_SECS - 1)).1, None);
-        let mut check = Check::new(&KEY, device, after);
+        let mut check = Check::new(&KEY, device, after, vec![]);
         check.event(&ev(60));
         assert!(check.finish(at(RECEIPT_EVERY_SECS)).1.is_some());
     }
@@ -271,13 +309,13 @@ mod tests {
     fn a_receipt_coming_back_matches_the_one_handed_out_to_the_millisecond() {
         let device = Uuid::now_v7();
         let now = at(0) + Duration::nanoseconds(123_456_789);
-        let mut check = Check::new(&KEY, device, DeviceReceipts::default());
+        let mut check = Check::new(&KEY, device, DeviceReceipts::default(), vec![]);
         check.event(&ev(0));
         let (handed, token) = check.finish(now);
 
         let mut back = Event::new(now, Source::Daemon, EventKind::Receipt);
         back.meta.receipt = token;
-        let mut check = Check::new(&KEY, device, handed);
+        let mut check = Check::new(&KEY, device, handed, vec![]);
         assert_eq!(check.event(&back), None);
         check.event(&ev(600));
         let (after, _) = check.finish(now + Duration::minutes(10));
@@ -294,7 +332,7 @@ mod tests {
             missed: 0,
         };
         let upload = |state: DeviceReceipts, events: &[Event], now: i64| {
-            let mut check = Check::new(&KEY, device, state);
+            let mut check = Check::new(&KEY, device, state, vec![]);
             for e in events {
                 check.event(e);
             }

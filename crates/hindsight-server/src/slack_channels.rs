@@ -156,6 +156,9 @@ enum Next {
     /// Nobody can be added to this channel now (archived, missing, a token or scope problem).
     /// Leave it until the next round.
     SkipChannel(String),
+    /// An answer this doesn't know. It may be about this person only, so go on with the next
+    /// one, unless it keeps coming ([`UNKNOWN_IN_A_ROW`]).
+    SkipPerson(String),
     /// Slack is having trouble: stop the round.
     StopRound(String),
 }
@@ -171,6 +174,25 @@ const DONE_FOR_PERSON: &[&str] = &[
     "ura_max_channels",
     "user_disabled",
 ];
+
+/// Answers about the channel or the bot: the same for everyone.
+const CHANNEL_TROUBLE: &[&str] = &[
+    "channel_not_found",
+    "is_archived",
+    "method_not_supported_for_channel_type",
+    "missing_scope",
+    "not_authed",
+    "invalid_auth",
+    "account_inactive",
+    "token_revoked",
+    "token_expired",
+    "not_allowed_token_type",
+    "access_denied",
+    "restricted_action",
+];
+
+/// This many unknown answers in a row are about the channel after all.
+const UNKNOWN_IN_A_ROW: usize = 5;
 
 /// Answers that mean Slack itself is having trouble.
 const SLACK_TROUBLE: &[&str] = &[
@@ -188,9 +210,11 @@ fn next(reply: Reply) -> Next {
         Reply::Refused(e) if e == "not_in_channel" => Next::NotInChannel,
         Reply::Refused(e) if DONE_FOR_PERSON.contains(&e.as_str()) => Next::Record(e),
         Reply::Refused(e) if SLACK_TROUBLE.contains(&e.as_str()) => Next::StopRound(e),
-        // Anything else is about the channel or the bot, not the person, so nobody is marked
-        // done because of it; it's logged, and tried again next round.
-        Reply::Refused(e) => Next::SkipChannel(e),
+        // About the channel or the bot, not the person, so nobody is marked done because of
+        // it; it's logged, and tried again next round.
+        Reply::Refused(e) if CHANNEL_TROUBLE.contains(&e.as_str()) => Next::SkipChannel(e),
+        // Neither is anyone here: they're asked about again next round.
+        Reply::Refused(e) => Next::SkipPerson(e),
     }
 }
 
@@ -254,19 +278,26 @@ pub async fn round(pool: &PgPool, http: &reqwest::Client, bot: &SlackBot) -> Res
 }
 
 /// People with a Slack account not yet asked about for `channel` (with their current Slack
-/// id), oldest accounts first.
-pub async fn pending(pool: &PgPool, channel: &str, limit: i64) -> Result<Vec<(Uuid, String)>> {
+/// id), oldest accounts first, without the ones in `skipped`.
+pub async fn pending(
+    pool: &PgPool,
+    channel: &str,
+    limit: i64,
+    skipped: &[Uuid],
+) -> Result<Vec<(Uuid, String)>> {
     Ok(sqlx::query_as(
         "SELECT u.id, u.slack_id FROM users u
          WHERE u.slack_id ~ '^[A-Z0-9]{9,12}$'
            AND NOT EXISTS (SELECT 1 FROM slack_channel_invites i
                            WHERE i.user_id = u.id AND i.channel_id = $1
                              AND i.slack_id = u.slack_id)
+           AND u.id <> ALL($3)
          ORDER BY u.created_at, u.id
          LIMIT $2",
     )
     .bind(channel)
     .bind(limit)
+    .bind(skipped)
     .fetch_all(pool)
     .await?)
 }
@@ -279,12 +310,15 @@ async fn fill_channel(
 ) -> Result<usize> {
     let mut added = 0;
     let mut tried_join = false;
+    // People passed over this round, and how many of them were the last ones asked about.
+    let mut skipped: Vec<Uuid> = Vec::new();
+    let mut in_a_row = 0;
     loop {
-        let people = pending(pool, channel, PAGE).await?;
+        let people = pending(pool, channel, PAGE, &skipped).await?;
         if people.is_empty() {
             return Ok(added);
         }
-        for (user_id, slack_id) in people {
+        'people: for (user_id, slack_id) in people {
             let outcome = loop {
                 let reply = call(
                     http,
@@ -329,9 +363,24 @@ async fn fill_channel(
                         );
                         return Ok(added);
                     }
+                    Next::SkipPerson(e) => {
+                        tracing::warn!(
+                            channel,
+                            %user_id,
+                            error = %e,
+                            "Slack won't let the bot add this person; trying again next round"
+                        );
+                        skipped.push(user_id);
+                        in_a_row += 1;
+                        if in_a_row >= UNKNOWN_IN_A_ROW {
+                            return Ok(added);
+                        }
+                        continue 'people;
+                    }
                     Next::StopRound(e) => anyhow::bail!("Slack said {e}"),
                 }
             };
+            in_a_row = 0;
             sqlx::query(
                 "INSERT INTO slack_channel_invites (user_id, channel_id, slack_id, outcome)
                  VALUES ($1, $2, $3, $4)
@@ -420,6 +469,11 @@ mod tests {
             refused("missing_scope"),
             Next::SkipChannel("missing_scope".into()),
             "a bot problem never marks the person done"
+        );
+        assert_eq!(
+            refused("something_new"),
+            Next::SkipPerson("something_new".into()),
+            "one person's unknown answer doesn't hold up the rest"
         );
         assert_eq!(
             refused("internal_error"),

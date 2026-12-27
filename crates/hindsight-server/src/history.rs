@@ -4,7 +4,7 @@
 //! Read by the daemon with its API key and by the website's dashboard with its session.
 //! Kept agent code and day summaries uploaded with `PUT /api/v1/extras` come along.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use axum::extract::{Query, State};
 use axum::Json;
@@ -70,7 +70,7 @@ fn project(name: String) -> Option<String> {
 
 type Row = (String, String, i64, i64, i64, i64, i64);
 
-fn group(rows: Vec<Row>) -> Vec<HistoryDay> {
+fn group(rows: Vec<Row>, away: &HashMap<String, i64>) -> Vec<HistoryDay> {
     let mut days: BTreeMap<String, Vec<HistoryProject>> = BTreeMap::new();
     for (day, name, h, a, t, u, c) in rows {
         days.entry(day).or_default().push(HistoryProject {
@@ -85,7 +85,11 @@ fn group(rows: Vec<Row>) -> Vec<HistoryDay> {
     days.into_iter()
         .map(|(date, mut projects)| {
             projects.sort_by_key(|p| std::cmp::Reverse(p.effort_seconds()));
-            HistoryDay { date, projects }
+            HistoryDay {
+                unattended_seconds: away.get(&date).map(|s| (*s).max(0) as u64),
+                date,
+                projects,
+            }
         })
         .collect()
 }
@@ -145,6 +149,22 @@ pub async fn load(
     .fetch_all(pool)
     .await?;
 
+    // Agents running in two projects at once are away for one stretch of time, not two, so a
+    // minute counts for its longest one.
+    let away: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT to_char(m.minute AT TIME ZONE $2, 'YYYY-MM-DD'), SUM(m.away)::bigint
+         FROM (SELECT minute, max(unattended_s) AS away FROM credited_minutes
+               WHERE user_id = $1 AND minute >= $3 AND minute < $4
+               GROUP BY minute) m
+         GROUP BY 1",
+    )
+    .bind(user_id)
+    .bind(tz)
+    .bind(start)
+    .bind(end)
+    .fetch_all(pool)
+    .await?;
+
     let kept: Vec<(String, String, i64, i64)> = sqlx::query_as(
         "SELECT to_char(k.hour AT TIME ZONE $2, 'YYYY-MM-DD') AS day,
                 p.name,
@@ -179,7 +199,7 @@ pub async fn load(
     .await?;
 
     Ok(HistoryResponse {
-        days: group(rows),
+        days: group(rows, &away.into_iter().collect()),
         kept: Some(
             kept.into_iter()
                 .map(|(date, name, lines, kept)| KeptDay {
@@ -236,7 +256,9 @@ mod tests {
             ),
             ("2026-11-21".into(), "hindsight".into(), 30, 0, 0, 0, 0),
         ];
-        let days = group(rows);
+        let away = HashMap::from([("2026-11-20".to_string(), 240)]);
+        let days = group(rows, &away);
+        assert_eq!(days[0].unattended_seconds, Some(240));
         assert_eq!(days.len(), 2);
         assert_eq!(days[0].projects[0].project.as_deref(), Some("hindsight"));
         assert_eq!(days[0].projects[1].project, None);

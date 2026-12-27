@@ -139,12 +139,19 @@ if (search) {
   const input = search.querySelector('input[name="q"]');
   const list = document.querySelector('[data-plist]');
   const status = document.querySelector('[data-match-status]');
-  let timer = 0, asked = 0;
-  const redraw = async () => {
+  const sorts = document.querySelectorAll('[data-sorts] a');
+  let timer = 0, asked = 0, pending = null;
+  const draw = async () => {
     const params = new URLSearchParams(new FormData(search));
     if (!input.value.trim()) params.delete('q');
     const address = `/projects${params.toString() ? `?${params}` : ''}`;
     history.replaceState(null, '', address);
+    // Sorting keeps what is typed now, not what the page was loaded with.
+    sorts.forEach((a) => {
+      const u = new URL(a.href);
+      if (params.has('q')) u.searchParams.set('q', params.get('q')); else u.searchParams.delete('q');
+      a.href = u.pathname + u.search;
+    });
     params.set('part', 'rows');
     const n = ++asked;
     try {
@@ -154,14 +161,24 @@ if (search) {
       status.textContent = list.firstElementChild?.dataset.status ?? '';
     } catch { /* offline: the rows stay */ }
   };
+  const redraw = () => {
+    clearTimeout(timer);
+    timer = 0;
+    const mine = draw().finally(() => { if (pending === mine) pending = null; });
+    pending = mine;
+    return mine;
+  };
   input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(redraw, 120); });
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && input.value) { e.preventDefault(); input.value = ''; redraw(); }
   });
-  // Enter opens the first match, as in the app.
-  search.addEventListener('submit', (e) => {
+  // Enter opens the first match, as in the app: of what is typed, not of the rows still showing.
+  search.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (timer) redraw();
+    while (pending) await pending;
     const first = list.querySelector('.ds-prow__link');
-    if (first) { e.preventDefault(); location.href = first.href; }
+    if (first) location.href = first.href;
   });
 }
 
@@ -464,15 +481,17 @@ document.querySelectorAll('[data-device]').forEach((row) => {
   row.querySelector('[data-revoke-open]').addEventListener('click', () => { showError(''); rename.hidden = true; revoke.hidden = false; revoke.querySelector('[data-revoke-yes]').focus(); });
   row.querySelector('[data-revoke-no]').addEventListener('click', close);
   revoke.querySelector('[data-revoke-yes]').addEventListener('click', async (e) => {
-    e.currentTarget.disabled = true;
-    e.currentTarget.textContent = 'Signing out…';
+    // The event forgets its button once this has waited.
+    const yes = e.currentTarget;
+    yes.disabled = true;
+    yes.textContent = 'Signing out…';
     try {
       await api('DELETE', `/api/v1/devices/${id}`);
       row.remove();
     } catch (err) {
       showError(err.message);
-      e.currentTarget.disabled = false;
-      e.currentTarget.textContent = 'Sign it out';
+      yes.disabled = false;
+      yes.textContent = 'Sign it out';
     }
   });
 });

@@ -7,7 +7,7 @@
 //! Device codes and API keys are stored only as blake3 hashes.
 
 use axum::extract::{Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::{Form, Json};
 use hindsight_core::api::{
@@ -300,13 +300,20 @@ pub struct ApproveForm {
     action: String,
 }
 
-/// `POST /device/approve`. Requires a session cookie (SameSite=Lax, so it is not sent on
-/// cross-site POSTs).
+/// `POST /device/approve`. Requires a session cookie, and that the form came from this
+/// site's own page: SameSite=Lax alone still sends the cookie from every other
+/// `*.hackclub.com` page, which could link its own device to whoever visits it.
 pub async fn approve(
     State(s): State<AppState>,
     OptionalSession(session): OptionalSession,
+    headers: HeaderMap,
     Form(form): Form<ApproveForm>,
 ) -> AppResult<Html<String>> {
+    if !crate::oauth::same_origin(&headers) {
+        return Err(AppError::forbidden(
+            "This form must be sent from Hindsight’s own page.",
+        ));
+    }
     let Some(user_id) = session else {
         return Err(AppError::unauthorized("sign in first"));
     };

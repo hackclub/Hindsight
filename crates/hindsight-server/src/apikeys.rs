@@ -199,6 +199,15 @@ pub async fn create(
         .bind(user)
         .execute(&mut *tx)
         .await?;
+    // An expired key is gone from the list, so its name is free again.
+    sqlx::query(
+        "UPDATE api_keys SET revoked_at = now()
+         WHERE user_id = $1 AND name = $2 AND revoked_at IS NULL AND expires_at <= now()",
+    )
+    .bind(user)
+    .bind(name)
+    .execute(&mut *tx)
+    .await?;
     let active: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM api_keys WHERE user_id = $1 AND revoked_at IS NULL
            AND (expires_at IS NULL OR expires_at > now())",

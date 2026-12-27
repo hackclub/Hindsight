@@ -149,11 +149,12 @@ pub async fn delete(
     auth: DeviceAuth,
     Path(ts): Path<i64>,
 ) -> AppResult<StatusCode> {
-    // Only the device that uploaded a picture removes it; one already gone is fine.
-    sqlx::query("DELETE FROM snapshot_pictures WHERE user_id = $1 AND ts = $2 AND device_id = $3")
+    // Any of the person's computers can: one that signed out and in again is another device
+    // than the one that uploaded the picture. A client only asks for pictures it uploaded.
+    // One already gone is fine.
+    sqlx::query("DELETE FROM snapshot_pictures WHERE user_id = $1 AND ts = $2")
         .bind(auth.user_id)
         .bind(ts)
-        .bind(auth.device_id)
         .execute(&s.pool)
         .await?;
     Ok(StatusCode::NO_CONTENT)

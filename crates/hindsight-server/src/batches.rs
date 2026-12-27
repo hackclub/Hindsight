@@ -21,7 +21,6 @@ use hindsight_core::api::{
 };
 use hindsight_core::chain::{self, Batch, ChainError, Hash, GENESIS};
 use hindsight_core::event::{Event, EventKind, Source};
-use hindsight_core::rollup::RECOMPUTE_DAYS;
 use hindsight_core::SCHEMA_VERSION;
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
@@ -30,7 +29,6 @@ use crate::auth::DeviceAuth;
 use crate::credit;
 use crate::error::{AppError, AppResult};
 use crate::receipts::{self, Check};
-use crate::rollups;
 use crate::state::{AppState, SyncNotice};
 
 /// Events stamped further in the future than this are set aside (a clock that far off, or a
@@ -221,18 +219,19 @@ async fn current_head(conn: &mut sqlx::PgConnection, device_id: Uuid) -> AppResu
     }
 }
 
-fn server_head(s: &AppState, (seq, hash): (u64, Hash)) -> ServerHead {
+fn server_head(s: &AppState, user_id: Uuid, (seq, hash): (u64, Hash)) -> ServerHead {
     ServerHead {
         seq,
         hash: (seq > 0).then(|| chain::to_hex(&hash)),
         rules: s.cfg.rules(),
+        user_id: Some(user_id),
     }
 }
 
 pub async fn head(State(s): State<AppState>, auth: DeviceAuth) -> AppResult<Json<ServerHead>> {
     let mut conn = s.pool.acquire().await?;
     let head = current_head(&mut conn, auth.device_id).await?;
-    Ok(Json(server_head(&s, head)))
+    Ok(Json(server_head(&s, auth.user_id, head)))
 }
 
 fn chain_error(e: ChainError, expected: u64) -> AppError {
@@ -271,7 +270,8 @@ async fn append(
 ) -> AppResult<Appended> {
     // One upload per device at a time, so two retries can't both append batch N.
     let before = receipts::lock(tx, auth.device_id).await?;
-    let mut check = Check::new(receipt_key, auth.device_id, before);
+    let others = receipts::other_devices(tx, auth).await?;
+    let mut check = Check::new(receipt_key, auth.device_id, before, others);
     let (mut seq, mut hash) = current_head(tx, auth.device_id).await?;
 
     let mut fresh = Vec::new();
@@ -427,29 +427,27 @@ pub async fn upload(
 
     let mut tx = s.pool.begin().await?;
     let up = append(&mut tx, &auth, &s.receipt_key, batches, Utc::now()).await?;
+    credit::note_pending(&mut tx, auth.user_id, &up.counted).await?;
     let (received_at,): (DateTime<Utc>,) =
         sqlx::query_as("SELECT now()").fetch_one(&mut *tx).await?;
     tx.commit().await?;
 
     // Set-aside events are acknowledged like the rest.
     let accepted_events: usize = up.fresh.iter().map(|b| b.events.len()).sum();
-    // Old events (an offline stretch, or a whole history re-uploaded after logging in again)
-    // can change days the rollup cache already holds as finished.
-    let oldest = up.counted.iter().map(|e| e.ts).min();
-    if oldest.is_some_and(|t| t < received_at - Duration::days(RECOMPUTE_DAYS)) {
-        rollups::forget_user(&s.pool, auth.user_id).await?;
-    }
     // Recompute around the new events, and the last few minutes even when nothing is new:
-    // runs that went quiet close and pending Watching settles as time passes.
-    let ranges = credit::affected_ranges(up.counted.iter(), received_at);
-    credit::recompute(
-        &s.pool,
-        auth.user_id,
-        &ranges,
-        &s.cfg.attention(),
-        received_at,
-    )
-    .await?;
+    // runs that went quiet close and pending Watching settles as time passes. In a task of
+    // its own, so it finishes when the client stops waiting. The events are stored either
+    // way, so a failure doesn't fail the upload: what is left to credit is written down
+    // with them, and done by the next upload or when the server starts.
+    let (pool, rules) = (s.pool.clone(), s.cfg.attention());
+    let settled =
+        tokio::spawn(async move { credit::settle(&pool, auth.user_id, &rules, received_at).await })
+            .await;
+    match settled {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => tracing::error!(error = ?e, "crediting an upload failed; trying again later"),
+        Err(e) => tracing::error!(error = %e, "crediting an upload stopped; trying again later"),
+    }
 
     let accepted_events = u32::try_from(accepted_events).unwrap_or(u32::MAX);
     if accepted_events > 0 {
@@ -465,7 +463,7 @@ pub async fn upload(
 
     Ok(Json(UploadResponse {
         received_at,
-        head: server_head(&s, up.head),
+        head: server_head(&s, auth.user_id, up.head),
         accepted_batches: u32::try_from(up.fresh.len()).unwrap_or(u32::MAX),
         accepted_events,
         receipt: up.receipt,

@@ -32,6 +32,8 @@ pub mod timedata;
 pub mod ws;
 
 use axum::extract::DefaultBodyLimit;
+use axum::http::{header, HeaderValue};
+use axum::response::Response;
 use axum::routing::{any, delete, get, patch, post, put};
 use axum::Router;
 use tower_http::trace::TraceLayer;
@@ -49,6 +51,20 @@ const MAX_EXTRAS_BYTES: usize = 8 * 1024 * 1024;
 pub async fn prepare_database(pool: &sqlx::PgPool) -> anyhow::Result<()> {
     sqlx::migrate!("./migrations").run(pool).await?;
     Ok(())
+}
+
+/// No page of this site may be shown inside another one: a framed Allow or Approve button can
+/// be clicked by someone who doesn't see what they're clicking. An answer that sets its own
+/// policy (an app's logo, the review panel) keeps it.
+async fn never_framed(mut res: Response) -> Response {
+    let headers = res.headers_mut();
+    headers
+        .entry(header::X_FRAME_OPTIONS)
+        .or_insert(HeaderValue::from_static("DENY"));
+    headers
+        .entry(header::CONTENT_SECURITY_POLICY)
+        .or_insert(HeaderValue::from_static("frame-ancestors 'none'"));
+    res
 }
 
 pub fn router(state: AppState) -> Router {
@@ -169,6 +185,7 @@ pub fn router(state: AppState) -> Router {
             any(admin_proxy::forward).layer(DefaultBodyLimit::max(admin_proxy::MAX_BODY_BYTES)),
         )
         .fallback(site::serve)
+        .layer(axum::middleware::map_response(never_framed))
         .layer(TraceLayer::new_for_http())
         .with_state(state)
 }
