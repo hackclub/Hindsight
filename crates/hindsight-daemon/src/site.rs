@@ -24,9 +24,12 @@ use serde::{Deserialize, Serialize};
 use crate::api::{ApiError, AppState, PROJECT_LOOKBACK_MIN};
 use crate::testing::{Subject, What};
 
-/// The extension's id, which the `key` in `adapters/browser/manifest.json` fixes. A copy in
-/// the Chrome Web Store has the id the store gives it, which goes here too.
-const EXTENSIONS: &[&str] = &["jfebebnldikhpbiinmddcmffakfmfbgk"];
+/// The extension's ids: the one the `key` in `adapters/browser/manifest.json` fixes, for a
+/// folder loaded by hand, and the one the Chrome Web Store gave its copy.
+const EXTENSIONS: &[&str] = &[
+    "jfebebnldikhpbiinmddcmffakfmfbgk",
+    "nkdnjmhfkikhggffefagblfhabglcjpl",
+];
 
 /// A page not named again for this long is no longer open: the browser was closed. The
 /// extension repeats it every 30 seconds.
@@ -221,6 +224,15 @@ mod tests {
         assert_eq!(state.site.page(), None);
         // Nothing is an event by itself.
         assert_eq!(state.db.event_count().unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn the_copy_from_the_store_is_answered_too() {
+        let state = crate::api::project_attribution_tests::state();
+        let store = "chrome-extension://nkdnjmhfkikhggffefagblfhabglcjpl";
+        let page = r#"{"page":{"port":5173,"path":"/about"}}"#;
+        assert_eq!(post(&state, Some(store), page).await.0, StatusCode::OK);
+        assert_eq!(state.site.page().as_deref(), Some("5173/about"));
     }
 
     #[tokio::test]

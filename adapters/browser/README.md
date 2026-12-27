@@ -34,7 +34,7 @@ A new file goes in `FILES` in `browser.rs` too; a test there fails until it does
 `version` in the manifest with every change, so browsers that already have the extension
 notice it.
 
-The `key` in the manifest keeps the extension's id the same on every computer, and the daemon
-answers only that id. A copy from the Chrome Web Store gets another one, which has to be
-added to `EXTENSIONS` in [site.rs](../../crates/hindsight-daemon/src/site.rs). The store's package, pictures
-and texts come from [scripts/chrome-store](../../scripts/chrome-store/LISTING.md).
+The `key` in the manifest keeps the extension's id the same on every computer. The copy in the
+Chrome Web Store has another one, and the daemon answers only those two: `EXTENSIONS` in
+[site.rs](../../crates/hindsight-daemon/src/site.rs). The store's package, pictures and texts
+come from [scripts/chrome-store](../../scripts/chrome-store/LISTING.md).
