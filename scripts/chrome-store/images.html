@@ -51,8 +51,8 @@ h1 { position: absolute; left: 64px; font-size: 80px; font-weight: 500; line-hei
   <div class="marks"><span style="left: 0">Your agent builds</span><span style="left: 20%">You test</span><span style="left: 60%">You write the next prompt</span></div>
 </section>
 
-<section id="promo-small"><p class="name" style="left: 150px; top: 94px; font-size: 64px">Hindsight</p></section>
-<section id="promo-marquee"><p class="name" style="left: 458px; top: 140px; font-size: 190px">Hindsight</p></section>
+<section id="promo-small"><p class="name" style="left: 120px; top: 98px; font-size: 73px">Hindsight</p></section>
+<section id="promo-marquee"><p class="name" style="left: 384px; top: 118px; font-size: 222px">Hindsight</p></section>
 
 <canvas id="dots"></canvas>
 
@@ -85,12 +85,15 @@ const canvas = document.getElementById('dots'), W = innerWidth, H = innerHeight,
 canvas.width = W * d; canvas.height = H * d; ctx.scale(d, d); ctx.lineCap = 'round';
 const rand = (i) => { const s = Math.sin(i * 127.1 + 11.7) * 43758.5453; return s - Math.floor(s); };
 
-/** Byte, with the middle of his feet at x, y. `turn`: where he looks, -1 to 1. */
-function cat(mood, x, y, s, cell, turn = [0, 0]) {
-  const f = faceFor(mood), bins = newBins(), ax = x - 135 * s, ay = y - 222 * s;
-  const look = { x: turn[0], y: turn[1], open: 1, breathe: 0, lx: 85, ly: -10, dim: 1 };
-  for (let q = 0; q * cell < SH * s; q++) for (let i = 0; i * cell < SW * s; i++) {
-    shade(f, (i + .5) * cell / s, (q + .5) * cell / s, BAYER[(q & 7) * 8 + (i & 7)], look);
+/** Byte, with the middle of his feet at x, y. `turn`: where he looks, -1 to 1. `tilt`: how far he leans, in degrees.
+    `light`: how bright his lamp is. */
+function cat(mood, x, y, s, cell, turn = [0, 0], tilt = 0, light = 1) {
+  const f = faceFor(mood), bins = newBins(), ax = x - 135 * s, ay = y - 222 * s, sin = Math.sin(tilt * Math.PI / 180), cos = Math.cos(tilt * Math.PI / 180);
+  const look = { x: turn[0], y: turn[1], open: 1, breathe: 0, lx: 85, ly: -10, dim: light };
+  // the dots stay on their grid and only the drawing under them leans, with room around it for that
+  for (let q = -8; q * cell < SH * s + 8 * cell; q++) for (let i = -8; i * cell < SW * s + 8 * cell; i++) {
+    const X = (i + .5) * cell / s - 135, Y = (q + .5) * cell / s - 222;
+    shade(f, X * cos + Y * sin + 135, Y * cos - X * sin + 222, BAYER[(q & 7) * 8 + (i & 7)], look);
     if (dot.v > .06) bins[dot.ink * SIZES + Math.min(SIZES - 1, Math.floor(Math.min(1, dot.v) * SIZES))].push(ax + (i + .5) * cell, ay + (q + .5) * cell);
   }
   drawBins(ctx, bins, cell);
@@ -131,23 +134,26 @@ function blue(top, deep, cell) {
   ctx.fill();
 }
 
-({
-  'screenshot-1'() {
+switch (name) {
+  case 'screenshot-1': {
     lettering('localhost', 100, 772, 196, 6.4);
-  },
-  'screenshot-2'() {
+    break;
+  }
+  case 'screenshot-2': {
     lettering('localhost', 100, 720, 92, 3.6);
     field(648, 340, 568, 460, 14, '#6c6c73', 2.6, .5);
     field(760, 294, 330, 28, 9.3, '#6c6c73', 2.2, .7);
     cat('agent', 1086, 271, .96, 3.7, [-.5, 0]);
-  },
-  'screenshot-3'() {
+    break;
+  }
+  case 'screenshot-3': {
     const cell = 14.4, top = 580, five = 1152 / 5, part = (from, to, color) => field(64 + from * five, top, (to - from) * five, 116, cell, color, 5.9);
     part(0, 1, '#5b84ff'); part(1, 3, '#a3bdfc'); part(3, 5, '#f1f1f2');
     cat('happy', 698, 578, 1.04, 3.9, [-.3, 0]);
-  },
-  'promo-small'() { blue(208, 72, 5); cat('wave', 80, 184, .58, 2, [.3, 0]); },
-  'promo-marquee'() { blue(416, 170, 9); cat('wave', 270, 366, 1.34, 4.2, [.3, 0]); },
-})[name]();
+    break;
+  }
+  case 'promo-small': blue(212, 72, 5); cat('wave', 73, 171, .39, 1.7, [.3, 0], -6.5, 1.6); break;
+  case 'promo-marquee': blue(424, 170, 9); cat('wave', 250, 330, 1.02, 3.7, [.3, 0], -6.5, 1.3); break;
+}
 </script>
 </html>
