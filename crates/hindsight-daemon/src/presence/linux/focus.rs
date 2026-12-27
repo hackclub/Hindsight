@@ -10,7 +10,7 @@ use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
 
-use super::{call, exe_name, exe_path, FocusKind, Session, Warned, Window, CALL_TIMEOUT, X11};
+use super::{call, exe_name, exe_path, Bus, FocusKind, Session, Warned, Window, CALL_TIMEOUT, X11};
 
 pub(super) struct FocusSource {
     kind: Kind,
@@ -22,21 +22,21 @@ enum Kind {
     Hyprland(PathBuf),
     Sway(PathBuf),
     KWin(KWin),
-    GnomeShell(zbus::Connection),
+    GnomeShell(Bus),
     None,
 }
 
 impl FocusSource {
-    pub async fn new(kind: FocusKind, session: &Session, bus: Option<zbus::Connection>) -> Self {
-        let kind = match (kind, bus) {
-            (FocusKind::X11, _) => Kind::X11(X11::default()),
-            (FocusKind::Hyprland, _) => {
+    pub async fn new(kind: FocusKind, session: &Session, bus: Bus) -> Self {
+        let kind = match kind {
+            FocusKind::X11 => Kind::X11(X11::default()),
+            FocusKind::Hyprland => {
                 Kind::Hyprland(session.hyprland_socket.clone().unwrap_or_default())
             }
-            (FocusKind::Sway, _) => Kind::Sway(session.sway_socket.clone().unwrap_or_default()),
-            (FocusKind::KWin, Some(bus)) => Kind::KWin(KWin::new(bus).await),
-            (FocusKind::GnomeShell, Some(bus)) => Kind::GnomeShell(bus),
-            _ => Kind::None,
+            FocusKind::Sway => Kind::Sway(session.sway_socket.clone().unwrap_or_default()),
+            FocusKind::KWin => Kind::KWin(KWin::new(bus).await),
+            FocusKind::GnomeShell => Kind::GnomeShell(bus),
+            FocusKind::None => Kind::None,
         };
         FocusSource {
             kind,
@@ -175,13 +175,13 @@ const ACCESS_DENIED: &str = "org.freedesktop.DBus.Error.AccessDenied";
 
 /// GNOME Shell's running apps, one marked active. GNOME refuses this to ordinary apps unless
 /// the user turns introspection on.
-async fn gnome_shell(bus: &zbus::Connection) -> Result<Window> {
+async fn gnome_shell(bus: &Bus) -> Result<Window> {
     const INTROSPECT: (&str, &str, &str) = (
         "org.gnome.Shell.Introspect",
         "/org/gnome/Shell/Introspect",
         "org.gnome.Shell.Introspect",
     );
-    let reply = match call(bus, INTROSPECT, "GetRunningApplications", &()).await {
+    let reply = match call(&bus.get().await?, INTROSPECT, "GetRunningApplications", &()).await {
         Err(e) if is_access_denied(&e) => anyhow::bail!(
             "GNOME only tells apps which window is focused after \
              `gsettings set org.gnome.shell introspect true`; until then any input counts"
@@ -233,46 +233,73 @@ const KWIN_SCRIPT: &str = r#"(function () {
 "#;
 const KWIN_PLUGIN: &str = "hindsight-presence";
 const KWIN_SCRIPTING: (&str, &str, &str) = ("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting");
+const DBUS: (&str, &str, &str) = (
+    "org.freedesktop.DBus",
+    "/org/freedesktop/DBus",
+    "org.freedesktop.DBus",
+);
 const REPORT_PATH: &str = "/dev/hindsight/Presence";
 const REPORT_IFACE: &str = "dev.hindsight.Presence";
 /// How long to wait before loading the script again after KWin refused it.
 const KWIN_RETRY: Duration = Duration::from_secs(60);
 
 struct KWin {
-    bus: zbus::Connection,
+    bus: Bus,
     /// The last report. `None` until the script has reported once.
     focused: Arc<Mutex<Option<Window>>>,
+    /// The bus names of us and of the KWin the script was last given to. A KWin that
+    /// restarted has another and lost the script; so do we on a new bus, where the script
+    /// can't reach us.
+    between: Option<(String, String)>,
     loaded: bool,
     next_try: Instant,
 }
 
 impl KWin {
-    async fn new(bus: zbus::Connection) -> Self {
+    async fn new(bus: Bus) -> Self {
         let mut kwin = KWin {
             bus,
             focused: Arc::default(),
+            between: None,
             loaded: false,
             next_try: Instant::now(),
         };
-        if let Err(e) = kwin.load().await {
+        if let Err(e) = kwin.window().await {
             tracing::warn!(error = %format!("{e:#}"), "presence: KWin didn't load the focus script");
         }
         kwin
     }
 
-    async fn load(&mut self) -> Result<()> {
+    /// The last report is from a script that's gone: it says nothing about now.
+    fn forget(&mut self) {
+        self.between = None;
+        self.loaded = false;
+        self.next_try = Instant::now();
+        *self.focused.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    /// The bus, and the names we and KWin have on it now.
+    async fn meet(&self) -> Result<(zbus::Connection, (String, String))> {
+        let bus = self.bus.get().await?;
+        let us = bus.unique_name().context("the bus gave us no name")?;
+        let us = us.to_string();
+        let kwin: String = call(&bus, DBUS, "GetNameOwner", &(KWIN_SCRIPTING.0,))
+            .await
+            .context("KWin isn't on the session bus")?
+            .body()
+            .deserialize()?;
+        Ok((bus, (us, kwin)))
+    }
+
+    async fn load(&mut self, bus: &zbus::Connection, us: &str) -> Result<()> {
         self.next_try = Instant::now() + KWIN_RETRY;
         let reporter = Reporter {
             focused: self.focused.clone(),
         };
-        self.bus.object_server().at(REPORT_PATH, reporter).await?;
-        let name = self
-            .bus
-            .unique_name()
-            .context("the bus gave us no name")?
-            .to_string();
+        // Already there when KWin restarted: the one there reports to the same place.
+        bus.object_server().at(REPORT_PATH, reporter).await?;
         let script = KWIN_SCRIPT
-            .replace("{bus}", &name)
+            .replace("{bus}", us)
             .replace("{path}", REPORT_PATH)
             .replace("{iface}", REPORT_IFACE);
         let dir = std::env::var_os("XDG_RUNTIME_DIR")
@@ -281,10 +308,10 @@ impl KWin {
         let file = dir.join("hindsight-kwin-presence.js");
         std::fs::write(&file, script).with_context(|| format!("writing {}", file.display()))?;
         // An earlier run's script reports to a bus name that is gone: replace it.
-        let _ = call(&self.bus, KWIN_SCRIPTING, "unloadScript", &(KWIN_PLUGIN,)).await;
+        let _ = call(bus, KWIN_SCRIPTING, "unloadScript", &(KWIN_PLUGIN,)).await;
         let path = file.to_string_lossy();
         let id: i32 = call(
-            &self.bus,
+            bus,
             KWIN_SCRIPTING,
             "loadScript",
             &(path.as_ref(), KWIN_PLUGIN),
@@ -293,17 +320,28 @@ impl KWin {
         .body()
         .deserialize()?;
         anyhow::ensure!(id >= 0, "KWin refused the script");
-        call(&self.bus, KWIN_SCRIPTING, "start", &()).await?;
+        call(bus, KWIN_SCRIPTING, "start", &()).await?;
         self.loaded = true;
         Ok(())
     }
 
     async fn window(&mut self) -> Result<Window> {
+        let (bus, between) = match self.meet().await {
+            Ok(met) => met,
+            Err(e) => {
+                self.forget();
+                return Err(e);
+            }
+        };
+        if self.between.as_ref() != Some(&between) {
+            self.forget();
+            self.between = Some(between.clone());
+        }
         if !self.loaded {
             if Instant::now() < self.next_try {
                 return Ok(Window::Unknown);
             }
-            self.load().await?;
+            self.load(&bus, &between.0).await?;
         }
         let focused = self.focused.lock().unwrap_or_else(PoisonError::into_inner);
         Ok(focused.clone().unwrap_or(Window::Unknown))

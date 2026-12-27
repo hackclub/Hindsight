@@ -74,14 +74,26 @@ pub async fn wait_for_approval(
         }
         tokio::time::sleep(interval).await;
 
-        let resp = client
+        let sent = client
             .post(format!("{server}/device/token"))
             .json(&DeviceTokenRequest {
                 device_code: code.device_code.clone(),
             })
             .send()
-            .await
-            .context("polling for approval")?;
+            .await;
+        // Wi-Fi drops and servers restart while you're in the browser. The code still holds,
+        // so ask again until it expires.
+        let resp = match sent {
+            Ok(r) if r.status().is_server_error() => {
+                tracing::debug!("asking about the sign in: HTTP {}", r.status());
+                continue;
+            }
+            Ok(r) => r,
+            Err(e) => {
+                tracing::debug!("asking about the sign in: {e}");
+                continue;
+            }
+        };
 
         if resp.status().is_success() {
             let tok: DeviceTokenResponse = resp.json().await?;

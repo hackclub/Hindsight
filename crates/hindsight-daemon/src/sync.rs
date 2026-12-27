@@ -84,31 +84,18 @@ async fn decode<T: DeserializeOwned>(resp: reqwest::Response, what: &str) -> Res
         .with_context(|| format!("decoding {what} response"))
 }
 
-/// Seal pending events into the hash chain, then (if logged in) upload what the server
-/// doesn't have. Always makes at least one upload call, even with nothing new, so the
-/// server can settle the last few minutes as time passes.
-pub async fn sync_once(
+/// Ask the server where this computer's chain ends there, and make sure what's here is the
+/// rest of it and belongs to whoever is signed in (see [`crate::owner`]). Comes before
+/// anything is uploaded, with [`SYNC_LOCK`] held.
+pub(crate) async fn check_head(
     db: &Db,
     cfg: &Config,
+    device: &Device,
     client: &reqwest::Client,
-) -> Result<Option<SyncOutcome>> {
-    // The minute loop, the recap and Sync now all sync; one at a time, so two never
-    // upload the same batches over each other.
-    let _one_at_a_time = SYNC_LOCK.lock().await;
-    if let Err(e) = crate::writing::fill(db) {
-        tracing::warn!("adding how long you typed failed: {e:#}");
-    }
-    db.seal_pending().context("sealing batch")?;
-
-    let Some(device) = Device::load(cfg) else {
-        tracing::debug!("not logged in; skipping sync (run `hindsight-daemon login`)");
-        return Ok(None);
-    };
-    let base = format!("{}/api/v1/batches", device.server_url);
-
+) -> Result<ServerHead> {
     let head: ServerHead = decode(
         client
-            .get(format!("{base}/head"))
+            .get(format!("{}/api/v1/batches/head", device.server_url))
             .bearer_auth(&device.api_key)
             .send()
             .await
@@ -135,6 +122,32 @@ pub async fn sync_once(
             );
         }
     }
+    crate::owner::settle(db, cfg, &head)?;
+    Ok(head)
+}
+
+/// Seal pending events into the hash chain, then (if logged in) upload what the server
+/// doesn't have. Always makes at least one upload call, even with nothing new, so the
+/// server can settle the last few minutes as time passes.
+pub async fn sync_once(
+    db: &Db,
+    cfg: &Config,
+    client: &reqwest::Client,
+) -> Result<Option<SyncOutcome>> {
+    // The minute loop, the recap and Sync now all sync; one at a time, so two never
+    // upload the same batches over each other.
+    let _one_at_a_time = SYNC_LOCK.lock().await;
+    if let Err(e) = crate::writing::fill(db) {
+        tracing::warn!("adding how long you typed failed: {e:#}");
+    }
+    db.seal_pending().context("sealing batch")?;
+
+    let Some(device) = Device::load(cfg) else {
+        tracing::debug!("not logged in; skipping sync (run `hindsight-daemon login`)");
+        return Ok(None);
+    };
+    let head = check_head(db, cfg, &device, client).await?;
+    let base = format!("{}/api/v1/batches", device.server_url);
 
     let mut outcome = SyncOutcome {
         uploaded_batches: 0,
@@ -229,7 +242,12 @@ pub fn extras(db: &Db) -> Result<ExtrasRequest> {
     let mut summaries: Vec<DaySummary> = db
         .summaries()?
         .into_iter()
-        .map(|(date, text)| DaySummary { date, text })
+        // One stored with a control character in it would have every upload refused.
+        .map(|(date, text)| DaySummary {
+            date,
+            text: crate::history::readable(&text),
+        })
+        .filter(|s| !s.text.trim().is_empty())
         .collect();
     summaries.sort_by(|a, b| b.date.cmp(&a.date));
     summaries.truncate(MAX_SUMMARIES);
@@ -392,6 +410,17 @@ mod tests {
         assert!(e.settings.changed_at.is_some());
         let json = serde_json::to_string(&e).unwrap();
         assert!(!json.contains("h1") && !json.contains("h2"));
+    }
+
+    #[test]
+    fn a_stored_control_character_doesnt_hold_the_extras_up() {
+        let db = Db::open_in_memory().unwrap();
+        db.set_summary("2026-11-10", "You wired\u{7} up\nsync.")
+            .unwrap();
+        db.set_summary("2026-11-11", "\u{1b}").unwrap();
+        let e = extras(&db).unwrap();
+        assert_eq!(e.summaries.len(), 1);
+        assert_eq!(e.summaries[0].text, "You wired  up\nsync.");
     }
 
     #[test]

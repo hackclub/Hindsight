@@ -1,5 +1,6 @@
 //! How long since the last keyboard or mouse input, on Linux.
 
+use std::convert::Infallible;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
@@ -16,7 +17,7 @@ use wayland_protocols_plasma::idle::client::{
     org_kde_kwin_idle_timeout::{self, OrgKdeKwinIdleTimeout},
 };
 
-use super::{call, IdleKind, Session, Warned, X11};
+use super::{call, Bus, IdleKind, Session, Warned, RECONNECT_AFTER, X11};
 
 pub(super) struct IdleSource {
     kind: Kind,
@@ -26,14 +27,14 @@ pub(super) struct IdleSource {
 enum Kind {
     /// GNOME's compositor, over D-Bus. On GNOME under X11 the X server is asked if Mutter
     /// doesn't answer.
-    Mutter(Option<zbus::Connection>, Option<X11>),
+    Mutter(Bus, Option<X11>),
     WaylandNotify(WaylandIdle),
     X11(X11),
     None,
 }
 
 impl IdleSource {
-    pub fn new(kind: IdleKind, session: &Session, bus: Option<zbus::Connection>) -> Self {
+    pub fn new(kind: IdleKind, session: &Session, bus: Bus) -> Self {
         let kind = match kind {
             IdleKind::Mutter => {
                 let x11 = (session.x11 && !session.wayland).then(X11::default);
@@ -51,14 +52,9 @@ impl IdleSource {
 
     pub async fn get(&mut self) -> Option<Duration> {
         let result = match &mut self.kind {
-            Kind::Mutter(bus, x11) => match (bus.as_ref(), x11) {
-                (Some(bus), None) => mutter(bus).await.map(Some),
-                (Some(bus), Some(x11)) => match mutter(bus).await {
-                    Ok(idle) => Ok(Some(idle)),
-                    Err(_) => x11.idle().map(Some),
-                },
-                (None, Some(x11)) => x11.idle().map(Some),
-                (None, None) => Err(anyhow::anyhow!("no D-Bus session bus")),
+            Kind::Mutter(bus, x11) => match (mutter(bus).await, x11) {
+                (Err(_), Some(x11)) => x11.idle().map(Some),
+                (idle, _) => idle.map(Some),
             },
             Kind::WaylandNotify(w) => w.get(),
             Kind::X11(x11) => x11.idle().map(Some),
@@ -77,13 +73,13 @@ impl IdleSource {
     }
 }
 
-async fn mutter(bus: &zbus::Connection) -> Result<Duration> {
+async fn mutter(bus: &Bus) -> Result<Duration> {
     const MONITOR: (&str, &str, &str) = (
         "org.gnome.Mutter.IdleMonitor",
         "/org/gnome/Mutter/IdleMonitor/Core",
         "org.gnome.Mutter.IdleMonitor",
     );
-    let reply = call(bus, MONITOR, "GetIdletime", &()).await?;
+    let reply = call(&bus.get().await?, MONITOR, "GetIdletime", &()).await?;
     let ms: u64 = reply.body().deserialize()?;
     Ok(Duration::from_millis(ms))
 }
@@ -92,10 +88,15 @@ async fn mutter(bus: &zbus::Connection) -> Result<Duration> {
 /// input. Short, so the moment of the last input is known to within a second.
 const NOTIFY_AFTER: Duration = Duration::from_secs(1);
 
+/// The compositor counts from when we connect, so it says "idle" about [`NOTIFY_AFTER`]
+/// later to someone who has been away for an hour. One that hasn't by now sees input.
+const FIRST_WORD: Duration = Duration::from_millis(1500);
+
 /// Idle time from the Wayland compositor: `ext-idle-notify-v1`, the standard protocol (KWin,
 /// Sway, Hyprland, other wlroots compositors), or where a compositor predates it, KDE's
 /// older `org_kde_kwin_idle` (see [`watch`]). Both only say when you go idle and come back,
-/// so a thread listens and keeps the time it last went idle.
+/// so a thread listens and keeps the time it last went idle. It connects again when the
+/// compositor goes away (a restart, a crash).
 struct WaylandIdle {
     state: Arc<Mutex<IdleState>>,
 }
@@ -104,15 +105,49 @@ struct WaylandIdle {
 struct IdleState {
     listening: bool,
     failed: Option<String>,
+    /// When we connected, until the compositor first says something.
+    unheard_since: Option<SystemTime>,
+    /// There was no input since we connected, so when the last one was isn't known.
+    away: bool,
     /// When the compositor last said idle, unless input came since. Wall-clock time, so a
     /// suspend in between counts as idle.
     idle_since: Option<SystemTime>,
 }
 
 impl IdleState {
+    /// The compositor will tell us from `now` on. What an earlier one said is void.
+    fn connected(&mut self, now: SystemTime) {
+        *self = IdleState {
+            listening: true,
+            unheard_since: Some(now),
+            ..IdleState::default()
+        };
+    }
+
+    fn lost(&mut self, why: String) {
+        *self = IdleState {
+            failed: Some(why),
+            ..IdleState::default()
+        };
+    }
+
+    /// We connected less than [`FIRST_WORD`] ago and have heard nothing since.
+    fn too_early(&self, now: SystemTime) -> bool {
+        self.unheard_since
+            .is_some_and(|at| now.duration_since(at).unwrap_or_default() < FIRST_WORD)
+    }
+
+    /// `None` while when you last gave input isn't known.
+    fn idle(&self, now: SystemTime) -> Option<Duration> {
+        let known = self.listening && !self.away && !self.too_early(now);
+        known.then(|| idle_from(self.idle_since, now))
+    }
+
     /// The compositor said you went idle (`true`) or came back (`false`), at `now`. Both
     /// protocols say the same two things.
     fn went(&mut self, idle: bool, now: SystemTime) {
+        self.away = idle && self.too_early(now);
+        self.unheard_since = None;
         self.idle_since = idle.then_some(now);
     }
 }
@@ -127,27 +162,24 @@ impl WaylandIdle {
         let thread_state = state.clone();
         let spawned = std::thread::Builder::new()
             .name("presence-wayland".into())
-            .spawn(move || {
-                if let Err(e) = listen(thread_state.clone()) {
-                    lock(&thread_state).failed = Some(format!("{e:#}"));
-                }
+            .spawn(move || loop {
+                let Err(e) = listen(&thread_state);
+                lock(&thread_state).lost(format!("{e:#}"));
+                std::thread::sleep(RECONNECT_AFTER);
             });
         if let Err(e) = spawned {
-            lock(&state).failed = Some(e.to_string());
+            lock(&state).lost(e.to_string());
         }
         WaylandIdle { state }
     }
 
-    /// `None` until the listener is set up.
+    /// `None` until the listener is set up and there was input.
     fn get(&self) -> Result<Option<Duration>> {
         let state = lock(&self.state);
         if let Some(e) = &state.failed {
             anyhow::bail!("{e}");
         }
-        if !state.listening {
-            return Ok(None);
-        }
-        Ok(Some(idle_from(state.idle_since, SystemTime::now())))
+        Ok(state.idle(SystemTime::now()))
     }
 }
 
@@ -160,7 +192,8 @@ fn idle_from(idle_since: Option<SystemTime>, now: SystemTime) -> Duration {
     }
 }
 
-fn listen(state: Arc<Mutex<IdleState>>) -> Result<()> {
+/// Listens until the compositor goes away.
+fn listen(state: &Arc<Mutex<IdleState>>) -> Result<Infallible> {
     let conn = Connection::connect_to_env().context("can't connect to the Wayland compositor")?;
     let (globals, mut queue) = registry_queue_init::<Listener>(&conn)?;
     let qh = queue.handle();
@@ -171,8 +204,10 @@ fn listen(state: Arc<Mutex<IdleState>>) -> Result<()> {
         protocol = watching.name(),
         "presence: idle time from the compositor"
     );
-    lock(&state).listening = true;
-    let mut listener = Listener { state };
+    lock(state).connected(SystemTime::now());
+    let mut listener = Listener {
+        state: state.clone(),
+    };
     loop {
         queue.blocking_dispatch(&mut listener)?;
     }
@@ -315,5 +350,43 @@ mod tests {
         state.went(false, at + Duration::from_secs(31));
         assert_eq!(state.idle_since, None);
         assert_eq!(idle_from(state.idle_since, at), Duration::ZERO);
+    }
+
+    #[test]
+    fn connecting_is_not_input() {
+        let at = SystemTime::UNIX_EPOCH + Duration::from_secs(1000);
+        let after = |ms: u64| at + Duration::from_millis(ms);
+        let mut state = IdleState::default();
+        assert_eq!(state.idle(at), None);
+        // Nobody there: idle a second after connecting, which says nothing about before.
+        state.connected(at);
+        assert_eq!(state.idle(after(500)), None);
+        state.went(true, after(1000));
+        assert_eq!(state.idle(after(60_000)), None);
+        // From the first input on, it's known.
+        state.went(false, after(61_000));
+        assert_eq!(state.idle(after(61_500)), Some(Duration::ZERO));
+        state.went(true, after(70_000));
+        assert_eq!(state.idle(after(72_000)), Some(Duration::from_secs(3)));
+        // Typing all along: the compositor has nothing to say.
+        state.connected(at);
+        assert_eq!(state.idle(after(1600)), Some(Duration::ZERO));
+        state.went(true, after(9000));
+        assert_eq!(state.idle(after(9000)), Some(NOTIFY_AFTER));
+    }
+
+    #[test]
+    fn a_compositor_that_went_away_leaves_nothing_behind() {
+        let at = SystemTime::UNIX_EPOCH + Duration::from_secs(1000);
+        let mut state = IdleState::default();
+        state.connected(at);
+        state.went(false, at + Duration::from_secs(2));
+        state.lost("gone".into());
+        assert_eq!(state.idle(at + Duration::from_secs(5)), None);
+        assert_eq!(state.failed.as_deref(), Some("gone"));
+        // Back: the failure is over, and what the last one said doesn't count.
+        state.connected(at + Duration::from_secs(10));
+        assert_eq!(state.failed, None);
+        assert_eq!(state.idle(at + Duration::from_secs(10)), None);
     }
 }

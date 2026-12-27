@@ -318,11 +318,110 @@ fn read_optional(path: &Path) -> Result<Option<String>> {
 
 const CLAUDE_HOOKS: &str = include_str!("../../../adapters/claude-code/hooks.json");
 
-/// The hook command for this binary. Claude Code runs hooks in a POSIX shell (Git Bash on
-/// Windows), where forward slashes work and backslashes would need escaping.
-pub fn hook_command(exe: &Path) -> String {
-    let exe = exe.to_string_lossy().replace('\\', "/");
-    format!("\"{exe}\" emit --source claude-code")
+/// `path` as one word for a POSIX shell, where forward slashes work on Windows too. In double
+/// quotes, unless something in it would expand there: a changed hook has to be trusted again
+/// in Codex.
+fn sh_word(path: &Path) -> String {
+    let mut path = path.to_string_lossy().into_owned();
+    if !path.starts_with('/') {
+        path = path.replace('\\', "/");
+    }
+    if path.contains(['$', '`', '"', '\\']) {
+        format!("'{}'", path.replace('\'', r"'\''"))
+    } else {
+        format!("\"{path}\"")
+    }
+}
+
+/// `path` as a program for PowerShell to run. A quoted path followed by arguments is a parse
+/// error there, so it's called with `&`, in single quotes (a `'` in it doubled).
+fn powershell_call(path: &Path) -> String {
+    format!("& '{}'", path.to_string_lossy().replace('\'', "''"))
+}
+
+/// What Claude Code runs hooks with: `sh`, or on Windows Git Bash, or PowerShell where Git
+/// Bash isn't installed (since 2.1.120; before that it was needed).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HookShell {
+    Posix,
+    GitBash,
+    PowerShell,
+}
+
+/// The fields of a Claude Code hook that runs this binary. On Windows a path with nothing to
+/// quote is left bare, which Git Bash and PowerShell both run, so installing or removing Git
+/// changes nothing. Any other path is quoted for the shell found there; `shell` keeps the
+/// PowerShell one working if Git is installed later. (The form without a shell, `args`, is
+/// only read since 2.1.139: an older Claude Code would run the daemon with no arguments.)
+fn claude_hook_fields(exe: &Path, shell: HookShell) -> Vec<(&'static str, String)> {
+    let program = match shell {
+        HookShell::Posix => sh_word(exe),
+        _ if bare_on_windows(exe) => exe.to_string_lossy().replace('\\', "/"),
+        HookShell::GitBash => sh_word(exe),
+        HookShell::PowerShell => powershell_call(exe),
+    };
+    let quoted = program.starts_with('&');
+    let mut fields = vec![("command", format!("{program} emit --source claude-code"))];
+    if quoted {
+        fields.push(("shell", "powershell".to_string()));
+    }
+    fields
+}
+
+/// Whether Git Bash and PowerShell both take this path for a program without quotes: a drive,
+/// then only characters that mean nothing to either.
+fn bare_on_windows(path: &Path) -> bool {
+    let path = path.to_string_lossy().replace('\\', "/");
+    let mut chars = path.chars();
+    chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && chars.as_str().starts_with(":/")
+        && chars.all(|c| c.is_alphanumeric() || matches!(c, ':' | '/' | '.' | '_' | '-' | '~'))
+}
+
+/// The shell Claude Code runs hooks with here. `settings`: its `settings.json`, whose `env`
+/// can say where Git Bash is.
+fn claude_hook_shell(settings: &Map<String, Value>) -> HookShell {
+    if !cfg!(windows) {
+        return HookShell::Posix;
+    }
+    let var = "CLAUDE_CODE_GIT_BASH_PATH";
+    let named = [
+        settings
+            .get("env")
+            .and_then(|env| env.get(var))
+            .and_then(Value::as_str)
+            .map(PathBuf::from),
+        std::env::var_os(var).map(PathBuf::from),
+    ];
+    let gits = std::env::var_os("PATH").map(|path| {
+        std::env::split_paths(&path)
+            .map(|dir| dir.join("git.exe"))
+            .collect::<Vec<_>>()
+    });
+    let installed = ["ProgramFiles", "ProgramFiles(x86)"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .map(|dir| PathBuf::from(dir).join(r"Git\cmd\git.exe"));
+    let gits = gits.into_iter().flatten().chain(installed);
+    if has_git_bash(named.into_iter().flatten(), gits) {
+        HookShell::GitBash
+    } else {
+        HookShell::PowerShell
+    }
+}
+
+/// Git Bash is where Claude Code was told (`named`; ignored if it isn't there), or beside a
+/// `git.exe`, which is in `cmd` or `bin` of Git's folder.
+fn has_git_bash(
+    named: impl IntoIterator<Item = PathBuf>,
+    gits: impl IntoIterator<Item = PathBuf>,
+) -> bool {
+    named.into_iter().any(|bash| bash.is_file())
+        || gits.into_iter().filter(|git| git.is_file()).any(|git| {
+            git.ancestors()
+                .nth(2)
+                .is_some_and(|root| root.join("bin").join("bash.exe").is_file())
+        })
 }
 
 /// A hook that runs some `hindsight-daemon emit`: ours, from this binary, an older install or
@@ -368,13 +467,10 @@ fn strip_hooks(settings: &mut Map<String, Value>, is_ours: impl Fn(&Value) -> bo
     removed
 }
 
-fn add_claude_hooks(settings: &mut Map<String, Value>, command: &str) -> Result<()> {
-    add_hooks(
-        settings,
-        CLAUDE_HOOKS,
-        "settings.json",
-        &[("command", command)],
-    )
+fn add_claude_hooks(settings: &mut Map<String, Value>, exe: &Path, shell: HookShell) -> Result<()> {
+    let fields = claude_hook_fields(exe, shell);
+    let fields: Vec<(&str, &str)> = fields.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    add_hooks(settings, CLAUDE_HOOKS, "settings.json", &fields)
 }
 
 /// Add the hooks of `template` (a `{"hooks": {event: [group]}}` file, the shape Claude Code
@@ -448,7 +544,8 @@ fn connect_claude(dir: &Path, exe: &Path) -> Result<Outcome> {
     };
     let before = settings.clone();
     strip_claude_hooks(&mut settings);
-    add_claude_hooks(&mut settings, &hook_command(exe))?;
+    let shell = claude_hook_shell(&settings);
+    add_claude_hooks(&mut settings, exe, shell)?;
     if settings == before {
         return Ok(Outcome::AlreadyConnected);
     }
@@ -488,14 +585,11 @@ const CODEX_HOOKS: &str = include_str!("../../../adapters/codex/hooks.json");
 
 /// Codex's hook commands for this binary: `command` for a POSIX shell, and
 /// `commandWindows`, which Codex runs instead on Windows as `powershell.exe -NoProfile
-/// -Command "<it>"` (seen in Codex 0.172). In PowerShell a quoted path followed by arguments
-/// is a parse error, so the path is called with `&`, in single quotes (a `'` in it doubled).
+/// -Command "<it>"` (seen in Codex 0.172).
 fn codex_hook_commands(exe: &Path) -> (String, String) {
-    let unix = exe.to_string_lossy().replace('\\', "/");
-    let windows = exe.to_string_lossy().replace('\'', "''");
     (
-        format!("\"{unix}\" emit --source codex"),
-        format!("& '{windows}' emit --source codex"),
+        format!("{} emit --source codex", sh_word(exe)),
+        format!("{} emit --source codex", powershell_call(exe)),
     )
 }
 
@@ -740,14 +834,11 @@ const COPILOT_HOOKS: &str = include_str!("../../../adapters/copilot/hooks.json")
 const COPILOT_HOOKS_FILE: &str = "hindsight.json";
 
 /// Copilot's hook commands for this binary: one for a POSIX shell (`bash`) and one for
-/// PowerShell. In PowerShell a quoted path followed by arguments is a parse error, so the
-/// path is called with `&`, in single quotes (a `'` in it doubled).
+/// PowerShell.
 fn copilot_hook_commands(exe: &Path) -> (String, String) {
-    let ps = exe.to_string_lossy().replace('\'', "''");
-    let sh = exe.to_string_lossy().replace('\\', "/");
     (
-        format!("\"{sh}\" emit --source copilot"),
-        format!("& '{ps}' emit --source copilot"),
+        format!("{} emit --source copilot", sh_word(exe)),
+        format!("{} emit --source copilot", powershell_call(exe)),
     )
 }
 
@@ -828,16 +919,14 @@ fn disconnect_copilot_hooks(dir: &Path, installed: bool) -> Result<Outcome> {
 const CURSOR_HOOKS: &str = include_str!("../../../adapters/cursor/hooks.json");
 
 /// Cursor's hook command for this binary. Cursor runs hooks through PowerShell on Windows
-/// (seen in Cursor 3.32), where a quoted path followed by arguments is a parse error, so the
-/// path is called with `&`, in single quotes (a `'` in it doubled). Elsewhere it's a shell.
+/// (seen in Cursor 3.32). Elsewhere it's a shell.
 fn cursor_hook_command(exe: &Path, windows: bool) -> String {
-    if windows {
-        let exe = exe.to_string_lossy().replace('\'', "''");
-        format!("& '{exe}' emit --source cursor-agent")
+    let program = if windows {
+        powershell_call(exe)
     } else {
-        let exe = exe.to_string_lossy().replace('\\', "/");
-        format!("\"{exe}\" emit --source cursor-agent")
-    }
+        sh_word(exe)
+    };
+    format!("{program} emit --source cursor-agent")
 }
 
 /// Put the hooks of Cursor's `template` (`{"version": 1, "hooks": {event: [hook]}}`) into
@@ -988,13 +1077,12 @@ const ANTIGRAVITY_HOOK_NAME: &str = "hindsight";
 /// Windows (seen in `agy` 1.5.20), which keeps a quoted path as it is, and `sh -c`
 /// elsewhere.
 fn antigravity_hook_command(exe: &Path, windows: bool) -> String {
-    let exe = exe.to_string_lossy();
-    let exe = if windows {
-        exe.into_owned()
+    let program = if windows {
+        format!("\"{}\"", exe.to_string_lossy())
     } else {
-        exe.replace('\\', "/")
+        sh_word(exe)
     };
-    format!("\"{exe}\" emit --source antigravity-agent")
+    format!("{program} emit --source antigravity-agent")
 }
 
 /// Every `command` in `v` set to `command`.
@@ -1090,17 +1178,14 @@ const GEMINI_CLI_HOOKS: &str = include_str!("../../../adapters/gemini-cli/hooks.
 const GEMINI_CLI_HOOK_NAME: &str = "hindsight";
 
 /// Gemini CLI's hook command for this binary. Gemini CLI always runs hooks through PowerShell
-/// on Windows (`-NoProfile -NonInteractive -Command`, seen in 0.4x), where a quoted path
-/// followed by arguments is a parse error, so the path is called with `&`, in single quotes
-/// (a `'` in it doubled). Elsewhere it's `bash -c`.
+/// on Windows (`-NoProfile -NonInteractive -Command`, seen in 0.4x). Elsewhere it's `bash -c`.
 fn gemini_cli_hook_command(exe: &Path, windows: bool) -> String {
-    if windows {
-        let exe = exe.to_string_lossy().replace('\'', "''");
-        format!("& '{exe}' emit --source gemini-cli")
+    let program = if windows {
+        powershell_call(exe)
     } else {
-        let exe = exe.to_string_lossy().replace('\\', "/");
-        format!("\"{exe}\" emit --source gemini-cli")
-    }
+        sh_word(exe)
+    };
+    format!("{program} emit --source gemini-cli")
 }
 
 /// Gemini CLI's folder: `.gemini` in `$GEMINI_CLI_HOME` (which stands in for your home), or
@@ -2298,14 +2383,91 @@ mod tests {
     }
 
     #[test]
-    fn hook_command_quotes_and_uses_forward_slashes() {
+    fn claude_hooks_fit_the_shell_that_runs_them() {
+        use HookShell::{GitBash, Posix, PowerShell};
+        let fields = |exe: &Path, shell| {
+            let fields = claude_hook_fields(exe, shell);
+            let hook = Value::Object(
+                fields
+                    .iter()
+                    .map(|(k, v)| (k.to_string(), v.as_str().into()))
+                    .collect(),
+            );
+            assert!(is_our_hook(&hook), "{hook}");
+            let command = hook["command"].as_str().unwrap();
+            let run = command.strip_suffix(" emit --source claude-code").unwrap();
+            (run.to_string(), hook["shell"].as_str().map(str::to_string))
+        };
+        // Nothing to quote: the same for Git Bash and PowerShell.
+        let plain = Path::new(r"C:\Users\Zoë\AppData\Local\Hindsight\hindsight-daemon.exe");
+        let bare = "C:/Users/Zoë/AppData/Local/Hindsight/hindsight-daemon.exe".to_string();
+        assert_eq!(fields(plain, GitBash), (bare.clone(), None));
+        assert_eq!(fields(plain, PowerShell), (bare, None));
+        // A space: quoted as each shell wants it.
+        let quoted = "\"C:/Users/Some One/AppData/Local/Hindsight/hindsight-daemon.exe\"";
+        assert_eq!(fields(&exe(), GitBash), (quoted.to_string(), None));
         assert_eq!(
-            hook_command(&exe()),
-            "\"C:/Users/Some One/AppData/Local/Hindsight/hindsight-daemon.exe\" emit --source claude-code"
+            fields(&exe(), PowerShell),
+            (
+                r"& 'C:\Users\Some One\AppData\Local\Hindsight\hindsight-daemon.exe'".to_string(),
+                Some("powershell".to_string())
+            )
         );
-        assert!(is_our_hook(
-            &serde_json::json!({ "command": hook_command(&exe()) })
-        ));
+        let unix = |path: &str| fields(Path::new(path), Posix).0;
+        assert_eq!(unix("/opt/hindsight-daemon"), "\"/opt/hindsight-daemon\"");
+        assert_eq!(
+            unix("/home/o'neil/$x `y`/hindsight-daemon"),
+            r"'/home/o'\''neil/$x `y`/hindsight-daemon'"
+        );
+        assert_eq!(unix(r"/a\b/hindsight-daemon"), r"'/a\b/hindsight-daemon'");
+        for odd in [r"\\nas\x.exe", r"C:\a&b\x.exe", r"C:\it’s\x.exe", "x.exe"] {
+            assert!(!bare_on_windows(Path::new(odd)), "{odd}");
+        }
+    }
+
+    #[test]
+    fn git_bash_is_found_where_claude_code_finds_it() {
+        let dir = temp_dir("git-bash");
+        let (git, bash) = (
+            dir.join("cmd").join("git.exe"),
+            dir.join("bin").join("bash.exe"),
+        );
+        for file in [&git, &bash] {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        }
+        std::fs::write(&git, "").unwrap();
+        let found = |named: &[&PathBuf], gits: &[&PathBuf]| {
+            has_git_bash(
+                named.iter().map(|p| p.to_path_buf()),
+                gits.iter().map(|p| p.to_path_buf()),
+            )
+        };
+        // Git without its Bash, and a path that isn't there.
+        assert!(!found(&[&bash], &[&git]));
+        std::fs::write(&bash, "").unwrap();
+        assert!(found(&[], &[&dir.join("git.exe"), &git]));
+        assert!(found(&[&bash], &[]));
+        assert!(!found(&[], &[&dir.join("git.exe")]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn every_form_of_our_claude_hook_is_replaced() {
+        let ours = r#"C:\a b\hindsight-daemon.exe"#;
+        for shell in [HookShell::Posix, HookShell::GitBash, HookShell::PowerShell] {
+            let mut settings = Map::new();
+            for old in [HookShell::PowerShell, HookShell::GitBash, HookShell::Posix] {
+                add_claude_hooks(&mut settings, &exe(), old).unwrap();
+            }
+            strip_claude_hooks(&mut settings);
+            assert!(settings.is_empty(), "{settings:?}");
+            add_claude_hooks(&mut settings, Path::new(ours), shell).unwrap();
+            assert_eq!(commands(&Value::Object(settings)).len(), 5);
+        }
+    }
+
+    #[test]
+    fn our_hooks_are_told_from_yours() {
         assert!(is_our_hook(
             &serde_json::json!({ "command": "hindsight-daemon emit --source claude-code" })
         ));
@@ -2339,7 +2501,9 @@ mod tests {
         let settings = read_json(&path);
         assert_eq!(settings["model"], "opus");
         let cmds = commands(&settings);
-        let ours = hook_command(&exe());
+        let ours = claude_hook_fields(&exe(), claude_hook_shell(&Map::new()))[0]
+            .1
+            .clone();
         for event in [
             "UserPromptSubmit",
             "PostToolUse",

@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, TimeZone, Utc};
-use hindsight_core::api::ChainHead;
+use hindsight_core::api::{ChainHead, UPLOAD_CHUNK_EVENTS};
 use hindsight_core::chain::{self, Batch, Hash, GENESIS};
 use hindsight_core::privacy::Hasher;
 use hindsight_core::{Event, Source};
@@ -96,6 +96,9 @@ CREATE TABLE IF NOT EXISTS day_summaries (
 
 /// How long a typed line that no commit has claimed is remembered.
 pub const TYPED_LINES_KEPT_DAYS: i64 = 60;
+
+/// Whose history this is: their user id on the server.
+pub const OWNER_KEY: &str = "owner_user_id";
 
 /// Checked agent-written lines: (project, hour they were written, lines, lines kept).
 pub type KeptRow = (String, DateTime<Utc>, u64, u64);
@@ -229,30 +232,30 @@ impl Db {
     // ---- events ---------------------------------------------------------------
 
     pub fn insert_event(&self, e: &Event) -> Result<()> {
-        // A server that doesn't know checks refuses the whole upload over one, and a sealed
-        // event can't be changed, so they're left out until it says it takes them (see
-        // `CreditRules`).
-        let bare;
-        let e = if e.meta.checks.is_empty() || crate::sync::stored_rules(self).checks {
-            e
-        } else {
-            let mut without = e.clone();
-            without.meta.checks.clear();
-            bare = without;
-            &bare
-        };
-        let json = serde_json::to_string(e)?;
-        let kind = serde_json::to_value(e.kind)?;
-        self.conn().execute(
-            "INSERT OR IGNORE INTO events(id, ts, kind, project, json) VALUES(?1, ?2, ?3, ?4, ?5)",
-            params![
-                e.id.to_string(),
-                e.ts.timestamp_millis(),
-                kind.as_str().unwrap_or_default(),
-                e.project,
-                json
-            ],
-        )?;
+        let checks = e.meta.checks.is_empty() || crate::sync::stored_rules(self).checks;
+        insert_event_in(&self.conn(), e, checks)
+    }
+
+    /// Store what an editor reported: its events, and the lines typed in each project
+    /// (project, when, hashes). All of it or, on an error, nothing, so the editor can send
+    /// it again.
+    pub fn insert_editor_reports(
+        &self,
+        events: &[Event],
+        typed: &[(String, DateTime<Utc>, Vec<String>)],
+    ) -> Result<()> {
+        // Read before taking the connection, which reading them takes too.
+        let checks = events.iter().all(|e| e.meta.checks.is_empty())
+            || crate::sync::stored_rules(self).checks;
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        for e in events {
+            insert_event_in(&tx, e, checks)?;
+        }
+        for (project, at, hashes) in typed {
+            add_typed_lines_in(&tx, project, hashes, *at)?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -392,6 +395,8 @@ impl Db {
 
     /// Remember lines you typed in `project`, once per time they were reported. Lines typed
     /// longer than [`TYPED_LINES_KEPT_DAYS`] ago and never committed are forgotten.
+    /// ([`Db::insert_editor_reports`] does this with the events they came with.)
+    #[cfg(test)]
     pub fn add_typed_lines(
         &self,
         project: &str,
@@ -400,22 +405,7 @@ impl Db {
     ) -> Result<()> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
-        {
-            let mut stmt = tx.prepare(
-                "INSERT INTO typed_lines(project, line_hash, available, typed_ts)
-                 VALUES(?1, ?2, 1, ?3)
-                 ON CONFLICT(project, line_hash) DO UPDATE
-                 SET available = min(available + 1, 1000), typed_ts = max(typed_ts, excluded.typed_ts)",
-            )?;
-            for h in hashes {
-                stmt.execute(params![project, h, at.timestamp_millis()])?;
-            }
-            let cutoff = at - chrono::Duration::days(TYPED_LINES_KEPT_DAYS);
-            tx.execute(
-                "DELETE FROM typed_lines WHERE typed_ts < ?1",
-                [cutoff.timestamp_millis()],
-            )?;
-        }
+        add_typed_lines_in(&tx, project, hashes, at)?;
         tx.commit()?;
         Ok(())
     }
@@ -564,9 +554,11 @@ impl Db {
             as u64)
     }
 
+    /// Events the server doesn't have: not sealed yet, or in a batch that hasn't gone up.
     pub fn pending_count(&self) -> Result<u64> {
         Ok(self.conn().query_row(
-            "SELECT COUNT(*) FROM events WHERE batch_seq IS NULL",
+            "SELECT (SELECT COUNT(*) FROM events WHERE batch_seq IS NULL)
+                  + (SELECT COALESCE(SUM(event_count), 0) FROM batches WHERE synced_at IS NULL)",
             [],
             |r| r.get::<_, i64>(0),
         )? as u64)
@@ -650,69 +642,20 @@ impl Db {
 
     // ---- hash chain -------------------------------------------------------------
 
-    /// Seal all pending events into a new batch linked to the previous one.
-    /// Returns the new batch sequence number, or `None` if nothing was pending.
+    /// Seal all pending events into new batches linked to the previous one, oldest first.
+    /// Returns the last new batch's sequence number, or `None` if nothing was pending.
     pub fn seal_pending(&self) -> Result<Option<u64>> {
         let mut conn = self.conn();
-        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-
-        let events: Vec<Event> = {
-            let mut stmt =
-                tx.prepare("SELECT json FROM events WHERE batch_seq IS NULL ORDER BY ts, id")?;
-            let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
-            let mut v = Vec::new();
-            for row in rows {
-                v.push(serde_json::from_str::<Event>(&row?)?);
-            }
-            v
-        };
-        if events.is_empty() {
-            return Ok(None);
-        }
-
-        let last: Option<(i64, Vec<u8>)> = tx
-            .query_row(
-                "SELECT seq, hash FROM batches ORDER BY seq DESC LIMIT 1",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?;
-        let (seq, prev): (u64, Hash) = match last {
-            Some((seq, hash)) => (
-                seq as u64 + 1,
-                Hash::try_from(hash).map_err(|_| anyhow::anyhow!("corrupt batch hash"))?,
-            ),
-            None => (1, GENESIS),
-        };
-
-        let hash = chain::batch_hash(&prev, &events);
-        let first_ts = events
-            .first()
-            .map(|e| e.ts.timestamp_millis())
-            .unwrap_or_default();
-        let last_ts = events
-            .last()
-            .map(|e| e.ts.timestamp_millis())
-            .unwrap_or_default();
-        tx.execute(
-            "INSERT INTO batches(seq, prev_hash, hash, event_count, first_ts, last_ts, created_at)
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![
-                seq as i64,
-                prev.to_vec(),
-                hash.to_vec(),
-                events.len() as i64,
-                first_ts,
-                last_ts,
-                Utc::now().timestamp_millis()
-            ],
-        )?;
-        tx.execute(
-            "UPDATE events SET batch_seq = ?1 WHERE batch_seq IS NULL",
-            [seq as i64],
-        )?;
-        tx.commit()?;
-        Ok(Some(seq))
+        // On disk for good before anything is uploaded: a batch the server has and a power cut
+        // took from here would leave the two chains apart forever. macOS only promises that
+        // with `fullfsync`.
+        conn.pragma_update(None, "synchronous", "FULL")?;
+        conn.pragma_update(None, "fullfsync", true)?;
+        let sealed = seal_all(&mut conn);
+        // Left on, they'd only make later writes slower.
+        let _ = conn.pragma_update(None, "fullfsync", false);
+        let _ = conn.pragma_update(None, "synchronous", "NORMAL");
+        sealed
     }
 
     pub fn chain_head(&self) -> Result<Option<ChainHead>> {
@@ -850,6 +793,191 @@ impl Db {
     pub fn last_sync_at(&self) -> Result<Option<DateTime<Utc>>> {
         self.kv_get_ms("last_sync_at")
     }
+
+    // ---- someone else's turn (see `crate::owner`) ---------------------------------
+
+    /// The newest event's row. Later ones get higher rows, whatever their time.
+    pub fn last_event_row(&self) -> Result<i64> {
+        Ok(self
+            .conn()
+            .query_row("SELECT COALESCE(MAX(rowid), 0) FROM events", [], |r| {
+                r.get(0)
+            })?)
+    }
+
+    /// Write a whole copy of this database to `path`: a file that isn't there, or is empty.
+    pub fn copy_to(&self, path: &Path) -> Result<()> {
+        let path = path.to_str().context("the data folder's name isn't text")?;
+        self.conn().execute("VACUUM INTO ?1", [path])?;
+        Ok(())
+    }
+
+    /// Empty this database of `old`'s history for `new`, in one transaction: the events up to
+    /// row `up_to`, and everything made from them. What was recorded since stays, unsealed.
+    /// The key hashes are made with goes too, so nobody can tell from them that two accounts
+    /// share a computer. `last` runs once all of it worked and before it's final, and undoes
+    /// it by failing; it can't use the database.
+    pub fn start_over(
+        &self,
+        old: &str,
+        new: &str,
+        up_to: i64,
+        last: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let owner: Option<String> = tx
+            .query_row("SELECT value FROM kv WHERE key = ?1", [OWNER_KEY], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        if owner.as_deref() != Some(old) {
+            anyhow::bail!("another process changed whose history this is");
+        }
+        tx.execute("DELETE FROM events WHERE rowid <= ?1", [up_to])?;
+        tx.execute("UPDATE events SET batch_seq = NULL", [])?;
+        for table in [
+            "batches",
+            "ai_lines",
+            "typed_lines",
+            "repos",
+            "day_cache",
+            "day_summaries",
+        ] {
+            tx.execute(&format!("DELETE FROM {table}"), [])?;
+        }
+        // What's left is about the computer, not about who uses it.
+        tx.execute(
+            "DELETE FROM kv
+             WHERE key NOT IN ('credit_rules', 'browser_extension_seen', 'snoozed_until')
+               AND substr(key, 1, length('git_hook_checked:')) <> 'git_hook_checked:'",
+            [],
+        )?;
+        tx.execute(
+            "INSERT INTO kv(key, value) VALUES(?1, ?2)",
+            params![OWNER_KEY, new],
+        )?;
+        last()?;
+        tx.commit()?;
+        Ok(())
+    }
+}
+
+/// Store `e`. A server that doesn't know checks refuses the whole upload over one, and a
+/// sealed event can't be changed, so they're left out until it says it takes them (`checks`,
+/// see [`CreditRules`](hindsight_core::api::CreditRules)).
+fn insert_event_in(conn: &Connection, e: &Event, checks: bool) -> Result<()> {
+    let bare;
+    let e = if checks || e.meta.checks.is_empty() {
+        e
+    } else {
+        let mut without = e.clone();
+        without.meta.checks.clear();
+        bare = without;
+        &bare
+    };
+    let json = serde_json::to_string(e)?;
+    let kind = serde_json::to_value(e.kind)?;
+    conn.execute(
+        "INSERT OR IGNORE INTO events(id, ts, kind, project, json) VALUES(?1, ?2, ?3, ?4, ?5)",
+        params![
+            e.id.to_string(),
+            e.ts.timestamp_millis(),
+            kind.as_str().unwrap_or_default(),
+            e.project,
+            json
+        ],
+    )?;
+    Ok(())
+}
+
+/// Remember typed lines, inside the caller's transaction. See [`Db::add_typed_lines`].
+fn add_typed_lines_in(
+    conn: &Connection,
+    project: &str,
+    hashes: &[String],
+    at: DateTime<Utc>,
+) -> Result<()> {
+    let mut stmt = conn.prepare_cached(
+        "INSERT INTO typed_lines(project, line_hash, available, typed_ts)
+         VALUES(?1, ?2, 1, ?3)
+         ON CONFLICT(project, line_hash) DO UPDATE
+         SET available = min(available + 1, 1000), typed_ts = max(typed_ts, excluded.typed_ts)",
+    )?;
+    for h in hashes {
+        stmt.execute(params![project, h, at.timestamp_millis()])?;
+    }
+    let cutoff = at - chrono::Duration::days(TYPED_LINES_KEPT_DAYS);
+    conn.execute(
+        "DELETE FROM typed_lines WHERE typed_ts < ?1",
+        [cutoff.timestamp_millis()],
+    )?;
+    Ok(())
+}
+
+/// Seal everything pending, a batch of at most [`UPLOAD_CHUNK_EVENTS`] at a time: a long
+/// stretch offline in one batch could be more than the server takes in one upload.
+fn seal_all(conn: &mut Connection) -> Result<Option<u64>> {
+    let mut last = None;
+    while let Some(seq) = seal_batch(conn)? {
+        last = Some(seq);
+    }
+    Ok(last)
+}
+
+fn seal_batch(conn: &mut Connection) -> Result<Option<u64>> {
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+
+    // The order `batch_events` reads them back in.
+    let pending: Vec<(String, String)> = tx
+        .prepare("SELECT id, json FROM events WHERE batch_seq IS NULL ORDER BY ts, id LIMIT ?1")?
+        .query_map([UPLOAD_CHUNK_EVENTS as i64], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let events = pending
+        .iter()
+        .map(|(_, json)| Ok(serde_json::from_str::<Event>(json)?))
+        .collect::<Result<Vec<_>>>()?;
+    let (Some(first), Some(last)) = (events.first(), events.last()) else {
+        return Ok(None);
+    };
+
+    let head: Option<(i64, Vec<u8>)> = tx
+        .query_row(
+            "SELECT seq, hash FROM batches ORDER BY seq DESC LIMIT 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let (seq, prev): (u64, Hash) = match head {
+        Some((seq, hash)) => (
+            seq as u64 + 1,
+            Hash::try_from(hash).map_err(|_| anyhow::anyhow!("corrupt batch hash"))?,
+        ),
+        None => (1, GENESIS),
+    };
+
+    let hash = chain::batch_hash(&prev, &events);
+    tx.execute(
+        "INSERT INTO batches(seq, prev_hash, hash, event_count, first_ts, last_ts, created_at)
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![
+            seq as i64,
+            prev.to_vec(),
+            hash.to_vec(),
+            events.len() as i64,
+            first.ts.timestamp_millis(),
+            last.ts.timestamp_millis(),
+            Utc::now().timestamp_millis()
+        ],
+    )?;
+    {
+        let mut stmt = tx.prepare("UPDATE events SET batch_seq = ?1 WHERE id = ?2")?;
+        for (id, _) in &pending {
+            stmt.execute(params![seq as i64, id])?;
+        }
+    }
+    tx.commit()?;
+    Ok(Some(seq))
 }
 
 /// The events of batch `seq`, in the order they were hashed.
@@ -964,18 +1092,179 @@ mod tests {
 
         db.insert_event(&ev(1, EventKind::PromptSubmitted)).unwrap();
         db.insert_event(&ev(2, EventKind::ToolUsed)).unwrap();
+        assert_eq!(db.pending_count().unwrap(), 2);
         assert_eq!(db.seal_pending().unwrap(), Some(1));
+        // Sealed, but still only here.
+        assert_eq!(db.pending_count().unwrap(), 2);
+        db.mark_synced(1).unwrap();
         assert_eq!(db.pending_count().unwrap(), 0);
 
         db.insert_event(&ev(3, EventKind::AgentRunFinished))
             .unwrap();
+        assert_eq!(db.pending_count().unwrap(), 1);
         assert_eq!(db.seal_pending().unwrap(), Some(2));
+        assert_eq!(db.pending_count().unwrap(), 1);
 
         let head = db.chain_head().unwrap().unwrap();
         assert_eq!(head.seq, 2);
         assert_eq!(head.event_count, 3);
         assert_eq!(head.hash.len(), 64);
         assert_eq!(db.verify_chain().unwrap(), Ok(2));
+    }
+
+    #[test]
+    fn a_long_stretch_is_sealed_in_batches_the_server_takes() {
+        let db = Db::open_in_memory().unwrap();
+        let total = UPLOAD_CHUNK_EVENTS * 2 + 10;
+        // Newest first, and several in the same millisecond, so only the ids order those.
+        let events: Vec<Event> = (0..total)
+            .rev()
+            .map(|i| ev((i / 7) as i64, EventKind::UserActive))
+            .collect();
+        db.insert_editor_reports(&events, &[]).unwrap();
+        assert_eq!(db.seal_pending().unwrap(), Some(3));
+        let all = db.batches_after(0, usize::MAX, 100).unwrap();
+        assert_eq!(
+            all.iter().map(|b| b.events.len()).collect::<Vec<_>>(),
+            [UPLOAD_CHUNK_EVENTS, UPLOAD_CHUNK_EVENTS, 10]
+        );
+        assert_eq!(chain::verify_chain(&all), Ok(()));
+        assert_eq!(db.verify_chain().unwrap(), Ok(3));
+        let times: Vec<_> = all.iter().flat_map(|b| &b.events).map(|e| e.ts).collect();
+        assert!(times.is_sorted(), "oldest first");
+        // One upload each.
+        let chunk = db.batches_after(0, UPLOAD_CHUNK_EVENTS, 100).unwrap();
+        assert_eq!(chunk.len(), 1);
+        assert_eq!(db.seal_pending().unwrap(), None);
+    }
+
+    #[test]
+    fn sealing_waits_for_the_disk_and_nothing_else_does() {
+        let dir = std::env::temp_dir().join(format!("hindsight-db-{}", Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Db::open(&dir.join("t.db")).unwrap();
+        let synchronous = |db: &Db| -> i64 {
+            db.conn()
+                .query_row("PRAGMA synchronous", [], |r| r.get(0))
+                .unwrap()
+        };
+        assert_eq!(synchronous(&db), 1, "NORMAL");
+        db.insert_event(&ev(1, EventKind::Commit)).unwrap();
+        assert_eq!(db.seal_pending().unwrap(), Some(1));
+        assert_eq!(synchronous(&db), 1);
+        // Also after an error: an event nothing can read.
+        db.insert_event(&ev(2, EventKind::Commit)).unwrap();
+        db.conn()
+            .execute("UPDATE events SET json = '{' WHERE batch_seq IS NULL", [])
+            .unwrap();
+        assert!(db.seal_pending().is_err());
+        assert_eq!(synchronous(&db), 1);
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_editor_report_is_stored_whole_or_not_at_all() {
+        let db = Db::open_in_memory().unwrap();
+        let at = Utc.timestamp_opt(1_800_000_000, 0).unwrap();
+        let typed = [("p".to_string(), at, vec!["a".to_string(), "b".to_string()])];
+        let events = [
+            ev(1, EventKind::EditorActivity),
+            ev(2, EventKind::EditorActivity),
+        ];
+        db.conn()
+            .execute_batch(
+                "CREATE TRIGGER full BEFORE INSERT ON typed_lines WHEN NEW.line_hash = 'b'
+                 BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+            )
+            .unwrap();
+        assert!(db.insert_editor_reports(&events, &typed).is_err());
+        assert_eq!(db.event_count().unwrap(), 0);
+        assert_eq!(db.claim_typed_lines("p", &["a".into()]).unwrap(), 0);
+
+        db.conn().execute_batch("DROP TRIGGER full").unwrap();
+        db.insert_editor_reports(&events, &typed).unwrap();
+        assert_eq!(db.event_count().unwrap(), 2);
+        let both = ["a".to_string(), "b".to_string()];
+        assert_eq!(db.claim_typed_lines("p", &both).unwrap(), 2);
+    }
+
+    #[test]
+    fn starting_over_keeps_only_what_came_later_and_what_the_computer_knows() {
+        let db = Db::open_in_memory().unwrap();
+        let at = Utc.timestamp_opt(1_800_000_000, 0).unwrap();
+        let hash = |db: &Db| db.hasher().unwrap().hash("x");
+        db.kv_set(OWNER_KEY, "ada").unwrap();
+        for e in [ev(100, EventKind::Commit), ev(200, EventKind::Commit)] {
+            db.insert_event(&e).unwrap();
+        }
+        db.seal_pending().unwrap();
+        db.insert_ai_lines("p", &["a".into()], at).unwrap();
+        db.add_typed_lines("p", &["t".into()], at).unwrap();
+        db.upsert_repo("p", "/repo").unwrap();
+        db.day_cache_set("2026-11-10", 1, "{}").unwrap();
+        db.set_summary("2026-11-10", "You wrote things.").unwrap();
+        let theirs = [
+            "summaries",
+            "settings_changed_at",
+            "pictures_synced",
+            "last_sync_at",
+        ];
+        let the_computers = [
+            "credit_rules",
+            "browser_extension_seen",
+            "snoozed_until",
+            "git_hook_checked:/repo",
+        ];
+        for key in theirs.iter().chain(&the_computers) {
+            db.kv_set(key, "1").unwrap();
+        }
+        let before = hash(&db);
+
+        let up_to = db.last_event_row().unwrap();
+        // Recorded meanwhile, about an earlier time, and sealed by another process.
+        let later = ev(50, EventKind::ToolUsed);
+        db.insert_event(&later).unwrap();
+        db.seal_pending().unwrap();
+
+        // Someone else's to begin with, or the last step failing: nothing changes.
+        assert!(db.start_over("eve", "bob", up_to, || Ok(())).is_err());
+        assert!(db
+            .start_over("ada", "bob", up_to, || anyhow::bail!("no"))
+            .is_err());
+        assert_eq!(db.event_count().unwrap(), 3);
+        assert_eq!(db.verify_chain().unwrap(), Ok(2));
+        assert_eq!(hash(&db), before);
+        assert_eq!(db.kv_get(OWNER_KEY).unwrap().as_deref(), Some("ada"));
+
+        db.start_over("ada", "bob", up_to, || Ok(())).unwrap();
+        assert_eq!(db.kv_get(OWNER_KEY).unwrap().as_deref(), Some("bob"));
+        assert_eq!(
+            db.events_since(DateTime::UNIX_EPOCH).unwrap(),
+            std::slice::from_ref(&later)
+        );
+        assert_eq!(db.pending_count().unwrap(), 1);
+        assert!(db.chain_head().unwrap().is_none());
+        assert!(db.kept_by_hour().unwrap().is_empty());
+        assert!(db
+            .projects_with_unchecked_lines(Utc::now())
+            .unwrap()
+            .is_empty());
+        assert_eq!(db.claim_typed_lines("p", &["t".into()]).unwrap(), 0);
+        assert!(db.repos().unwrap().is_empty());
+        assert_eq!(db.day_cache_get("2026-11-10", 1).unwrap(), None);
+        assert!(db.summaries().unwrap().is_empty());
+        for key in theirs {
+            assert_eq!(db.kv_get(key).unwrap(), None, "{key}");
+        }
+        for key in the_computers {
+            assert_eq!(db.kv_get(key).unwrap().as_deref(), Some("1"), "{key}");
+        }
+        assert_ne!(hash(&db), before);
+        // The chain starts again from nothing.
+        assert_eq!(db.seal_pending().unwrap(), Some(1));
+        assert_eq!(db.verify_chain().unwrap(), Ok(1));
+        assert_eq!(db.batches_after(0, 10, 10).unwrap()[0].events, [later]);
     }
 
     #[test]

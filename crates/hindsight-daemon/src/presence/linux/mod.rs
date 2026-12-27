@@ -22,7 +22,8 @@ mod focus;
 mod idle;
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use x11rb::connection::Connection as _;
@@ -37,6 +38,9 @@ use super::{Pointer, Window};
 /// answers); presence runs on its own thread so a stuck X server can't stop the local API.
 const CALL_TIMEOUT: Duration = Duration::from_secs(2);
 
+/// How long to wait before connecting again to a compositor or a session bus that went away.
+const RECONNECT_AFTER: Duration = Duration::from_secs(10);
+
 pub struct Probe {
     idle: idle::IdleSource,
     focus: focus::FocusSource,
@@ -50,17 +54,7 @@ impl Probe {
     pub async fn new() -> Self {
         let session = Session::from_env();
         let (idle_kind, focus_kind) = (session.idle_kind(), session.focus_kind());
-        let bus = if idle_kind.needs_bus() || focus_kind.needs_bus() {
-            match session_bus().await {
-                Ok(bus) => Some(bus),
-                Err(e) => {
-                    tracing::warn!(error = %format!("{e:#}"), "presence: can't reach the D-Bus session bus");
-                    None
-                }
-            }
-        } else {
-            None
-        };
+        let bus = Bus::default();
         let idle = idle::IdleSource::new(idle_kind, &session, bus.clone());
         let focus = focus::FocusSource::new(focus_kind, &session, bus).await;
         tracing::info!(
@@ -103,12 +97,6 @@ pub(super) enum IdleKind {
     None,
 }
 
-impl IdleKind {
-    fn needs_bus(self) -> bool {
-        self == Self::Mutter
-    }
-}
-
 /// Where the focused app comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum FocusKind {
@@ -118,12 +106,6 @@ pub(super) enum FocusKind {
     KWin,
     GnomeShell,
     None,
-}
-
-impl FocusKind {
-    fn needs_bus(self) -> bool {
-        matches!(self, Self::KWin | Self::GnomeShell)
-    }
 }
 
 /// The desktop session the daemon runs in, from the environment it inherited.
@@ -206,12 +188,37 @@ impl Session {
     }
 }
 
-async fn session_bus() -> Result<zbus::Connection> {
-    Ok(
-        tokio::time::timeout(CALL_TIMEOUT, zbus::Connection::session())
-            .await
-            .context("timed out")??,
-    )
+/// The D-Bus session bus, connected on first use and again after it goes away. Clones share
+/// one connection.
+#[derive(Clone, Default)]
+struct Bus(Arc<tokio::sync::Mutex<BusState>>);
+
+#[derive(Default)]
+struct BusState {
+    conn: Option<zbus::Connection>,
+    /// Connecting just failed: not again before this.
+    next_try: Option<Instant>,
+}
+
+impl Bus {
+    async fn get(&self) -> Result<zbus::Connection> {
+        let mut state = self.0.lock().await;
+        if let Some(conn) = state.conn.as_ref().filter(|c| !c.is_closed()) {
+            return Ok(conn.clone());
+        }
+        state.conn = None;
+        if state.next_try.is_some_and(|at| Instant::now() < at) {
+            anyhow::bail!("no D-Bus session bus");
+        }
+        let connecting = tokio::time::timeout(CALL_TIMEOUT, zbus::Connection::session()).await;
+        // Whatever comes of it, so a bus that drops everyone isn't asked every second.
+        state.next_try = Some(Instant::now() + RECONNECT_AFTER);
+        let conn = connecting
+            .context("the D-Bus session bus did not answer in time")?
+            .context("can't reach the D-Bus session bus")?;
+        state.conn = Some(conn.clone());
+        Ok(conn)
+    }
 }
 
 /// Call a D-Bus method, giving up after [`CALL_TIMEOUT`].

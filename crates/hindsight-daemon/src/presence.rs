@@ -89,7 +89,9 @@ pub const DEFAULT_AGENT_APPS: &[&str] = &[
     // Editors
     "code",
     "code - insiders",
+    "code-insiders",
     "visual studio code",
+    "visual studio code - insiders",
     "vscodium",
     "codium",
     "cursor",
@@ -104,8 +106,19 @@ pub const DEFAULT_AGENT_APPS: &[&str] = &[
     "sublime text",
     "idea",
     "idea64",
+    "intellij idea",
+    "intellij idea ce",
+    "intellij idea community",
+    "intellij idea community edition",
+    "intellij idea ultimate",
+    "intellij idea ultimate edition",
     "pycharm",
     "pycharm64",
+    "pycharm ce",
+    "pycharm community",
+    "pycharm community edition",
+    "pycharm professional",
+    "pycharm professional edition",
     "webstorm",
     "webstorm64",
     "rustrover",
@@ -120,13 +133,19 @@ pub const DEFAULT_AGENT_APPS: &[&str] = &[
     "rubymine64",
     "rider",
     "rider64",
+    "jetbrains rider",
     "android studio",
+    "android-studio",
     "studio64",
+    "neovim",
+    "nvim",
     "nvim-qt",
     "neovide",
+    "vim",
     "gvim",
     "macvim",
     "zed-editor",
+    "zed editor",
     // JetBrains IDEs on Linux run as `java`; their window class names the IDE.
     "jetbrains-idea",
     "jetbrains-idea-ce",
@@ -142,6 +161,7 @@ pub const DEFAULT_AGENT_APPS: &[&str] = &[
     "jetbrains-studio",
     // Terminals
     "windowsterminal",
+    "windows terminal",
     "openconsole",
     "conhost",
     "cmd",
@@ -548,6 +568,11 @@ fn write(
             if let Some(written) = writing::before_input(db, at, before) {
                 written.note(&mut e.meta);
             }
+        }
+        // The server refuses everything after an event it won't take, so it never goes in.
+        if let Err(why) = e.check_text() {
+            tracing::warn!(kind = ?kind, why, "presence: left out an event the server would refuse");
+            continue;
         }
         db.insert_event(&e)?;
     }
@@ -1123,6 +1148,25 @@ mod tests {
     }
 
     #[test]
+    fn every_known_app_counts() {
+        let apps = parse_agent_apps(None);
+        for name in app::names() {
+            assert_eq!(
+                classify(&[name], &apps),
+                agent(app::from_name(name).unwrap())
+            );
+        }
+        // What macOS and Linux report for them.
+        for names in [
+            ["IntelliJ IDEA", "IntelliJ IDEA"],
+            ["IntelliJ IDEA CE", "idea"],
+        ] {
+            assert_eq!(classify(&names, &apps), agent("IntelliJ IDEA"));
+        }
+        assert_eq!(classify(&["code-insiders"], &apps), AGENT);
+    }
+
+    #[test]
     fn answering_byte_is_not_leaving() {
         let apps = parse_agent_apps(None);
         assert_eq!(
@@ -1150,6 +1194,27 @@ mod tests {
         // An app Hindsight doesn't know counts, but isn't named.
         assert_eq!(classify(&["FOO", ""], &apps), Focus::Agent(None));
         assert_eq!(parse_agent_apps(Some("  ")), parse_agent_apps(None));
+    }
+
+    #[test]
+    fn an_event_the_server_would_refuse_is_left_out_alone() {
+        let db = Db::open_in_memory().unwrap();
+        let now = Utc::now();
+        let at = |secs| now - chrono::Duration::seconds(secs);
+        let events = [
+            (at(3), UA, VS),
+            (at(2), UA, Some("not an app")),
+            (at(1), FL, VS),
+        ];
+        write(&db, now, &events, None).unwrap();
+        let kinds: Vec<_> = db
+            .events_since(now - chrono::Duration::minutes(1))
+            .unwrap()
+            .iter()
+            .map(|e| (e.kind, e.meta.app.clone()))
+            .collect();
+        let vs = VS.map(str::to_string);
+        assert_eq!(kinds, [(UA, vs.clone()), (FL, vs)]);
     }
 
     #[test]

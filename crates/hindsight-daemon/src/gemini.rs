@@ -424,6 +424,14 @@ fn run_probe(mut cmd: std::process::Command) -> Option<String> {
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
+    // Read while it runs: past what the pipe holds, it would wait for that before it exits.
+    let mut stdout = child.stdout.take()?;
+    let (tell, printed) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut out = Vec::new();
+        let read = stdout.read_to_end(&mut out);
+        let _ = tell.send(read.map(|_| out));
+    });
     let deadline = std::time::Instant::now() + PROBE_TIMEOUT;
     loop {
         match child.try_wait() {
@@ -437,8 +445,9 @@ fn run_probe(mut cmd: std::process::Command) -> Option<String> {
             Ok(None) => std::thread::sleep(std::time::Duration::from_millis(15)),
         }
     }
-    let mut out = Vec::new();
-    child.stdout.take()?.read_to_end(&mut out).ok()?;
+    // Something it started may hold the pipe open after it.
+    let left = deadline.saturating_duration_since(std::time::Instant::now());
+    let out = printed.recv_timeout(left).ok()?.ok()?;
     // A path on some command line can be in the system's own encoding.
     Some(String::from_utf8_lossy(&out).into_owned())
 }
@@ -627,6 +636,20 @@ pub fn run_usage(path: &Path) -> std::io::Result<RunUsage> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn a_probe_may_print_more_than_a_pipe_holds() {
+        let file = std::env::temp_dir().join(format!("hindsight-probe-{}", uuid::Uuid::now_v7()));
+        std::fs::write(&file, "x".repeat(300_000)).unwrap();
+        let mut cmd = std::process::Command::new(if cfg!(windows) { "cmd" } else { "cat" });
+        if cfg!(windows) {
+            cmd.args(["/d", "/c", "type"]);
+        }
+        cmd.arg(&file);
+        assert_eq!(run_probe(cmd).map(|out| out.len()), Some(300_000));
+        let _ = std::fs::remove_file(&file);
+    }
     use chrono::Duration;
     use hindsight_core::{EventKind, Source};
     use serde_json::json;

@@ -30,7 +30,7 @@ use serde_json::Value;
 
 use crate::db::Db;
 use crate::gemini;
-use crate::hook::{HookInput, ReportedUsage};
+use crate::hook::{HookInput, ReportedUsage, StoppedRun};
 
 /// The hook events that are recorded, which are the ones the hooks file asks for.
 const WANTED: [&str; 5] = [
@@ -97,13 +97,6 @@ pub fn translate(v: &Value) -> HookInput {
     }
 }
 
-/// A run you stopped, found by the prompt after it.
-#[derive(Debug, PartialEq)]
-pub struct Stopped {
-    pub at: DateTime<Utc>,
-    pub usage: RunUsage,
-}
-
 /// What a run used and showed, from the chat file.
 #[derive(Debug, Default, PartialEq)]
 pub struct RunUsage {
@@ -113,6 +106,19 @@ pub struct RunUsage {
     pub reply_chars: u64,
     /// When the last thing in it happened.
     pub last: Option<DateTime<Utc>>,
+}
+
+impl RunUsage {
+    fn reported(self) -> ReportedUsage {
+        ReportedUsage {
+            model: self.model,
+            reply_chars: Some(self.reply_chars),
+            input: self.tokens.input,
+            output: self.tokens.output,
+            cache_read: self.tokens.cache_read,
+            cache_write: self.tokens.cache_write,
+        }
+    }
 }
 
 /// The key of a session's running run; the value is when it began.
@@ -138,7 +144,7 @@ pub fn annotate(
     v: &Value,
     input: &mut HookInput,
     now: DateTime<Utc>,
-) -> Result<Option<Stopped>> {
+) -> Result<Option<StoppedRun>> {
     let Some(session) = input.session_id.as_deref().map(|s| hasher.hash(s)) else {
         return Ok(None);
     };
@@ -172,9 +178,9 @@ pub fn annotate(
             let usage = chat
                 .and_then(|p| run_usage(p, Some(since), Some(at)).ok())
                 .unwrap_or_default();
-            Ok(Some(Stopped {
-                at: usage.last.unwrap_or(since),
-                usage,
+            Ok(Some(StoppedRun {
+                at: Some(usage.last.unwrap_or(since)),
+                usage: usage.reported(),
             }))
         }
         Some("Stop") if input.agent_id.is_none() => {
@@ -192,16 +198,14 @@ pub fn annotate(
                 db.kv_set_ms(&counted_key(&session), next)?;
             }
             input.agent_usage = Some(match usage {
-                Some(u) => ReportedUsage {
-                    model: u.model,
-                    reply_chars: Some(u.reply_chars)
+                Some(u) => {
+                    let mut u = u.reported();
+                    u.reply_chars = u
+                        .reply_chars
                         .filter(|c| *c > 0)
-                        .or(input.last_message_chars),
-                    input: u.tokens.input,
-                    output: u.tokens.output,
-                    cache_read: u.tokens.cache_read,
-                    cache_write: u.tokens.cache_write,
-                },
+                        .or(input.last_message_chars);
+                    u
+                }
                 None => ReportedUsage {
                     reply_chars: input.last_message_chars,
                     ..ReportedUsage::default()
@@ -574,8 +578,8 @@ mod tests {
             .is_none());
         let (_, stopped) = send("UserPromptSubmit", 1, "2026-12-25T10:05:00Z");
         let stopped = stopped.unwrap();
-        assert_eq!(stopped.at, time("2026-12-25T10:00:09Z"));
-        assert_eq!(stopped.usage.tokens.input, 800);
+        assert_eq!(stopped.at, Some(time("2026-12-25T10:00:09Z")));
+        assert_eq!(stopped.usage.input, 800);
         // A run that ends on its own leaves nothing for the next prompt.
         let (end, _) = send("Stop", 1, "2026-12-25T10:06:00Z");
         assert!(end.agent_usage.is_some());

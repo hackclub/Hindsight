@@ -252,10 +252,12 @@ pub fn record(db: &Db, reports: &[EditorReport], now: DateTime<Utc>) -> Result<u
     // A file you read is a review only if an agent edited it since you last reviewed it.
     // A diff you reviewed is a review either way, and reviews the agent's edit with it.
     let mut events = Vec::with_capacity(checked.len());
+    let mut reviewed = BTreeSet::new();
     for (r, e) in checked {
         let agent_edit = match (r.kind, r.file.as_deref()) {
             (ReportKind::Review | ReportKind::Read, Some(file)) => {
-                review::take_agent_edit(db, &hasher, file, now)?
+                let edit = review::agent_edit(db, &hasher, file, now)?;
+                edit.is_some_and(|edit| reviewed.insert(edit))
             }
             _ => false,
         };
@@ -278,9 +280,6 @@ pub fn record(db: &Db, reports: &[EditorReport], now: DateTime<Utc>) -> Result<u
     for e in events.iter_mut().filter(|e| e.project.is_none()) {
         e.project = recent.clone();
     }
-    for e in &events {
-        db.insert_event(e)?;
-    }
     // One look per file, however many reports it's in.
     let typed_in: BTreeSet<&str> = event_reports
         .iter()
@@ -290,14 +289,21 @@ pub fn record(db: &Db, reports: &[EditorReport], now: DateTime<Utc>) -> Result<u
     for file in typed_in {
         note_repo(db, file)?;
     }
-    for (p, (ts, hashes)) in &typed {
-        if let Some(p) = p.as_ref().or(recent.as_ref()) {
-            if !hashes.is_empty() {
-                db.add_typed_lines(p, hashes, *ts)?;
-            }
+    let accepted = events.len() + typed.len();
+    let typed: Vec<_> = typed
+        .into_iter()
+        .filter(|(_, (_, hashes))| !hashes.is_empty())
+        .filter_map(|(p, (ts, hashes))| Some((p.or_else(|| recent.clone())?, ts, hashes)))
+        .collect();
+    db.insert_editor_reports(&events, &typed)?;
+    // Only now, or a batch sent again would find the agent's edits reviewed. And whatever comes
+    // of it, since it is stored: an error would have it sent again.
+    for edit in &reviewed {
+        if let Err(e) = review::reviewed(db, edit) {
+            tracing::warn!("forgetting a reviewed edit: {e:#}");
         }
     }
-    Ok(events.len() + typed.len())
+    Ok(accepted)
 }
 
 #[cfg(test)]
@@ -437,6 +443,42 @@ mod tests {
         assert_eq!(read(), 0);
         assert_eq!(reviews(), 2);
         assert!(event(json!({"kind": "read"})).is_err());
+    }
+
+    #[test]
+    fn a_batch_that_failed_can_be_sent_again() {
+        let dir = std::env::temp_dir().join(format!("hs-editor-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("t.db");
+        let db = Db::open(&path).unwrap();
+        let now = Utc::now();
+        let file = dir.join("a.rs").to_string_lossy().into_owned();
+        review::note_agent_edit(&db, &db.hasher().unwrap(), &file, None, now).unwrap();
+        let send = || {
+            let batch = [
+                report(json!({"kind": "edit", "file": file, "typed_chars": 30})),
+                report(json!({"kind": "read", "file": file})),
+                // The same file twice is one review.
+                report(json!({"kind": "read", "file": file})),
+                report(json!({"kind": "lines", "file": file, "lines": ["let by_hand = 42;"]})),
+            ];
+            record(&db, &batch, now).ok()
+        };
+        // The last thing to be stored can't be.
+        let other = rusqlite::Connection::open(&path).unwrap();
+        other
+            .execute_batch(
+                "CREATE TRIGGER full BEFORE INSERT ON typed_lines
+                 BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+            )
+            .unwrap();
+        assert_eq!(send(), None);
+        assert_eq!(db.event_count().unwrap(), 0);
+        other.execute_batch("DROP TRIGGER full").unwrap();
+        assert_eq!(send(), Some(3));
+        assert_eq!(db.event_count().unwrap(), 2);
+        drop((other, db));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
