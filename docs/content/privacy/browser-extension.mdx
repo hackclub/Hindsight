@@ -1,0 +1,34 @@
+---
+title: Browser extension
+description: The privacy policy of the Hindsight browser extension. What it sees, where that goes and what is kept.
+sidebar:
+  order: 7
+---
+
+This is the privacy policy of the Hindsight [browser extension](/tools/browser).
+
+## What it sees
+
+The extension gets the address of a page only if the page is on `localhost`, a name ending in `.localhost`, or `127.0.0.1`. For every other page it knows that one is open, and not which. It doesn't read what's on any page, and it has no access to your browsing history.
+
+## Where it goes
+
+While one of your local pages is in front, the extension tells the Hindsight app on the same computer the page's port and path, like `5173` and `/about`. Anything after a `?` or `#` is dropped first. If no such page is in front, it says only that. The app answers with the name of the project the time counts for, which the extension shows when you click it.
+
+The extension talks to nothing else, and it stores nothing itself.
+
+## What the app keeps
+
+The app keeps the port and path in memory for up to 90 seconds. If you test the page, it records the time, how many seconds you used it, the project's name, and a [keyed hash](/privacy/what-is-uploaded#how-hashing-works) of the port and path. The key never leaves your computer.
+
+If you're signed in to Hindsight, those records are uploaded with the rest of your time. [What is uploaded](/privacy/what-is-uploaded) and [who can see your data](/privacy/who-can-see) cover that. The port and path themselves are never uploaded.
+
+## What it's used for
+
+Only to count the time you spend testing your own site. It isn't sold, used for ads, or used to judge whether you can borrow money.
+
+The use of information received from Google APIs will adhere to the [Chrome Web Store User Data Policy](https://developer.chrome.com/docs/webstore/program-policies/user-data-faq), including the Limited Use requirements.
+
+## Stopping it
+
+Remove the extension on your browser's extensions page and it's gone. For what's already on your account, see [your account](/privacy/your-account). Questions go to [GitHub](https://github.com/hackclub/Hindsight/issues).

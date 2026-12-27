@@ -11,5 +11,6 @@ export default defineMeta({
     "who-can-see",
     "reviews",
     "your-account",
+    "browser-extension",
   ],
 });
