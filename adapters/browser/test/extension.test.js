@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 import { localPage } from '../src/page.js';
@@ -41,13 +41,17 @@ test("the daemon knows this extension by the id its key gives it", () => {
 
 test('the popup says whether testing the page counts', () => {
   const page = { port: 5173, path: '/' };
-  assert.deepEqual(words({ state: 'ok', page, project: 'shop' }), { on: true, text: 'Testing shop' });
-  for (const status of [
+  const counts = { state: 'ok', page, project: 'shop' };
+  assert.deepEqual(words(counts), { mood: 'happy', text: 'Testing', project: 'shop' });
+  const others = [
     { state: 'off' },
     { state: 'refused' },
     { state: 'ok', page: null, project: null },
     { state: 'ok', page, project: null },
-  ]) {
-    assert.equal(words(status).on, false);
+  ];
+  for (const status of others) assert.equal(words(status).project, undefined);
+  for (const status of [counts, ...others]) {
+    const { mood } = words(status);
+    assert.ok(existsSync(new URL(`../byte/${mood}.png`, import.meta.url)), mood);
   }
 });

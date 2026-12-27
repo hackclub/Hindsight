@@ -36,4 +36,5 @@ notice it.
 
 The `key` in the manifest keeps the extension's id the same on every computer, and the daemon
 answers only that id. A copy from the Chrome Web Store gets another one, which has to be
-added to `EXTENSIONS` in [site.rs](../../crates/hindsight-daemon/src/site.rs).
+added to `EXTENSIONS` in [site.rs](../../crates/hindsight-daemon/src/site.rs). The store's package, pictures
+and texts come from [scripts/chrome-store](../../scripts/chrome-store/LISTING.md).

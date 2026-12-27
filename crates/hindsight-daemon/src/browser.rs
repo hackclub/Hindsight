@@ -27,6 +27,12 @@ macro_rules! files {
 /// What the browser loads: everything in `adapters/browser` but its tests and README.
 const FILES: &[(&str, &[u8])] = files![
     "manifest.json",
+    "byte/dumb.png",
+    "byte/happy.png",
+    "byte/nerd.png",
+    "byte/wave.png",
+    "fonts/GEIST-LICENSE.txt",
+    "fonts/geist-latin-wght-normal.woff2",
     "icons/32.png",
     "icons/128.png",
     "src/background.js",

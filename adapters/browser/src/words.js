@@ -1,8 +1,9 @@
-/** What the popup says, and whether testing this page counts. */
+/** What the popup says, which Byte says it (`byte/<mood>.png`), and the project testing this
+ *  page counts for, if it does. */
 export function words({ state, page, project }) {
-  if (state === 'off') return { on: false, text: "Hindsight isn't running" };
-  if (state !== 'ok') return { on: false, text: 'Update Hindsight to use this extension' };
-  if (!page) return { on: false, text: "This page isn't on your computer" };
-  if (!project) return { on: false, text: 'Work on a project first, then test it here' };
-  return { on: true, text: `Testing ${project}` };
+  if (state === 'off') return { mood: 'dumb', text: "Hindsight isn't running" };
+  if (state !== 'ok') return { mood: 'nerd', text: 'Update Hindsight to use this extension' };
+  if (!page) return { mood: 'wave', text: "This page isn't on your computer" };
+  if (!project) return { mood: 'nerd', text: 'Work on a project first, then test it here' };
+  return { mood: 'happy', text: 'Testing', project };
 }

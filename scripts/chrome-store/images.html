@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Chrome Web Store pictures</title>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400..600&family=Shantell+Sans:wght@500..800&display=block" rel="stylesheet">
+<style>
+/* The landing page's look (website/index.html). images.mjs opens this once for each picture. */
+:root { --bg: #0e0e0f; --surface: #19191b; --raised: #232326; --line: #3a3a3e; --chalk: #f1f1f2; --muted: #a6a6ac; --lit: #5b84ff; }
+* { box-sizing: border-box; margin: 0; }
+html { color-scheme: dark; }
+body { position: relative; width: 100vw; height: 100vh; overflow: hidden; background: var(--bg); color: var(--chalk); font-family: "Geist", sans-serif; -webkit-font-smoothing: antialiased; }
+section { display: none; position: absolute; inset: 0; }
+h1 { position: absolute; left: 64px; font-size: 80px; font-weight: 500; line-height: 1; letter-spacing: -0.05em; }
+#dots { position: absolute; inset: 0; width: 100%; height: 100%; }
+.say { position: absolute; width: max-content; padding: 13px 20px 14px; background: var(--chalk); color: #111; font: 600 24px/1.3 "Shantell Sans"; border-radius: 22px 14px 20px 12px / 14px 20px 13px 22px; }
+.say::after { content: ""; position: absolute; top: calc(100% - 1px); left: 50%; width: 20px; height: 14px; margin-left: -10px; background: var(--chalk); clip-path: polygon(0 0, 100% 0, 30% 100%); }
+.say--right::after { top: 50%; left: calc(100% - 1px); width: 14px; height: 20px; margin: -10px 0 0; clip-path: polygon(0 0, 100% 60%, 0 100%); }
+
+.win { position: absolute; border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
+.bar { display: flex; align-items: center; gap: 14px; height: 68px; padding: 0 16px; background: var(--raised); }
+.bar svg { flex: none; width: 24px; fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.bar p { flex: 1; height: 44px; padding: 0 20px; border-radius: 22px; background: var(--bg); font-size: 22px; line-height: 43px; letter-spacing: -0.01em; }
+.bar p span { color: var(--muted); }
+.bar img { width: 32px; height: 32px; }
+.pop { position: absolute; z-index: 1; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: #0f0f0f; box-shadow: 0 16px 40px rgb(0 0 0 / .65); }
+.pop iframe { display: block; border: 0; transform-origin: 0 0; }
+
+.marks { position: absolute; left: 64px; right: 64px; top: 716px; font-size: 22px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.marks span { position: absolute; }
+.name { position: absolute; z-index: 1; font-weight: 500; line-height: 1; letter-spacing: -0.05em; }
+</style>
+
+<section id="screenshot-1">
+  <h1 style="top: 56px">Testing your own<br>site counts too</h1>
+  <div class="win" style="left: 64px; right: 64px; top: 272px; bottom: -20px" data-url="/"></div>
+  <div class="pop" style="right: 88px; top: 350px" data-status='{"state":"ok","page":{"port":5173,"path":"/"},"project":"byte-sprites"}'></div>
+</section>
+
+<section id="screenshot-2">
+  <h1 style="top: 56px">It only sees<br>localhost</h1>
+  <div class="win" style="left: 64px; width: 568px; top: 272px; bottom: -20px" data-url="/"></div>
+  <div class="win" style="right: 64px; width: 568px; top: 272px; bottom: -20px" data-url=""></div>
+  <div class="pop" style="right: 664px; top: 350px" data-status='{"state":"ok","page":{"port":5173,"path":"/"},"project":"byte-sprites"}'></div>
+  <div class="pop" style="right: 80px; top: 350px" data-status='{"state":"ok","page":null,"project":null}'></div>
+  <p class="say say--right" style="right: 336px; top: 112px">None of my business</p>
+</section>
+
+<section id="screenshot-3">
+  <h1 style="top: 56px">Back to the code,<br>and your test counts</h1>
+  <p class="say" style="left: 508px; top: 262px">Two minutes of testing. Got it</p>
+  <div class="marks"><span style="left: 0">Your agent builds</span><span style="left: 20%">You test</span><span style="left: 60%">You write the next prompt</span></div>
+</section>
+
+<section id="promo-small"><p class="name" style="left: 120px; top: 104px; font-size: 73px">Hindsight</p></section>
+<section id="promo-marquee"><p class="name" style="left: 384px; top: 169px; font-size: 222px">Hindsight</p></section>
+
+<canvas id="dots"></canvas>
+
+<script type="module">
+import { BAYER, INKS, SH, SIZES, SW, dot, drawBins, faceFor, facesRead, newBins, shade } from '/byte.js';
+
+const name = location.search.slice(1), section = document.getElementById(name);
+section.style.display = 'block';
+
+const ICON = (d) => `<svg viewBox="0 0 24 24"><path d="${d}"/></svg>`;
+for (const win of section.querySelectorAll('.win')) {
+  const url = win.dataset.url ? `<p>localhost:5173</p>` : `<p></p>`;
+  win.innerHTML = `<div class="bar">${ICON('M19 12H5m6-6-6 6 6 6')}${ICON('M20 11a8 8 0 1 0-2 6.3M20 5v6h-6')}${url}<img src="/adapters/browser/icons/128.png" alt=""></div>`;
+}
+// the extension's own popup, larger
+await Promise.all([...section.querySelectorAll('.pop')].map(async (pop) => {
+  const zoom = name === 'screenshot-1' ? 2 : 1.45, frame = document.createElement('iframe');
+  frame.width = 400; frame.height = 60;
+  frame.src = `/adapters/browser/src/popup.html?status=${encodeURIComponent(pop.dataset.status)}`;
+  pop.append(frame); await new Promise((done) => { frame.onload = done; });
+  while (/Checking/.test(frame.contentDocument.body.textContent)) await new Promise((r) => setTimeout(r, 20));
+  await frame.contentDocument.getElementById('byte').decode();
+  const { width, height } = frame.contentDocument.body.getBoundingClientRect();
+  frame.width = Math.ceil(width); frame.height = Math.ceil(height); frame.style.transform = `scale(${zoom})`;
+  pop.style.width = `${Math.ceil(width) * zoom + 2}px`; pop.style.height = `${Math.ceil(height) * zoom + 2}px`;
+}));
+await Promise.all([facesRead, document.fonts.load('800 100px "Shantell Sans"'), document.fonts.load('500 80px Geist')]);
+
+const canvas = document.getElementById('dots'), W = innerWidth, H = innerHeight, d = devicePixelRatio, ctx = canvas.getContext('2d');
+canvas.width = W * d; canvas.height = H * d; ctx.scale(d, d); ctx.lineCap = 'round';
+const rand = (i) => { const s = Math.sin(i * 127.1 + 11.7) * 43758.5453; return s - Math.floor(s); };
+
+/** Byte, with the middle of his feet at x, y. `turn`: where he looks, -1 to 1. `tilt`: how far he leans, in degrees.
+    `light`: how bright his lamp is. */
+function cat(mood, x, y, s, cell, turn = [0, 0], tilt = 0, light = 1) {
+  const f = faceFor(mood), bins = newBins(), ax = x - 135 * s, ay = y - 222 * s, sin = Math.sin(tilt * Math.PI / 180), cos = Math.cos(tilt * Math.PI / 180);
+  const look = { x: turn[0], y: turn[1], open: 1, breathe: 0, lx: 85, ly: -10, dim: light };
+  // the dots stay on their grid and only the drawing under them leans, with room around it for that
+  for (let q = -8; q * cell < SH * s + 8 * cell; q++) for (let i = -8; i * cell < SW * s + 8 * cell; i++) {
+    const X = (i + .5) * cell / s - 135, Y = (q + .5) * cell / s - 222;
+    shade(f, X * cos + Y * sin + 135, Y * cos - X * sin + 222, BAYER[(q & 7) * 8 + (i & 7)], look);
+    if (dot.v > .06) bins[dot.ink * SIZES + Math.min(SIZES - 1, Math.floor(Math.min(1, dot.v) * SIZES))].push(ax + (i + .5) * cell, ay + (q + .5) * cell);
+  }
+  drawBins(ctx, bins, cell);
+}
+
+/** Words in the marker, in dots, like the landing page's clock. */
+function lettering(text, x, y, px, cell) {
+  const m = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  m.canvas.width = Math.ceil(W / cell); m.canvas.height = Math.ceil(H / cell); m.scale(1 / cell, 1 / cell);
+  m.font = `800 ${px}px "Shantell Sans"`; m.fillText(text, x, y);
+  const { data } = m.getImageData(0, 0, m.canvas.width, m.canvas.height), bins = newBins();
+  for (let k = 0; k < data.length / 4; k++) {
+    const c = data[k * 4 + 3] / 255; if (c < .35) continue;
+    const i = k % m.canvas.width, q = Math.floor(k / m.canvas.width), ink = rand(k) > .93 ? 1 : 2;
+    bins[ink * SIZES + Math.min(SIZES - 1, Math.floor((.62 + .3 * BAYER[(q & 7) * 8 + (i & 7)]) * c * SIZES))].push((i + .5) * cell, (q + .5) * cell);
+  }
+  drawBins(ctx, bins, cell);
+}
+
+/** A field of dots, all full or sparse and grey: time or pages nobody saw. */
+function field(x, y, w, h, cell, color, size, keep = 1) {
+  ctx.fillStyle = color; ctx.beginPath();
+  for (let q = 0; (q + 1) * cell <= h + .1; q++) for (let i = 0; (i + 1) * cell <= w + .1; i++) {
+    if (rand(q * 997 + i) > keep) continue;
+    const X = x + (i + .5) * cell, Y = y + (q + .5) * cell; ctx.moveTo(X + size, Y); ctx.arc(X, Y, size, 0, 7);
+  }
+  ctx.fill();
+}
+
+/** The landing page's blue along the bottom, coming apart into dots on its way up. */
+function blue(top, deep, cell) {
+  ctx.fillStyle = '#1a4be0'; ctx.beginPath();
+  for (let q = 0; q * cell < H; q++) for (let i = 0; i * cell < W; i++) {
+    const X = (i + .5) * cell, Y = (q + .5) * cell, edge = top - deep * .35 * Math.sin(X / W * 5.2 + .9);
+    const k = (Y - edge) / deep + (BAYER[(q & 7) * 8 + (i & 7)] - .5) * .3; if (k < .06) continue;
+    const size = Math.min(.74, k * .74) * cell; ctx.moveTo(X + size, Y); ctx.arc(X, Y, size, 0, 7);
+  }
+  ctx.fill();
+}
+
+switch (name) {
+  case 'screenshot-1': {
+    lettering('localhost', 100, 772, 196, 6.4);
+    break;
+  }
+  case 'screenshot-2': {
+    lettering('localhost', 100, 720, 92, 3.6);
+    field(648, 340, 568, 460, 14, '#6c6c73', 2.6, .5);
+    field(760, 294, 330, 28, 9.3, '#6c6c73', 2.2, .7);
+    cat('agent', 1086, 271, .96, 3.7, [-.5, 0]);
+    break;
+  }
+  case 'screenshot-3': {
+    const cell = 14.4, top = 580, five = 1152 / 5, part = (from, to, color) => field(64 + from * five, top, (to - from) * five, 116, cell, color, 5.9);
+    part(0, 1, '#5b84ff'); part(1, 3, '#a3bdfc'); part(3, 5, '#f1f1f2');
+    cat('happy', 698, 578, 1.04, 3.9, [-.3, 0]);
+    break;
+  }
+  case 'promo-small': blue(218, 66, 5); cat('wave', 73, 177, .39, 1.7, [.3, 0], -6.5, 1.6); break;
+  case 'promo-marquee': blue(450, 130, 9); cat('wave', 250, 381, 1.02, 3.7, [.3, 0], -6.5, 1.3); break;
+}
+</script>
+</html>
