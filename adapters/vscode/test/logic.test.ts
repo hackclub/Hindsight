@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import * as fs from 'node:fs';
+import * as http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { TestContext, test } from 'node:test';
 
-import { defaultDataDir, resolvePort } from '../src/daemon';
+import { Daemon, daemonSettings, defaultDataDir, resolvePort } from '../src/daemon';
 import { LocalPages, PreviewWatch, REPEAT_MS, isPreview } from '../src/preview';
-import { EditBatch, REVIEW_DWELL_MS, ReviewTracker, formatEffort } from '../src/reports';
+import { EditBatch, REVIEW_DWELL_MS, Report, ReviewTracker, formatEffort } from '../src/reports';
 import { KeystrokeCounter, LineTracker, REPEAT_ALLOWED, isDeletion, isKeystroke } from '../src/typing';
 
 const ins = (text: string, rangeLength = 0) => [{ text, rangeLength }];
@@ -160,7 +165,6 @@ test('a project with nothing today is an empty ring', () => {
 });
 
 test('the current project is named like the daemon names it', () => {
-  const path = require('node:path') as typeof import('node:path');
   const root = path.resolve('/work/hindsight');
   const exists = (p: string) => p === path.join(root, '.git');
   assert.equal(repoName(path.join(root, 'crates', 'core', 'src'), exists), 'hindsight');
@@ -170,6 +174,134 @@ test('the current project is named like the daemon names it', () => {
   assert.equal(currentProject(path.resolve('/notes/a.md'), { path: path.resolve('/notes'), name: 'notes' }, exists), 'notes');
   assert.equal(currentProject(undefined, { name: 'remote-folder' }, exists), 'remote-folder');
   assert.equal(currentProject(undefined, undefined, exists), undefined);
+});
+
+/** A temp folder for one test, deleted after it. */
+function tempDir(t: TestContext): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hindsight-vscode-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+/** Make `wt` a linked worktree of the repository whose git folder is `common`, laid out the
+ *  way `git worktree add` does it. */
+function linkWorktree(common: string, wt: string, name: string, relative = false): void {
+  const admin = path.join(common, 'worktrees', name);
+  fs.mkdirSync(admin, { recursive: true });
+  fs.writeFileSync(path.join(admin, 'commondir'), '../..\n');
+  fs.mkdirSync(path.join(wt, 'src'), { recursive: true });
+  const target = (relative ? path.relative(wt, admin) : admin).replace(/\\/g, '/');
+  fs.writeFileSync(path.join(wt, '.git'), `gitdir: ${target}\n`);
+}
+
+test('a worktree is its main repo, whatever it is called', (t) => {
+  const dir = tempDir(t);
+  const main = path.join(dir, 'proj');
+  fs.mkdirSync(path.join(main, '.git'), { recursive: true });
+  const beside = path.join(dir, 'zealous-otter-1f3a');
+  linkWorktree(path.join(main, '.git'), beside, 'zealous-otter-1f3a');
+  const inside = path.join(main, '.claude', 'worktrees', 'bold-fox');
+  linkWorktree(path.join(main, '.git'), inside, 'bold-fox', true);
+  for (const d of [main, beside, path.join(beside, 'src'), inside, path.join(inside, 'src')]) {
+    assert.equal(repoName(d), 'proj', d);
+  }
+  assert.equal(currentProject(path.join(beside, 'src', 'a.rs'), { path: beside, name: 'zealous-otter-1f3a' }), 'proj');
+});
+
+test('a worktree of a bare repo is named after it', (t) => {
+  const dir = tempDir(t);
+  linkWorktree(path.join(dir, 'proj.git'), path.join(dir, 'feature-x'), 'feature-x');
+  assert.equal(repoName(path.join(dir, 'feature-x')), 'proj');
+  linkWorktree(path.join(dir, 'shared'), path.join(dir, 'other'), 'other');
+  assert.equal(repoName(path.join(dir, 'other')), 'shared');
+});
+
+test('a submodule, and a worktree whose repo is gone, keep their own name', (t) => {
+  const dir = tempDir(t);
+  const sub = path.join(dir, 'super', 'libs', 'engine');
+  fs.mkdirSync(path.join(dir, 'super', '.git', 'modules', 'engine'), { recursive: true });
+  fs.mkdirSync(sub, { recursive: true });
+  fs.writeFileSync(path.join(sub, '.git'), 'gitdir: ../../.git/modules/engine\n');
+  assert.equal(repoName(sub), 'engine');
+  const lost = path.join(dir, 'lost');
+  fs.mkdirSync(lost);
+  fs.writeFileSync(path.join(lost, '.git'), 'gitdir: ../deleted/.git/worktrees/lost\n');
+  assert.equal(repoName(lost), 'lost');
+  fs.writeFileSync(path.join(lost, '.git'), 'not a pointer');
+  assert.equal(repoName(lost), 'lost');
+});
+
+test("a folder's settings can't choose the daemon", () => {
+  const config = (values: Record<string, object>) => ({
+    inspect: <T>(key: string) => values[key] as { globalValue?: T } | undefined,
+  });
+  const theirs = { workspaceValue: 'x', workspaceFolderValue: 'x' };
+  assert.deepEqual(daemonSettings(config({ dataDir: theirs, port: theirs })), { dataDir: '', port: 0 });
+  assert.deepEqual(
+    daemonSettings(config({ dataDir: { ...theirs, globalValue: ' /mine ' }, port: { ...theirs, globalValue: 6000 } })),
+    { dataDir: '/mine', port: 6000 },
+  );
+  assert.deepEqual(daemonSettings(config({})), { dataDir: '', port: 0 });
+  const { properties } = require('../../package.json').contributes.configuration;
+  assert.equal(properties['hindsight.dataDir'].scope, 'application');
+  assert.equal(properties['hindsight.port'].scope, 'application');
+});
+
+/** A stand-in daemon answering `status()` to every request, and what it was sent. */
+async function fakeDaemon(t: TestContext, status: () => number) {
+  const batches: Report[][] = [];
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => (body += c));
+    req.on('end', () => {
+      batches.push(JSON.parse(body));
+      res.writeHead(status()).end('{}');
+    });
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const dataDir = tempDir(t);
+  fs.writeFileSync(path.join(dataDir, 'local-token'), 'secret');
+  const port = (server.address() as AddressInfo).port;
+  return { daemon: new Daemon({ dataDir, port }, () => {}), batches };
+}
+
+const edit = (typed: number): Report => ({ kind: 'edit', ts: Date.now(), typed_chars: typed });
+const typedIn = (batch: Report[]) => batch.map((r) => r.typed_chars);
+
+test('reports the daemon failed to store are sent again; refused ones are not', async (t) => {
+  let status = 500;
+  const { daemon, batches } = await fakeDaemon(t, () => status);
+  await daemon.send([edit(1)]);
+  assert.equal(batches.length, 1, 'not again at once');
+  assert.equal(daemon.queued, 1);
+  status = 200;
+  await daemon.send([edit(2)]);
+  assert.deepEqual(typedIn(batches[1]), [1, 2]);
+  assert.equal(daemon.queued, 0);
+  status = 400;
+  await daemon.send([edit(3)]);
+  assert.equal(daemon.queued, 0);
+});
+
+test('reports the daemon keeps failing on are dropped in the end', async (t) => {
+  let status = 500;
+  const { daemon, batches } = await fakeDaemon(t, () => status);
+  await daemon.send([edit(1)]);
+  while (daemon.queued > 0) {
+    assert.ok(batches.length < 100, 'never gave up');
+    await daemon.send([]);
+  }
+  assert.equal(batches.length, 20);
+  // The next ones get as many tries.
+  await daemon.send([edit(2)]);
+  assert.equal(daemon.queued, 1);
+  status = 200;
+  await daemon.send([]);
+  assert.equal(daemon.queued, 0);
 });
 
 // ---- typed lines: the same cases as `LineTracker` in the daemon's typing.rs ---------------

@@ -15,12 +15,26 @@ const MAX_REPORT_AGE_MS = 9 * 60_000;
 const OUTBOX_MAX = 500;
 /** Most reports the daemon takes in one request. */
 const BATCH_MAX = 200;
+/** Times in a row the daemon may fail on a batch (5xx) before it's dropped: one it can never
+ *  store mustn't hold up everything after it. */
+const MAX_FAILURES = 20;
 
 export interface DaemonSettings {
   /** Empty: `HINDSIGHT_DATA_DIR`, or the daemon's default. */
   dataDir: string;
   /** 0: `HINDSIGHT_PORT`, or 5292. */
   port: number;
+}
+
+/** The daemon settings you made yourself. A folder's `.vscode/settings.json` is ignored:
+ *  opening someone's repo mustn't decide where the token is read from or sent to. */
+export function daemonSettings(config: {
+  inspect<T>(key: string): { globalValue?: T } | undefined;
+}): DaemonSettings {
+  return {
+    dataDir: (config.inspect<string>('dataDir')?.globalValue ?? '').trim(),
+    port: config.inspect<number>('port')?.globalValue ?? 0,
+  };
 }
 
 /** Where the daemon keeps `local-token`: the same place the `directories` crate puts
@@ -62,6 +76,8 @@ export class Daemon {
   private token: string | undefined;
   private outbox: Report[] = [];
   private sending = false;
+  /** Times in a row the daemon failed (5xx) on the reports at the front of the outbox. */
+  private failures = 0;
   /** The daemon doesn't know `lines` reports. */
   private linesRefused = false;
   /** The daemon doesn't know `read` reports. */
@@ -189,9 +205,15 @@ export class Daemon {
           this.log('the daemon is too old to tell typed lines apart; update it');
           continue;
         }
+        if (res.status >= 500 && ++this.failures < MAX_FAILURES) {
+          this.log(`daemon failed on ${batch.length} report(s), trying again later: ${res.status} ${refusal}`);
+          break; // Its trouble, not the reports': keep them for the next try.
+        }
+        this.failures = 0;
         this.outbox.splice(0, batch.length);
         if (!res.ok) {
-          // Refused: retrying wouldn't help, and would hold up everything after it.
+          // Refused, or failed too often: retrying wouldn't help, and would hold up
+          // everything after it.
           this.log(`daemon refused ${batch.length} report(s): ${res.status} ${refusal}`);
         }
       }
