@@ -13,9 +13,25 @@ There's no button yet to export or delete your whole account, and nothing in the
 
 ## Sign out this computer
 
-In the app, open Settings, then Profile, press **Sign out** and confirm. The daemon uploads what's waiting (it waits up to 15 seconds), asks the server to end this computer's key (up to 10 seconds), and forgets the key. Your history stays on the computer. If some events couldn't upload, they go up after your next sign in.
+In the app, open Settings, then Profile, press **Sign out** and confirm. The daemon uploads what's waiting (it waits up to 15 seconds), asks the server to end this computer's key (up to 10 seconds), and forgets the key. Your history stays on the computer. If some events couldn't upload, they go up when you sign in again.
 
 Your hours stay on your account. Nothing more is uploaded from this computer until you sign in again.
+
+<a id="someone-else-signs-in"></a>
+
+## When someone else signs in on this computer
+
+Your history never goes to their account. The first time the daemon reaches the server after a different account signs in, and before it uploads anything, it moves everything you recorded to `previous/<your user id>-<time>` in the data folder. That holds `hindsight.db`, with your events, notes, day summaries and settings, and your snapshot pictures. If the move fails, nothing is uploaded and the daemon tries again a minute later.
+
+They start from nothing. What you uploaded before stays on your account.
+
+Hindsight doesn't read that folder again. If you sign back in later, your hours are on your account, but events that never uploaded stay in the folder, so let **Sign out** finish its last upload before you hand the computer over. Delete the folder whenever you like. Anyone who uses the same login on the computer can open it.
+
+Signing in again with the same account moves nothing: your history stays, and what's missing goes up.
+
+:::note
+Hindsight learns whose history a computer holds the first time it syncs with an account. If you signed out before your version could do this, it takes what's there to belong to whoever signs in next.
+:::
 
 ## Sign out another computer
 

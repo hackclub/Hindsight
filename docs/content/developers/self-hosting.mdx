@@ -5,7 +5,7 @@ sidebar:
   order: 3
 ---
 
-The server ships as a container image. Every push to `main` that touches the server's code builds it and publishes it to `ghcr.io/mixidthesilly/hindsight-server`, tagged `latest` and with the commit hash.
+The server ships as a container image. Every push to `main` that touches the server's code builds it and publishes it to `ghcr.io/hackclub/hindsight-server`, tagged `latest` and with the commit hash.
 
 You need Docker, a domain with an HTTPS reverse proxy in front of the server, and a Hack Club Auth app so people can sign in.
 
@@ -15,7 +15,7 @@ You need Docker, a domain with an HTTPS reverse proxy in front of the server, an
 
 - `postgres`: `postgres:17-alpine`, with its data in a `pgdata` volume. Published on `127.0.0.1:5432` only.
 - `server`: the image above. Published on `127.0.0.1:8080` only, so nothing reaches it without your proxy.
-- `backup`: a `pg_dump` every 24 hours, gzipped into a `backups` volume. It keeps the last 14.
+- `backup`: a `pg_dump` every 24 hours, gzipped into a `backups` volume. It keeps the last 14, and removes none when a dump fails.
 
 Put your settings in a `.env` file next to it:
 
@@ -38,7 +38,7 @@ The compose file also reads these, all optional:
 
 | Variable | Default | What it does |
 |---|---|---|
-| `HINDSIGHT_IMAGE` | `ghcr.io/mixidthesilly/hindsight-server:latest` | Use another image or tag. |
+| `HINDSIGHT_IMAGE` | `ghcr.io/hackclub/hindsight-server:latest` | Use another image or tag. |
 | `HINDSIGHT_PORT` | `8080` | The port published on `127.0.0.1`. |
 | `HCA_BASE_URL` | `https://auth.hackclub.com` | Another Hack Club Auth server. |
 | `RUST_LOG` | `hindsight_server=info,tower_http=info` | Log filter. |

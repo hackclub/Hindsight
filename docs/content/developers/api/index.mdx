@@ -105,7 +105,7 @@ When something goes wrong, you get a status code and a short message saying why:
 | `401` | The key or token is missing, expired or revoked. |
 | `403` | The key works, but it needs another scope for this endpoint. |
 | `404` | The user, key or claim couldn't be found. |
-| `409` | It already exists, like a second claim with the same `external_ref`. |
+| `409` | It already exists, like your second claim for the same person with the same `external_ref`. |
 | `429` | Slow down a little. See below. |
 
 The OAuth endpoints use OAuth's own error format. [See OAuth errors](/developers/api/oauth#errors).

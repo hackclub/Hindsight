@@ -21,7 +21,7 @@ Hindsight uploads once a minute. Click **Sync now** in Settings > Setup. The row
 | `this computer's history doesn't match what the server holds` | See below. |
 | `the server didn't accept the upload; it retries every minute` | Look in `daemon.log` for the line that starts `sync failed (will retry)`. It has the server's own message. |
 
-The same facts, from a terminal: `hindsight-daemon status` shows `last sync:` and how many events are `not yet sealed`. You can run `hindsight-daemon sync` to upload right now. It prints `uploaded N batches (M events); the server now holds batch #K`.
+The same facts, from a terminal: `hindsight-daemon status` shows `last sync:` and how many events are `not yet uploaded`. You can run `hindsight-daemon sync` to upload right now. It prints `uploaded N batches (M events); the server now holds batch #K`.
 
 Everything the tracker records waits in `hindsight.db` until it's uploaded, so a long offline stretch isn't lost. It uploads when you're back.
 

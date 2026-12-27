@@ -23,7 +23,7 @@ services:
       retries: 20
 
   server:
-    image: ${HINDSIGHT_IMAGE:-ghcr.io/mixidthesilly/hindsight-server:latest}
+    image: ${HINDSIGHT_IMAGE:-ghcr.io/hackclub/hindsight-server:latest}
     restart: unless-stopped
     depends_on:
       postgres:
@@ -56,7 +56,8 @@ services:
     #   proxy:
     #     aliases: [hindsight]
 
-  # A pg_dump every day, the last 14 kept in the `backups` volume.
+  # A pg_dump every day, the last 14 kept in the `backups` volume. A failed one removes
+  # nothing: the backups there may be the only good ones left.
   backup:
     image: postgres:17-alpine
     restart: unless-stopped
@@ -71,14 +72,16 @@ services:
       - sh
       - -c
       - |
+        # Otherwise a failed pg_dump goes unnoticed: the pipe's result is gzip's.
+        set -o pipefail
         while true; do
           f=/backups/hindsight-$$(date +%Y%m%d-%H%M%S).sql.gz
           if pg_dump -h postgres -U hindsight hindsight | gzip > "$$f.tmp"; then
-            mv "$$f.tmp" "$$f" && echo "backup: wrote $$f"
+            mv "$$f.tmp" "$$f" && echo "backup: wrote $$f" &&
+              ls -1t /backups/hindsight-*.sql.gz | tail -n +15 | xargs -r rm -f
           else
             rm -f "$$f.tmp"; echo "backup: pg_dump failed" >&2
           fi
-          ls -1t /backups/hindsight-*.sql.gz | tail -n +15 | xargs -r rm -f
           sleep 86400
         done
 

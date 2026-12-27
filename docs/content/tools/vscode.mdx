@@ -80,15 +80,17 @@ token, or nothing is answering at the address. Clicking it reconnects.
 The command palette has two commands: **Hindsight: Show Log** opens the Hindsight output channel, and **Hindsight:
 Reconnect to the Daemon** re-reads the token and tries again.
 
-You'll only need `dataDir` or `port` if you moved the daemon. The extension reads `local-token` from the data folder to
+You'll only need `dataDir` or `port` if you moved the daemon. Set them in your user settings: a project's
+`.vscode/settings.json` can't change them. The extension reads `local-token` from the data folder to
 authenticate with the daemon.
 
 ## Things to know
 
-- **The extension runs in the UI side.** It works in untrusted workspaces and with remote files (`vscode-remote`), and
-  reports the remote path.
-- **If the daemon is off,** reports queue in memory, up to 500. Reports older than 9 minutes are dropped, because the
-  daemon won't take them.
+- **The extension runs in the UI side.** It works with remote files (`vscode-remote`), and reports the remote path.
+- **Untrusted folders.** Until you trust the folder you opened, reports leave out which file you're in, and reading a
+  file isn't reported. Your typing and diff reviews still count, for a project named after the folder.
+- **If the daemon is off,** or can't store a report just then, reports queue in memory, up to 500. Reports older than
+  9 minutes are dropped, because the daemon won't take them.
 - **Commits.** A commit records how many of its added lines you typed and how many you didn't. Without the extension
   (or the Zed one) in the editor you wrote them in, none of them count as typed by you.
 
