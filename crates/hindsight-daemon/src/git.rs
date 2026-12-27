@@ -261,22 +261,30 @@ fn git(root: &Path) -> Command {
 /// installing Git LFS does. `None` when git can't tell the two apart (before 2.26) or can't read
 /// the config, and when a setting couldn't be passed back to git exactly.
 fn own_filters(root: &Path) -> Option<Vec<(String, String)>> {
+    // All of the config, and picked from here: asked for a pattern, git on macOS leaves out
+    // the names that aren't UTF-8.
     let out = git(root)
-        .args(["config", "--show-scope", "-z", "--get-regexp", "^filter\\."])
+        .args(["config", "--show-scope", "-z", "--list"])
         .output()
-        .ok()?;
-    match out.status.code() {
-        Some(0) => {}
-        Some(1) => return Some(Vec::new()), // there are none
-        _ => return None,
+        .ok()
+        .filter(|o| o.status.success())?;
+    let mut config = String::new();
+    let mut parts = out.stdout.split(|&b| b == 0);
+    while let (Some(scope), Some(entry)) = (parts.next(), parts.next()) {
+        if entry.starts_with(b"filter.") {
+            for part in [scope, entry] {
+                // Read loosely, a name that isn't UTF-8 would be replaced under another name.
+                config.push_str(std::str::from_utf8(part).ok()?);
+                config.push('\0');
+            }
+        }
     }
-    // Read loosely, a name that isn't UTF-8 would be replaced under another name.
-    let filters = without_repo_filters(std::str::from_utf8(&out.stdout).ok()?);
+    let filters = without_repo_filters(&config);
     // `-c` takes everything up to the first `=` for the key.
     (!filters.iter().any(|(key, _)| key.contains('='))).then_some(filters)
 }
 
-/// [`own_filters`] from git's answer: `<scope>` and `<key>\n<value>` by turns, each ended by a
+/// [`own_filters`] from git's list: `<scope>` and `<key>\n<value>` by turns, each ended by a
 /// NUL, the ones that win last.
 fn without_repo_filters(config: &str) -> Vec<(String, String)> {
     let mut yours: BTreeMap<&str, &str> = BTreeMap::new();
