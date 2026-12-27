@@ -6,15 +6,14 @@
     ago,
     getConnections,
     getDevices,
-    getStartAtLogin,
     openDownload,
     renameDevice,
     revokeDevice,
-    setStartAtLogin,
     syncNow,
     type Device
   } from '#lib/api.ts';
   import { live, refresh } from '#lib/live.svelte.ts';
+  import { loadStartup, startup, switchStartup } from '#lib/startup.svelte.ts';
   import { preview, reachable, sampleDevices, signedIn, wait } from './account.svelte';
   import { restart } from '#lib/setup/flow.svelte.ts';
   import BrowserInstall from '#lib/setup/BrowserInstall.svelte';
@@ -58,31 +57,6 @@
       syncNote = { text: String(e), error: true };
     } finally {
       syncing = false;
-    }
-  }
-
-  // ---- start at login ----
-  /** Null when this build can't start at login (a development build). */
-  let startAtLogin = $state<boolean | null>(null);
-  let startBusy = $state(false);
-  let startError = $state<string | null>(null);
-
-  async function toggleStart() {
-    if (startAtLogin === null) return;
-    const next = !startAtLogin;
-    if (preview) {
-      startAtLogin = next;
-      return;
-    }
-    startBusy = true;
-    startError = null;
-    try {
-      startAtLogin = await setStartAtLogin(next);
-      if (startAtLogin !== next) startError = 'Your system didn’t take the change.';
-    } catch (e) {
-      startError = String(e);
-    } finally {
-      startBusy = false;
     }
   }
 
@@ -193,12 +167,11 @@
   }
 
   onMount(() => {
+    void loadStartup();
     if (preview) {
       appVersion = '0.1.0';
-      startAtLogin = true;
     } else {
       getVersion().then((v) => (appVersion = v)).catch(() => {});
-      getStartAtLogin().then((on) => (startAtLogin = on)).catch(() => (startAtLogin = null));
       getConnections().then((list) => (browserAdded = list.some((c) => c.id === 'browser' && c.connected))).catch(() => {});
     }
   });
@@ -250,15 +223,15 @@
         </div>
       {/if}
 
-      {#if startAtLogin !== null}
+      {#if startup.on !== null}
         <div class="st-row">
           <span class="st-label" id="login-label">Start at login</span>
           <div class="st-control">
-            <button type="button" role="switch" class="st-switch" aria-checked={startAtLogin} aria-labelledby="login-label" disabled={startBusy} onclick={toggleStart}><span class="knob"></span></button>
+            <button type="button" role="switch" class="st-switch" aria-checked={startup.on} aria-labelledby="login-label" disabled={startup.busy} onclick={() => switchStartup(!startup.on)}><span class="knob"></span></button>
           </div>
         </div>
       {/if}
-      {#if startError}<p class="st-status st-status--error" role="alert">{startError}</p>{/if}
+      {#if startup.error}<p class="st-status st-status--error" role="alert">{startup.error}</p>{/if}
 
       <div class="st-row">
         <span class="st-label">Browser extension</span>

@@ -5,6 +5,8 @@
   import { dashboard, displayName, live, startPolling } from '#lib/live.svelte.ts';
   import { inTauri } from '#lib/api.ts';
   import { streaks } from '#lib/dashboard.ts';
+  import { loadStartup } from '#lib/startup.svelte.ts';
+  import StartupPrompt from '#lib/components/StartupPrompt.svelte';
   import StreakFlame, { flameLit } from '#lib/components/StreakFlame.svelte';
   import TitleBar from '#lib/components/TitleBar.svelte';
 
@@ -64,9 +66,12 @@
 
   onMount(() => {
     if (rounded) document.documentElement.classList.add('transparent-window');
+    void loadStartup();
     return startPolling();
   });
 </script>
+
+<svelte:window onfocus={() => void loadStartup()} />
 
 <div class="frame" class:framed class:rounded={rounded && !maximized}>
 {#if framed}
@@ -89,6 +94,8 @@
       {/each}
     </nav>
 
+    <div class="foot">
+    <StartupPrompt />
     <div class="profile">
       <span class="avatar" aria-hidden="true">
         {#if picture && !pictureFailed}
@@ -121,6 +128,7 @@
       <a class="icon-btn gear" href="/settings" aria-label="Settings" aria-current={onSettings ? 'page' : undefined}>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915" /><circle cx="12" cy="12" r="3" /></svg>
       </a>
+    </div>
     </div>
   </div>
   </aside>
@@ -185,6 +193,8 @@
     position: sticky;
     top: 0;
     height: calc(100vh - var(--titlebar-h));
+    overflow-y: auto; /* a short window */
+    scrollbar-width: none;
     padding: 28px 20px;
     display: flex;
     flex-direction: column;
@@ -251,8 +261,14 @@
     }
   }
 
-  .profile {
+  .foot {
     margin-top: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .profile {
     display: flex;
     align-items: center;
     gap: 10px;
@@ -404,6 +420,7 @@
     .side {
       position: static;
       height: auto;
+      overflow: visible;
       padding: 16px 16px 0;
       gap: 12px;
     }
@@ -434,7 +451,6 @@
       position: absolute;
       top: 12px;
       right: 16px;
-      margin: 0;
       padding: 4px;
       gap: 4px;
     }
