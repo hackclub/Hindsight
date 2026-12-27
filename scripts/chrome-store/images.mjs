@@ -69,7 +69,7 @@ mkdirSync(join(here, 'images'), { recursive: true });
 try {
   await Promise.all(names.map(async (name) => {
     await run(browser, [
-      '--headless', '--hide-scrollbars', '--force-device-scale-factor=1', '--virtual-time-budget=6000',
+      '--headless', '--hide-scrollbars', '--force-prefers-reduced-motion', '--force-device-scale-factor=1', '--virtual-time-budget=6000',
       `--window-size=${SIZES[name].join(',')}`,
       `--screenshot=${join(here, 'images', `${name}.png`)}`,
       `http://127.0.0.1:${server.address().port}/scripts/chrome-store/images.html?${name}`,

@@ -27,7 +27,8 @@ h1 { position: absolute; left: 64px; font-size: 80px; font-weight: 500; line-hei
 
 .marks { position: absolute; left: 64px; right: 64px; top: 716px; font-size: 22px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .marks span { position: absolute; }
-.name { position: absolute; display: flex; align-items: center; font-weight: 500; letter-spacing: -0.045em; }
+/* the promo tiles are the website's banner, cut to size */
+.banner { background: #121212 url(/website/share.png) no-repeat; }
 </style>
 
 <section id="screenshot-1">
@@ -51,9 +52,8 @@ h1 { position: absolute; left: 64px; font-size: 80px; font-weight: 500; line-hei
   <div class="marks"><span style="left: 0">Your agent builds</span><span style="left: 20%">You test</span><span style="left: 60%">You write the next prompt</span></div>
 </section>
 
-<section id="promo-small"><p class="name" style="left: 28px; top: 24px; font-size: 44px">Hindsight</p></section>
-
-<section id="promo-marquee"><h1 style="left: 72px; bottom: 64px">Testing your own<br>site counts too</h1></section>
+<section id="promo-small" class="banner" style="background-size: 541px; background-position: -53px -24px"></section>
+<section id="promo-marquee" class="banner" style="background-size: 1400px; background-position: 0 -190px"></section>
 
 <canvas id="dots"></canvas>
 
@@ -75,6 +75,7 @@ await Promise.all([...section.querySelectorAll('.pop')].map(async (pop) => {
   frame.src = `/adapters/browser/src/popup.html?status=${encodeURIComponent(pop.dataset.status)}`;
   pop.append(frame); await new Promise((done) => { frame.onload = done; });
   while (/Checking/.test(frame.contentDocument.body.textContent)) await new Promise((r) => setTimeout(r, 20));
+  await frame.contentDocument.getElementById('byte').decode();
   const { width, height } = frame.contentDocument.body.getBoundingClientRect();
   frame.width = Math.ceil(width); frame.height = Math.ceil(height); frame.style.transform = `scale(${zoom})`;
   pop.style.width = `${Math.ceil(width) * zoom + 2}px`; pop.style.height = `${Math.ceil(height) * zoom + 2}px`;
@@ -135,8 +136,6 @@ function field(x, y, w, h, cell, color, size, keep = 1) {
     part(0, 1, '#5b84ff'); part(1, 3, '#a3bdfc'); part(3, 5, '#f1f1f2');
     cat('happy', 698, 578, 1.04, 3.9, [-.3, 0]);
   },
-  'promo-small'() { cat('happy', 304, 262, .98, 3.7, [-.5, 0]); },
-  'promo-marquee'() { lettering('localhost', 72, 254, 158, 5.8); cat('happy', 1150, 512, 1.86, 5.8, [-.6, 0]); },
-})[name]();
+})[name]?.();
 </script>
 </html>
