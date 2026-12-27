@@ -438,6 +438,9 @@ pub fn resolve_recap(
     if end <= start {
         return Err("end must be after start");
     }
+    if !crate::timedata::sane_date(start.date_naive()) {
+        return Err("start is out of range");
+    }
     if end - start > MAX_RECAP_RANGE {
         return Err("range too large (max 7 days)");
     }

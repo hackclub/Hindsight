@@ -21,6 +21,9 @@ COPY . .
 COPY --from=docs /docs/dist website/docs
 # Build with the image's toolchain; the toolchain file only adds rustfmt and clippy.
 RUN rm -f rust-toolchain.toml
+# The workspace aborts on a panic, which suits the apps. Here it would end every request in flight
+# instead of the one that panicked.
+ENV CARGO_PROFILE_RELEASE_PANIC=unwind
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     cargo build --release --locked -p hindsight-server \

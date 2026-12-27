@@ -29,6 +29,14 @@ pub fn resolve_range(
     q: &StatsQuery,
     now: DateTime<Utc>,
 ) -> Result<(DateTime<Utc>, DateTime<Utc>, &'static str), &'static str> {
+    // Far outside these years a date can't be added to, let alone stored.
+    if [q.start_date, q.end_date]
+        .into_iter()
+        .flatten()
+        .any(|d| !crate::timedata::sane_date(d))
+    {
+        return Err("dates must be between 2000 and 2100");
+    }
     let day_start = |d: NaiveDate| d.and_hms_opt(0, 0, 0).unwrap_or_default().and_utc();
     let end = match q.end_date {
         Some(d) => day_start(d) + Duration::days(1),
@@ -195,6 +203,16 @@ mod tests {
             end_date: Some(d(2026, 1, 1)),
         };
         assert!(resolve_range(&q, now()).is_err());
+        // The first and last dates chrono holds: a day more or less doesn't exist.
+        for far in [NaiveDate::MAX, NaiveDate::MIN] {
+            for (start_date, end_date) in [(None, Some(far)), (Some(far), None)] {
+                let q = StatsQuery {
+                    start_date,
+                    end_date,
+                };
+                assert!(resolve_range(&q, now()).is_err(), "{q:?}");
+            }
+        }
     }
 
     #[test]

@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use axum::extract::{Query, State};
 use axum::Json;
-use chrono::{DateTime, Duration, TimeZone, Utc};
+use chrono::{DateTime, Datelike, Duration, TimeZone, Utc};
 use hindsight_core::api::{
     DaySummary, HistoryDay, HistoryProject, HistoryResponse, KeptDay, MAX_HISTORY_DAYS,
 };
@@ -32,6 +32,13 @@ fn ms(v: i64) -> Result<DateTime<Utc>, &'static str> {
     Utc.timestamp_millis_opt(v)
         .single()
         .ok_or("start and end must be unix milliseconds")
+        // Days are added to it later on, which the farthest dates don't allow.
+        .and_then(|t| {
+            (1970..=2100)
+                .contains(&t.year())
+                .then_some(t)
+                .ok_or("start and end must be between 1970 and 2100")
+        })
 }
 
 /// Check the span and the shape of the zone name. Whether Postgres knows the zone is
@@ -210,6 +217,8 @@ mod tests {
         assert!(resolve(&q(0, day * 500, "UTC")).is_err());
         assert!(resolve(&q(0, day, "UTC'; DROP TABLE users; --")).is_err());
         assert!(resolve(&q(0, day, "")).is_err());
+        let last = DateTime::<Utc>::MAX_UTC.timestamp_millis();
+        assert!(resolve(&q(last - day, last, "UTC")).is_err());
     }
 
     #[test]

@@ -613,6 +613,7 @@ pub async fn timeline(
         .date
         .as_deref()
         .and_then(|d| NaiveDate::parse_from_str(d.trim(), "%Y-%m-%d").ok())
+        .filter(|d| timedata::sane_date(*d))
         .ok_or_else(|| AppError::bad_request("date is a UTC day, like 2026-11-30"))?;
     let limit = q.limit.unwrap_or(TIMELINE_DEFAULT);
     let offset = q.offset.unwrap_or(0);

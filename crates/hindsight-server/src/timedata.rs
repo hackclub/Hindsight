@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use chrono::{DateTime, Duration, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc};
 use hindsight_core::api::{
     BucketProject, CommitMarker, ProjectSummary, ProjectTime, PromptCounts, Span, TimeBucket,
     TimeFigures, TimeReport, TimeTotals, WorkFigures,
@@ -39,14 +39,25 @@ pub struct Window {
     pub end: DateTime<Utc>,
 }
 
+/// Whether `d` is a year anyone could mean. Dates far outside can't be added to without
+/// overflowing, and Postgres can't hold them.
+pub fn sane_date(d: NaiveDate) -> bool {
+    (2000..=2100).contains(&d.year())
+}
+
 /// An instant: RFC 3339, or a `YYYY-MM-DD` day (its UTC midnight, or the one after for an
 /// end, so an end date is inclusive).
 fn instant(s: &str, is_end: bool) -> Result<DateTime<Utc>, String> {
     let s = s.trim();
+    let far = || "times must be between 2000 and 2100".to_string();
     if let Ok(t) = DateTime::parse_from_rfc3339(s) {
-        return Ok(t.with_timezone(&Utc));
+        let t = t.with_timezone(&Utc);
+        return sane_date(t.date_naive()).then_some(t).ok_or_else(far);
     }
     if let Ok(d) = NaiveDate::parse_from_str(s, "%Y-%m-%d") {
+        if !sane_date(d) {
+            return Err(far());
+        }
         let midnight = d.and_hms_opt(0, 0, 0).unwrap_or_default().and_utc();
         return Ok(if is_end {
             midnight + Duration::days(1)
@@ -599,6 +610,11 @@ mod tests {
         assert!(window(Some("2026-11-05"), Some("2026-11-01"), 7, now()).is_err());
         assert!(window(Some("2024-01-01"), Some("2026-01-01"), 7, now()).is_err());
         assert!(window(Some("yesterday"), None, 7, now()).is_err());
+        // Dates chrono reads but can't add a day to.
+        for far in ["+262142-12-31", "-262143-01-01", "1999-12-31"] {
+            assert!(window(None, Some(far), 7, now()).is_err(), "{far}");
+            assert!(window(Some(far), None, 7, now()).is_err(), "{far}");
+        }
     }
 
     #[test]
