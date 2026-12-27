@@ -1,23 +1,57 @@
-/* The desktop app's colours (apps/desktop/src/app.css). */
+/* The desktop app's font and colours (apps/desktop/src/app.css). The popup is blue, like the
+   icon, only while testing the page counts. */
+@font-face {
+  font-family: 'Geist';
+  src: url('../fonts/geist-latin-wght-normal.woff2') format('woff2');
+  font-weight: 100 900;
+}
 :root {
   color-scheme: light dark;
-  --bg: light-dark(#ffffff, #0f0f0f);
-  --ink: light-dark(#111111, #f2f2f2);
-  --faint: light-dark(#cfcfcf, #4a4a4a);
-  --accent: light-dark(#1a4be0, #6d8dff);
+  --surface: light-dark(#f4f4f4, #19191b);
+  --ink: light-dark(#111111, #f1f1f2);
+  --accent: #1a4be0;
 }
 body {
+  box-sizing: border-box;
   display: flex;
   align-items: center;
-  gap: 10px;
-  width: max-content;
-  max-width: 300px;
+  gap: 4px;
+  width: 320px;
+  height: 120px;
   margin: 0;
-  padding: 14px 16px;
-  background: var(--bg);
+  padding: 0 16px 0 12px;
+  overflow: hidden;
+  background: var(--surface);
   color: var(--ink);
-  font: 14px/1.4 system-ui, sans-serif;
+  font: 500 16px/1.35 'Geist', system-ui, sans-serif;
+  letter-spacing: -0.01em;
 }
-p { margin: 0; overflow-wrap: anywhere; }
-#dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--faint); }
-#dot.on { background: var(--accent); }
+body.on { background: var(--accent); color: #ffffff; }
+
+/* Byte stands on the bottom edge: it cuts off the empty part of the picture and the line under
+   the feet. */
+#byte { flex: none; align-self: flex-end; margin-bottom: -20px; visibility: hidden; user-select: none; }
+.known #byte { visibility: visible; animation: hop 320ms cubic-bezier(0.22, 1, 0.36, 1); }
+
+p { flex: 1; min-width: 0; margin: 0; text-wrap: balance; }
+/* The answer is nearly always there at once, so "Checking…" only shows if it isn't. */
+body:not(.known) p { animation: appear 0s 250ms backwards; }
+
+.on #text { font-size: 14px; }
+#project:empty { display: none; }
+#project {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+  text-wrap: wrap;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+@keyframes hop { from { transform: translateY(24px); } }
+@keyframes appear { from { visibility: hidden; } }
+@media (prefers-reduced-motion: reduce) { .known #byte { animation: none; } }

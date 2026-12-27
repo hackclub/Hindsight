@@ -1,6 +1,6 @@
 {
   "name": "hindsight-browser",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Tells Hindsight when a page served from this computer is open, so testing your site counts.",
   "private": true,
   "type": "module",
