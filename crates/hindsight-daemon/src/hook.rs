@@ -29,23 +29,26 @@
 //! read. On `Stop` the session transcript (or the usage the agent reports)
 //! is read for its token counts and model id, and on `Stop` and each prompt for when you
 //! stopped the agent (Esc fires no hook) and when you sent a prompt that had to wait (see
-//! [`queued_at`]); nothing else in it is kept.
+//! [`queued_at`]); nothing else in it is kept. Its subagents' transcripts are read on `Stop` too,
+//! for their token counts and model ids (see [`subagent_usage`]).
 //!
 //! Keyed hashes of the lines the agent adds are kept in a local-only table (never
 //! uploaded), so the daemon can later tell how much of the agent's code you kept.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use hindsight_core::pricing::Tokens;
 use hindsight_core::privacy::Hasher;
 use hindsight_core::{Event, EventKind, EventMeta, Source};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::checks::{self, Exit};
+use crate::db::Db;
 
 /// The subset of the hook payload we read. Unknown fields are ignored.
 #[derive(Debug, Default, Deserialize)]
@@ -194,7 +197,7 @@ fn exit(input: &HookInput, source: &Source, failed: bool) -> Exit {
 }
 
 /// Token use an agent counted itself over a run. Numbers and the model id only.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub struct ReportedUsage {
     pub model: Option<String>,
     /// Characters of text the agent showed during the run, if it counted them.
@@ -723,24 +726,8 @@ fn parse_transcript(buf: &[u8], start: u64, since: Option<DateTime<Utc>>) -> Tra
         if v.get("isSidechain").and_then(Value::as_bool) != Some(true) {
             chars += reply_chars(msg);
         }
-        let Some(usage) = msg.get("usage") else {
+        let Some((id, tokens, model)) = message_usage(msg, n) else {
             continue;
-        };
-        let model = msg
-            .get("model")
-            .and_then(Value::as_str)
-            .filter(|m| !m.starts_with('<'))
-            .map(str::to_string);
-        let id = msg
-            .get("id")
-            .and_then(Value::as_str)
-            .map_or_else(|| format!("line{n}"), str::to_string);
-        let num = |k: &str| usage.get(k).and_then(Value::as_u64).unwrap_or(0);
-        let tokens = Tokens {
-            input: num("input_tokens"),
-            output: num("output_tokens"),
-            cache_read: num("cache_read_input_tokens"),
-            cache_write: num("cache_creation_input_tokens"),
         };
         if !per_message.contains_key(&id) {
             order.push(id.clone());
@@ -756,6 +743,188 @@ fn parse_transcript(buf: &[u8], start: u64, since: Option<DateTime<Utc>>) -> Tra
         next_offset: start + buf.len() as u64,
         interrupts,
     }
+}
+
+/// An assistant message's id (or its line's number `n`, if it has none), usage and model.
+fn message_usage(msg: &Value, n: usize) -> Option<(String, Tokens, Option<String>)> {
+    let usage = msg.get("usage")?;
+    let model = msg
+        .get("model")
+        .and_then(Value::as_str)
+        .filter(|m| !m.starts_with('<'))
+        .map(str::to_string);
+    let id = msg
+        .get("id")
+        .and_then(Value::as_str)
+        .map_or_else(|| format!("line{n}"), str::to_string);
+    let num = |k: &str| usage.get(k).and_then(Value::as_u64).unwrap_or(0);
+    let tokens = Tokens {
+        input: num("input_tokens"),
+        output: num("output_tokens"),
+        cache_read: num("cache_read_input_tokens"),
+        cache_write: num("cache_creation_input_tokens"),
+    };
+    Some((id, tokens, model))
+}
+
+/// Most bytes of subagents' transcripts read at one `Stop`, and the longest it goes on opening
+/// more of them: a hook has 5 seconds in all. What's left is read at the next `Stop`.
+const MAX_SUBAGENT_READ: u64 = 32 * 1024 * 1024;
+const MAX_SUBAGENT_TIME: Duration = Duration::from_secs(1);
+
+/// How far a subagent's transcript has been counted.
+#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+struct Counted {
+    offset: u64,
+    /// The last message counted, by its hashed id, and its tokens. A subagent can outlive the
+    /// run that started it, and may be in the middle of a message, whose next entry repeats
+    /// its usage.
+    message: Option<(String, Tokens)>,
+}
+
+/// Tokens by the model that used them.
+pub type ModelTokens = BTreeMap<Option<String>, Tokens>;
+
+/// What the subagents of a session used since its last `Stop`, by model: a subagent often runs
+/// on a much cheaper one. Claude Code keeps each one's transcript in a folder named after the
+/// session, next to the session's own at `transcript`, which has nothing of them.
+///
+/// `session` is the session's hash. As for the session's own transcript, the first read of a
+/// file counts nothing from before Hindsight saw the session.
+pub fn subagent_usage(
+    db: &Db,
+    hasher: &Hasher,
+    transcript: &Path,
+    session: Option<&str>,
+    now: DateTime<Utc>,
+) -> anyhow::Result<ModelTokens> {
+    let mut used = ModelTokens::new();
+    let folder = transcript.with_extension("").join("subagents");
+    let Ok(files) = std::fs::read_dir(folder) else {
+        return Ok(used); // it had none
+    };
+    let deadline = Instant::now() + MAX_SUBAGENT_TIME;
+    let mut left = MAX_SUBAGENT_READ;
+    let mut first_seen = None;
+    for file in files.flatten().map(|f| f.path()) {
+        if left == 0 || Instant::now() >= deadline {
+            break;
+        }
+        let Some(name) = file.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if !name.ends_with(".jsonl") {
+            continue;
+        }
+        let key = format!(
+            "subagent_offset:{}:{}",
+            session.unwrap_or("none"),
+            hasher.hash(name)
+        );
+        let stored = db
+            .kv_get(&key)?
+            .and_then(|v| serde_json::from_str::<Counted>(&v).ok());
+        let since = match (&stored, session) {
+            (Some(_), _) => None,
+            (None, None) => Some(now),
+            (None, Some(s)) => match first_seen {
+                Some(at) => Some(at),
+                None => {
+                    let week = now - chrono::Duration::days(7);
+                    first_seen = Some(db.first_session_event(s, week)?.unwrap_or(now));
+                    first_seen
+                }
+            },
+        };
+        let mut counted = stored.unwrap_or_default();
+        let from = counted.offset;
+        // One that can't be read now may be at the next `Stop`.
+        let Ok(read) = count_subagent(&file, &mut counted, left, since, hasher, &mut used) else {
+            continue;
+        };
+        left -= read;
+        if counted.offset != from {
+            db.kv_set(&key, &serde_json::to_string(&counted)?)?;
+        }
+    }
+    Ok(used)
+}
+
+/// Add what's new in one subagent's transcript to `used`, reading at most `max` bytes of it.
+/// Returns how many it read.
+fn count_subagent(
+    path: &Path,
+    counted: &mut Counted,
+    max: u64,
+    since: Option<DateTime<Utc>>,
+    hasher: &Hasher,
+    used: &mut ModelTokens,
+) -> std::io::Result<u64> {
+    let len = std::fs::metadata(path)?.len();
+    if len == counted.offset {
+        return Ok(0);
+    }
+    if len < counted.offset {
+        // Rewritten since last time: start over from the end, never re-count.
+        counted.offset = len;
+        return Ok(0);
+    }
+    let mut f = std::fs::File::open(path)?;
+    f.seek(SeekFrom::Start(counted.offset))?;
+    let mut buf = Vec::new();
+    f.take(max.min(len - counted.offset))
+        .read_to_end(&mut buf)?;
+    let read = buf.len() as u64;
+    match buf.iter().rposition(|&b| b == b'\n') {
+        Some(i) => buf.truncate(i + 1),
+        // A line too long to ever be read whole is passed over.
+        None if read == MAX_SUBAGENT_READ => {}
+        None => return Ok(read),
+    }
+    counted.offset += buf.len() as u64;
+
+    let mut messages: HashMap<String, (Tokens, Option<String>)> = HashMap::new();
+    let mut last = None;
+    for (n, line) in buf.split(|&b| b == b'\n').enumerate() {
+        let Ok(v) = serde_json::from_slice::<Value>(line) else {
+            continue;
+        };
+        if v.get("type").and_then(Value::as_str) != Some("assistant") {
+            continue;
+        }
+        let at = v
+            .get("timestamp")
+            .and_then(Value::as_str)
+            .and_then(|s| DateTime::parse_from_rfc3339(s).ok());
+        if since.is_some_and(|since| at.is_some_and(|at| at < since)) {
+            continue;
+        }
+        if let Some((id, tokens, model)) = v.get("message").and_then(|m| message_usage(m, n)) {
+            // Later entries of a message carry the final output count.
+            messages.insert(id.clone(), (tokens, model));
+            last = Some(id);
+        }
+    }
+    let before = counted.message.take();
+    if let Some((tokens, id)) = last.and_then(|id| Some((messages.get(&id)?.0, id))) {
+        counted.message = Some((hasher.hash(&id), tokens));
+    } else {
+        counted.message.clone_from(&before);
+    }
+    for (id, (mut tokens, model)) in messages {
+        if let Some((_, had)) = before.as_ref().filter(|(b, _)| *b == hasher.hash(&id)) {
+            tokens = Tokens {
+                input: tokens.input.saturating_sub(had.input),
+                output: tokens.output.saturating_sub(had.output),
+                cache_read: tokens.cache_read.saturating_sub(had.cache_read),
+                cache_write: tokens.cache_write.saturating_sub(had.cache_write),
+            };
+        }
+        if tokens.total() > 0 {
+            used.entry(model).or_default().add(&tokens);
+        }
+    }
+    Ok(read)
 }
 
 /// Characters of text in an assistant message's content: what the agent showed you, not its
@@ -932,6 +1101,62 @@ pub fn run_ends(u: TranscriptUsage, now: DateTime<Utc>, at_stop: bool) -> RunEnd
         out.next_offset = Some(u.next_offset);
     }
     out
+}
+
+/// A run you stopped that no hook told of, found later in the agent's own log.
+#[derive(Debug, Default)]
+pub struct StoppedRun {
+    /// When you stopped it, if the log says.
+    pub at: Option<DateTime<Utc>>,
+    pub usage: ReportedUsage,
+}
+
+/// Where what an undated run used waits for the next one of its session to finish.
+fn carried_key(session: &str) -> String {
+    format!("stopped_usage:{session}")
+}
+
+/// When to end a run you stopped in the session hashed `session`, and what it used. `None` for
+/// one found too long after ([`MAX_INTERRUPT_AGE_SECS`], as [`run_ends`] has it for Claude
+/// Code), or with no time: what it used then goes to the session's next finished run.
+pub fn end_stopped(
+    db: &Db,
+    session: &str,
+    run: StoppedRun,
+    now: DateTime<Utc>,
+) -> anyhow::Result<Option<(DateTime<Utc>, ReportedUsage)>> {
+    let mut usage = run.usage;
+    add_carried(db, session, &mut usage)?;
+    let oldest = now - chrono::Duration::seconds(MAX_INTERRUPT_AGE_SECS);
+    if let Some(at) = run.at.filter(|at| *at >= oldest) {
+        return Ok(Some((at.min(now), usage)));
+    }
+    if usage.tokens().total() > 0 || usage.reply_chars.is_some_and(|n| n > 0) {
+        db.kv_set(&carried_key(session), &serde_json::to_string(&usage)?)?;
+    }
+    Ok(None)
+}
+
+/// Add what stopped runs of this session used, but couldn't be recorded with, to the `usage` of
+/// the one that finishes now.
+pub fn add_carried(db: &Db, session: &str, usage: &mut ReportedUsage) -> anyhow::Result<()> {
+    let key = carried_key(session);
+    let Some(carried) = db.kv_get(&key)? else {
+        return Ok(());
+    };
+    db.kv_delete(&key)?;
+    let Ok(carried) = serde_json::from_str::<ReportedUsage>(&carried) else {
+        return Ok(());
+    };
+    usage.input += carried.input;
+    usage.output += carried.output;
+    usage.cache_read += carried.cache_read;
+    usage.cache_write += carried.cache_write;
+    usage.model = usage.model.take().or(carried.model);
+    if let Some(chars) = carried.reply_chars {
+        usage.reply_chars = Some(usage.reply_chars.unwrap_or(0) + chars);
+    }
+    Ok(())
 }
 
 /// Prompts the agent's host submits by itself rather than the user typing them. Only the
@@ -1655,6 +1880,124 @@ mod tests {
         old.interrupts.truncate(1);
         let ends = run_ends(old, now, false);
         assert_eq!(ends, RunEnds::default(), "a prompt leaves the offset alone");
+    }
+
+    #[test]
+    fn a_stop_found_too_late_gives_what_it_used_to_the_next_run() {
+        let db = Db::open_in_memory().unwrap();
+        let now: DateTime<Utc> = "2026-11-27T12:00:00Z".parse().unwrap();
+        let run = |minutes: Option<i64>, output: u64, model: Option<&str>| StoppedRun {
+            at: minutes.map(|m| now - chrono::Duration::minutes(m)),
+            usage: ReportedUsage {
+                model: model.map(str::to_string),
+                reply_chars: Some(output),
+                output,
+                ..ReportedUsage::default()
+            },
+        };
+        let end = |s: &str, r: StoppedRun| end_stopped(&db, s, r, now).unwrap();
+        // Fresh: it ends when you stopped it.
+        let (at, used) = end("s", run(Some(2), 5, Some("m"))).unwrap();
+        assert_eq!((at, used.output), (now - chrono::Duration::minutes(2), 5));
+        // Stopped hours ago, or at no known time: no event.
+        assert!(end("s", run(Some(180), 100, Some("m"))).is_none());
+        assert!(end("s", run(None, 20, None)).is_none());
+        // The next run to finish has it all, once, and another session's has nothing of it.
+        let finish = |s: &str| {
+            let mut usage = ReportedUsage {
+                output: 1,
+                ..ReportedUsage::default()
+            };
+            add_carried(&db, s, &mut usage).unwrap();
+            (usage.output, usage.reply_chars, usage.model)
+        };
+        assert_eq!(finish("other"), (1, None, None));
+        assert_eq!(finish("s"), (121, Some(120), Some("m".into())));
+        assert_eq!(finish("s"), (1, None, None));
+        // One you stopped is a finished run too.
+        assert!(end("s", run(Some(11), 7, None)).is_none());
+        assert_eq!(end("s", run(Some(1), 3, None)).unwrap().1.output, 10);
+        assert_eq!(finish("s"), (1, None, None));
+    }
+
+    #[test]
+    fn subagents_tokens_are_read_from_their_own_files_once() {
+        let dir = std::env::temp_dir().join(format!("hindsight-sub-{}", uuid::Uuid::now_v7()));
+        let folder = dir.join("5e55").join("subagents");
+        std::fs::create_dir_all(&folder).unwrap();
+        let transcript = dir.join("5e55.jsonl");
+        let (db, h) = (Db::open_in_memory().unwrap(), hasher());
+        let now: DateTime<Utc> = "2026-11-27T12:00:00Z".parse().unwrap();
+        let mut seen = Event::new(
+            "2026-11-27T10:00:00Z".parse().unwrap(),
+            Source::ClaudeCode,
+            EventKind::AgentRunStarted,
+        );
+        seen.meta.session_hash = Some("s".into());
+        db.insert_event(&seen).unwrap();
+        let entry = |id: &str, model: &str, at: &str, output: u64| {
+            json!({"type": "assistant", "isSidechain": true, "timestamp": at, "message": {
+                "id": id, "model": model, "content": [{"type": "text", "text": "a report"}],
+                "usage": {"input_tokens": 10, "output_tokens": output}}})
+            .to_string()
+                + "\n"
+        };
+        let read = || {
+            subagent_usage(&db, &h, &transcript, Some("s"), now)
+                .unwrap()
+                .into_iter()
+                .map(|(model, t)| (model.unwrap_or_default(), t.input, t.output))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(read(), []);
+
+        let one = folder.join("agent-1.jsonl");
+        let mut text = entry("m0", "haiku", "2026-11-27T09:00:00Z", 1000)
+            + &entry("m1", "haiku", "2026-11-27T10:01:00Z", 1)
+            + &entry("m1", "haiku", "2026-11-27T10:01:01Z", 5)
+            + &entry("m2", "haiku", "2026-11-27T10:02:00Z", 7);
+        std::fs::write(&one, text.clone() + "{\"type\":\"assi").unwrap();
+        let two = folder.join("agent-2.jsonl");
+        std::fs::write(&two, entry("n1", "opus", "2026-11-27T10:01:00Z", 50)).unwrap();
+        std::fs::write(folder.join("agent-2.meta.json"), "{}").unwrap();
+        // By model, and not what's from before the session was seen (m0).
+        let first = [("haiku".into(), 20, 12), ("opus".into(), 10, 50)];
+        assert_eq!(read(), first);
+        assert_eq!(read(), []);
+
+        // It was in the middle of m2, which repeats its usage as it goes on.
+        text += &entry("m2", "haiku", "2026-11-27T10:02:05Z", 9);
+        text += &entry("m3", "haiku", "2026-11-27T10:03:00Z", 4);
+        std::fs::write(&one, &text).unwrap();
+        assert_eq!(read(), [("haiku".into(), 10, 2 + 4)]);
+        assert_eq!(read(), []);
+        // Written anew, shorter: nothing in it is counted again.
+        std::fs::write(&two, "{}\n").unwrap();
+        assert_eq!(read(), []);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_long_subagent_transcript_is_counted_piece_by_piece() {
+        let line = |id: u32| {
+            json!({"type": "assistant", "message": {"id": format!("m{id}"),
+                "usage": {"output_tokens": 1}}})
+            .to_string()
+                + "\n"
+        };
+        let path = write_transcript(&[]);
+        let text: String = (0..10).map(line).collect();
+        std::fs::write(&path, &text).unwrap();
+        let (mut counted, mut used) = (Counted::default(), ModelTokens::new());
+        // Room for two and a half lines at a time.
+        let max = line(0).len() as u64 * 5 / 2;
+        for _ in 0..5 {
+            let read = count_subagent(&path, &mut counted, max, None, &hasher(), &mut used);
+            assert!(read.unwrap() <= max);
+        }
+        assert_eq!(used[&None].output, 10);
+        assert_eq!(counted.offset, text.len() as u64);
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

@@ -110,7 +110,7 @@ The extension sends the file's path to the daemon so it can name the project and
 
 Each agent reaches Hindsight through its own hooks or log files. In every case the prompt, the files and the tool output are read for a length, a line count or a hash, and then dropped. Shell commands are read for [tests, builds and lints](#tests-builds-and-lints), and dropped too.
 
-**Claude Code.** On each prompt: its length and hash. On each tool call: the tool's name, how long it took, whether it failed, the file's path inside the project and a hash of it, the language, and how many lines it added and removed. A failed call's error message is never read. When a run finishes, the daemon reads the session's transcript for the model id, the token counts and how many characters of reply you were shown, and for whether you stopped the run. On each prompt it also looks in the transcript for when the prompt went into Claude Code's queue, because one you send while Claude is busy only reaches the hook later. It keeps nothing else from the transcript.
+**Claude Code.** On each prompt: its length and hash. On each tool call: the tool's name, how long it took, whether it failed, the file's path inside the project and a hash of it, the language, and how many lines it added and removed. A failed call's error message is never read. When a run finishes, the daemon reads the session's transcript for the model id, the token counts and how many characters of reply you were shown, and for whether you stopped the run. On each prompt it also looks in the transcript for when the prompt went into Claude Code's queue, because one you send while Claude is busy only reaches the hook later. The transcripts of its subagents are read only for their model ids and token counts. It keeps nothing else from any of them.
 
 **OpenCode.** The plugin sends the same payloads as Claude Code, with the run's token counts added, since OpenCode keeps no transcript. For a shell command it sends the command, its folder and its exit code, never the output.
 
@@ -188,7 +188,7 @@ hindsight-daemon install-git-hook
 
 After each commit the hook records the time, the project, the branch, the short commit hash, how many files changed and how many lines were added and removed. The commit message is never read. A commit made from inside an agent's shell is recorded with that agent as its source, and doesn't count as a sign you were there.
 
-To work out who wrote the added lines, the daemon reads the commit's diff on your computer. It looks at code files only (lockfiles and minified bundles are skipped, and so are merges), hashes each added line of 12 characters or more with your key, and checks the hashes against the lines you typed in an editor with the extension. Only the two counts, `typed_lines` and `agent_lines`, are kept. The lines and their hashes stay on your computer.
+To work out who wrote the added lines, the daemon reads the commit's diff on your computer. It looks at code files only (lockfiles and minified bundles are skipped, and so are merges, cherry-picks and reverts), hashes each added line of 12 characters or more with your key, and checks the hashes against the lines you typed in an editor with the extension. Amending a commit counts only what changed. Only the two counts, `typed_lines` and `agent_lines`, are kept. The lines and their hashes stay on your computer.
 
 ## Typing and presence
 

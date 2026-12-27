@@ -41,6 +41,12 @@ async fn main() -> Result<()> {
                 Ok(n) => tracing::info!(users = n, "stored time recomputed under current rules"),
                 Err(e) => tracing::error!(error = ?e, "recomputing stored time failed"),
             }
+            // Uploads stored but not credited yet when the server last stopped.
+            match hindsight_server::credit::settle_all(&pool, &rules).await {
+                Ok(0) => {}
+                Ok(n) => tracing::info!(users = n, "credited uploads left from the last run"),
+                Err(e) => tracing::error!(error = ?e, "crediting leftover uploads failed"),
+            }
         });
     }
 

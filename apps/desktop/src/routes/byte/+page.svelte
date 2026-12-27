@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import {
     byteDismiss,
     byteSkip,
@@ -11,7 +11,7 @@
   } from '#lib/api.ts';
 
   // Demo prompts so the UI can be checked in a plain browser tab (`npm run dev`):
-  // /byte, /byte?mode=note, /byte?mode=info, /byte?mode=error
+  // /byte, /byte?mode=note, /byte?mode=info, /byte?mode=error; &fail=1 makes sending fail
   const demos: Record<string, BytePrompt> = {
     question: {
       mode: 'question',
@@ -35,6 +35,8 @@
   let shown = $state(0); // bumps on every new prompt so the entrance plays again
   let answer = $state('');
   let busy = $state(false);
+  /** Why the last try to send didn't work; what you typed stays for another. */
+  let failed = $state<string | null>(null);
   let field = $state<HTMLInputElement>();
   let dismissTimer: ReturnType<typeof setTimeout> | undefined;
   /** When the current prompt appeared (`performance.now()`). */
@@ -56,6 +58,7 @@
     shownAt = performance.now();
     answer = '';
     busy = false;
+    failed = null;
     if (p.mode === 'info') {
       // Errors stay a little longer: they're worth reading.
       dismissTimer = setTimeout(() => void dismiss(), p.mood === 'dumb' ? 6000 : 2500);
@@ -64,7 +67,7 @@
     }
   }
 
-  /** After a command, show whatever Rust says is current (e.g. an error notice), else clear. */
+  /** After a command, show whatever Rust says is current (e.g. a notice that waited), else clear. */
   async function settle() {
     const next = inTauri() ? await getBytePrompt().catch(() => null) : null;
     if (next) show(next);
@@ -75,11 +78,18 @@
     const text = answer.trim();
     if (!text || busy) return;
     busy = true;
+    failed = null;
     try {
       if (inTauri()) await byteSubmit(text);
-    } finally {
-      await settle();
+      else if (new URLSearchParams(location.search).has('fail')) throw 'cannot reach the Hindsight daemon';
+    } catch (e) {
+      failed = String(e);
+      busy = false;
+      await tick(); // the field was off while sending, which took the keyboard from it
+      field?.focus();
+      return;
     }
+    await settle();
   }
 
   async function skip() {
@@ -178,6 +188,7 @@
                 {sendLabel}
               </button>
             </div>
+            {#if failed}<p class="failed" role="alert">Not saved: {failed}</p>{/if}
           {/if}
         </section>
       </div>
@@ -352,6 +363,12 @@
 
   .entry .btn {
     padding: 0 16px;
+  }
+
+  .failed {
+    font-size: 13px;
+    line-height: 1.3;
+    color: var(--off);
   }
 
   @keyframes hop {

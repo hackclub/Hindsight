@@ -8,7 +8,7 @@
   // Ink marks your effort and commits, accent the check-ins, hatching the agent alone.
   // The days scroll freely inside a window as tall as the card; the chevrons jump to the
   // start of the day they name.
-  let { log, today, head }: { log: LogDay[]; today: string; head?: Snippet } = $props();
+  let { project, log, today, head }: { project: string; log: LogDay[]; today: string; head?: Snippet } = $props();
 
   const STEP = 7; // days rendered at a time; more join as the scroll nears the end
 
@@ -41,9 +41,16 @@
     atEnd = shown >= log.length && bottom >= s.scrollHeight - 4;
   }
 
-  // A new project starts at its newest day.
+  // Fresh data for the same project leaves you where you were reading.
   $effect(() => {
     void log;
+    requestAnimationFrame(measure);
+  });
+
+  // A new project starts at its newest day. Derived, so only another name counts as a change.
+  const name = $derived(project);
+  $effect(() => {
+    void name;
     untrack(() => {
       shown = STEP;
       if (scroller) scroller.scrollTop = 0;

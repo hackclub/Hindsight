@@ -36,7 +36,7 @@ Every route ends up storing the same thing: an event, as defined in `crates/hind
 }
 ```
 
-`ts` is unix milliseconds. `id` is a UUID (the daemon makes UUIDv7s). `source` is `claude_code`, `editor`, `desktop`, `daemon`, `browser`, `git`, or `{"other": "<name>"}` for everything else. These are the kinds:
+`ts` is unix milliseconds. `id` is a UUID (the daemon makes UUIDv7s). `source` is `claude_code`, `editor`, `desktop`, `daemon`, `browser`, `git`, or `{"other": "<name>"}` for everything else. `daemon` is the daemon's own, and `/v1/events` refuses it. These are the kinds:
 
 | Kind | Means |
 |---|---|
@@ -47,9 +47,9 @@ Every route ends up storing the same thing: an event, as defined in `crates/hind
 | `checkin_answered` | You answered Byte, wrote a note or took a snapshot. |
 | `browser_research` | Research in a browser. No longer recorded or counted; still read so old events parse. |
 | `commit` | A commit landed. |
-| `user_active`, `focus_lost` | Keyboard and mouse presence, and leaving the agent's window. |
+| `user_active`, `focus_lost` | Keyboard and mouse presence, and leaving the agent's window. Only the daemon's presence records these; `/v1/events` refuses them. |
 | `test_started`, `test_input` | You came to your own app or local site, and input there. Only the daemon's presence records these; `/v1/events` refuses them. |
-| `receipt` | The server's receipt for an upload. The daemon writes these, not adapters. |
+| `receipt` | The server's receipt for an upload. The daemon writes these, not adapters; `/v1/events` refuses them. |
 
 `meta` is a closed set of fields: lengths, counts, a typed-versus-pasted ratio (`typed_permille`), keyed hashes, a tool name, a language, token counts on finished runs, and a few more. An unknown field makes the whole event fail to parse. There is nowhere to put a prompt or a line of code, and that's on purpose. A file's path only goes in `file_path`, relative to its project with `/` between folders, and only on tool calls and editor events. `Event::check_text` also limits where each field may appear (token counts only on a finished run, a branch only on a commit or snapshot, and so on).
 
@@ -119,7 +119,12 @@ curl -X POST http://127.0.0.1:5292/v1/editor \
   -d '[{"kind":"edit","file":"/home/me/my-repo/src/lib.rs","typed_chars":30,"other_chars":0,"app":"Zed"}]'
 ```
 
-`POST /v1/events` takes up to 1000 full events. All are checked first, so one bad event stores none of them.
+`POST /v1/events` takes up to 1000 full events. All are checked first, so one bad event stores none of them. Besides events that don't parse or don't pass `Event::check_text`, it refuses:
+
+- any `schema_version` other than the current one, which is 1
+- `"source": "daemon"`
+- the kinds only Hindsight itself records: `user_active`, `focus_lost`, `receipt`, `test_started` and `test_input`
+- `input_secs` in `meta`, which only Hindsight itself counts
 
 The VS Code extension (`adapters/vscode/src/daemon.ts`) is a good model for being polite to the daemon. It re-reads the token after a 401, keeps up to 500 reports in an outbox while the daemon is down, sends 200 at most per request, and drops anything older than 9 minutes before sending, since the daemon would refuse it.
 

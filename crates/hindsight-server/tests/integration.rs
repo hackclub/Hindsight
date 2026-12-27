@@ -1426,12 +1426,9 @@ async fn snapshot_pictures_go_up_come_back_and_leave() {
     let (st, _) = call(&app, "GET", "/api/v1/snapshots", None, None).await;
     assert_eq!(st, StatusCode::UNAUTHORIZED);
 
-    // Only the device that uploaded a picture removes it.
+    // Any of your computers removes it: the one that uploaded it may since have signed in again,
+    // which makes it another device.
     let (st, _) = call(&app, "DELETE", &base, Some(laptop), None).await;
-    assert_eq!(st, StatusCode::NO_CONTENT);
-    let (_, list) = call(&app, "GET", "/api/v1/snapshots", Some(mac), None).await;
-    assert_eq!(list["pictures"], json!([ts]));
-    let (st, _) = call(&app, "DELETE", &base, Some(mac), None).await;
     assert_eq!(st, StatusCode::NO_CONTENT);
     let (_, list) = call(&app, "GET", "/api/v1/snapshots", Some(mac), None).await;
     assert_eq!(list["pictures"], json!([]));
@@ -3046,16 +3043,30 @@ async fn oauth_code_flow_with_pkce_refresh_and_revocation() {
     assert_eq!(st, StatusCode::UNAUTHORIZED);
     let (_, grants) = call_web(&app, "GET", "/api/v1/oauth/grants", &my_web, None).await;
     assert_eq!(grants.as_array().unwrap().len(), 2, "{grants}");
-    let app_id = grants[0]["app_id"].as_str().unwrap().to_string();
-    let (st, _) = call_web(
+    // A code handed out before you disconnected the app is worth nothing after.
+    let held = approved_code(&app, &hdrs(&mine), &approve).await;
+    for grant in grants.as_array().unwrap() {
+        let app_id = grant["app_id"].as_str().unwrap();
+        let (st, _) = call_web(
+            &app,
+            "DELETE",
+            &format!("/api/v1/oauth/grants/{app_id}"),
+            &my_web,
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::NO_CONTENT);
+    }
+    let (st, _, body) = send(
         &app,
-        "DELETE",
-        &format!("/api/v1/oauth/grants/{app_id}"),
-        &my_web,
-        None,
+        "POST",
+        "/oauth/token",
+        &[],
+        Some(&trade(&held, verifier)),
     )
     .await;
-    assert_eq!(st, StatusCode::NO_CONTENT);
+    assert_eq!(st, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.contains("invalid_grant"), "{body}");
 
     // An API key with self:read reads /my too.
     let (_, made) = call_web(
@@ -4101,5 +4112,298 @@ async fn the_leaderboard_ranks_who_is_on_it_and_shows_you_your_place() {
     let (_, p) = call(&app, "GET", "/api/v1/me", Some("hsd_held"), None).await;
     assert!(p["username"].is_string(), "{p}");
     assert!(p.get("held").is_none() && p.get("held_at").is_none(), "{p}");
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn only_our_own_page_links_a_device() {
+    let Some((db, app, state)) = fresh().await else {
+        return;
+    };
+    let me = user(&db.pool, "ident!me", "orpheus").await;
+    let web = session(&state, me);
+    let (st, start) = call(
+        &app,
+        "POST",
+        "/device/code",
+        None,
+        Some(json!({"device_name": "theirs", "platform": "linux"})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{start}");
+    let body = form(&[
+        ("user_code", start["user_code"].as_str().unwrap()),
+        ("action", "approve"),
+    ]);
+    let from = |origin: &'static str| {
+        let (app, web, body) = (app.clone(), web.clone(), body.clone());
+        async move {
+            let headers = [
+                ("cookie", web.as_str()),
+                ("host", "localhost:8080"),
+                ("origin", origin),
+            ];
+            send(&app, "POST", "/device/approve", &headers, Some(&body))
+                .await
+                .0
+        }
+    };
+    assert_eq!(
+        from("https://other.hackclub.com").await,
+        StatusCode::FORBIDDEN
+    );
+    assert_ne!(from("http://localhost:8080").await, StatusCode::FORBIDDEN);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn signing_in_again_doesnt_count_kept_code_twice() {
+    let Some((db, app, _)) = fresh().await else {
+        return;
+    };
+    let pool = &db.pool;
+    let me = user(pool, "ident!me", "orpheus").await;
+    let hour = (Utc::now() - Duration::days(8)).timestamp_millis() / 3_600_000 * 3_600_000;
+    let extras = |lines: u32| {
+        json!({
+            "kept": [{ "project": "hindsight", "hour": hour, "lines": lines, "kept": 1 }],
+            "summaries": [],
+            "settings": { "plan_monthly_usd": null, "summaries": false, "changed_at": null },
+        })
+    };
+    // The same computer twice: its chain starts the same way. And another one.
+    for (key, chain) in [("hsd_before", 1), ("hsd_now", 1), ("hsd_other", 2)] {
+        let device = device_key(pool, me, key).await;
+        store_events(pool, me, device, 1, &[]).await;
+        sqlx::query("UPDATE chain_batches SET hash = $2 WHERE device_id = $1")
+            .bind(device)
+            .bind(vec![chain as u8; 32])
+            .execute(pool)
+            .await
+            .unwrap();
+        let lines = if chain == 1 { 10 } else { 5 };
+        let (st, body) = call(
+            &app,
+            "PUT",
+            "/api/v1/extras",
+            Some(key),
+            Some(extras(lines)),
+        )
+        .await;
+        assert_eq!(st, StatusCode::NO_CONTENT, "{body}");
+    }
+    let lines: i64 = sqlx::query_scalar("SELECT sum(lines) FROM kept_lines")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(lines, 15);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn an_upload_left_uncredited_is_credited_at_the_next_start() {
+    let Some((db, _, state)) = fresh().await else {
+        return;
+    };
+    let pool = &db.pool;
+    let me = user(pool, "ident!me", "orpheus").await;
+    let device = device_key(pool, me, "hsd_me").await;
+    let at = |secs: i64, source: Source, kind: EventKind| {
+        Event::new(
+            Utc::now() - Duration::hours(1) + Duration::seconds(secs),
+            source,
+            kind,
+        )
+        .with_project(Some("hindsight".into()))
+    };
+    let mut prompt = at(20, Source::ClaudeCode, EventKind::PromptSubmitted);
+    prompt.meta.text_len = Some(80);
+    let events = [
+        at(0, Source::Daemon, EventKind::UserActive),
+        at(15, Source::Daemon, EventKind::UserActive),
+        prompt,
+    ];
+    store_events(pool, me, device, 1, &events).await;
+    let mut conn = pool.acquire().await.unwrap();
+    hindsight_server::credit::note_pending(&mut conn, me, &events)
+        .await
+        .unwrap();
+    drop(conn);
+    let rules = state.cfg.attention();
+    let settled = hindsight_server::credit::settle_all(pool, &rules)
+        .await
+        .unwrap();
+    assert_eq!(settled, 1);
+    let (left, hands_on): (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM credit_pending),
+                (SELECT coalesce(sum(hands_on_s), 0) FROM credited_minutes)",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!((left, hands_on), (0, 20));
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn unattended_time_in_two_projects_at_once_is_one_stretch() {
+    let Some((db, app, _)) = fresh().await else {
+        return;
+    };
+    let pool = &db.pool;
+    let me = user(pool, "ident!me", "orpheus").await;
+    device_key(pool, me, "hsd_me").await;
+    let minute = chrono::DateTime::from_timestamp(
+        (Utc::now() - Duration::hours(3)).timestamp() / 3600 * 3600,
+        0,
+    )
+    .unwrap();
+    for project in ["a", "b"] {
+        credit(pool, me, project, &[minute], 0, 0).await;
+    }
+    sqlx::query("UPDATE credited_minutes SET unattended_s = 60")
+        .execute(pool)
+        .await
+        .unwrap();
+    let (start, end) = (
+        minute.timestamp_millis() - 3_600_000,
+        minute.timestamp_millis() + 3_600_000,
+    );
+    let (st, h) = call(
+        &app,
+        "GET",
+        &format!("/api/v1/history?start={start}&end={end}&tz=UTC"),
+        Some("hsd_me"),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{h}");
+    let away: i64 = h["days"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["unattended_seconds"].as_i64().unwrap())
+        .sum();
+    assert_eq!(away, 60, "{h}");
+    // A date that can't be counted from is refused.
+    sqlx::query("UPDATE users SET public_profile = true")
+        .execute(pool)
+        .await
+        .unwrap();
+    let (st, _) = call(
+        &app,
+        "GET",
+        "/api/v1/users/orpheus/stats?end_date=%2B262142-12-31",
+        Some("hsd_me"),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn an_expired_keys_name_is_free_again() {
+    let Some((db, app, state)) = fresh().await else {
+        return;
+    };
+    let me = user(&db.pool, "ident!me", "orpheus").await;
+    let web = session(&state, me);
+    let make = || {
+        call_web(
+            &app,
+            "POST",
+            "/api/v1/api-keys",
+            &web,
+            Some(json!({"name": "script", "expires_in_days": 1})),
+        )
+    };
+    assert_eq!(make().await.0, StatusCode::CREATED);
+    assert_eq!(make().await.0, StatusCode::CONFLICT);
+    sqlx::query("UPDATE api_keys SET expires_at = now() - interval '1 minute'")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(make().await.0, StatusCode::CREATED);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn two_programs_may_use_the_same_ship_id_and_flags_are_read_from_the_panel() {
+    let Some((db, app, state)) = fresh().await else {
+        return;
+    };
+    let pool = &db.pool;
+    let alice = user(pool, "ident!alice", "alice").await;
+    let pc = device_key(pool, alice, "hsd_alice").await;
+    store_events(pool, alice, pc, 1, &[]).await;
+    let when = chrono::DateTime::parse_from_rfc3339("2026-11-10T10:00:00Z")
+        .unwrap()
+        .with_timezone(&Utc);
+    // A folder can have a comma in its name.
+    credit(pool, alice, "Foo, Bar", &[when], 60, 0).await;
+    let mut keys = Vec::new();
+    for (hca, name) in [("ident!r1", "one"), ("ident!r2", "two")] {
+        let web = session(&state, user(pool, hca, name).await);
+        let (_, made) = call_web(
+            &app,
+            "POST",
+            "/api/v1/api-keys",
+            &web,
+            Some(json!({"name": name})),
+        )
+        .await;
+        keys.push(made["token"].as_str().unwrap().to_string());
+    }
+    sqlx::query("UPDATE api_keys SET scopes = '{review:claims,review:flags}', promoted_at = now()")
+        .execute(pool)
+        .await
+        .unwrap();
+    let claim = |key: String| {
+        let app = app.clone();
+        async move {
+            let body = json!({
+                "user": "alice", "external_ref": "ship-1", "projects": ["Foo, Bar"],
+                "start": "2026-11-10", "end": "2026-11-10", "hours_claimed": 0.1
+            });
+            call(
+                &app,
+                "POST",
+                "/api/review/v1/claims",
+                Some(&key),
+                Some(body),
+            )
+            .await
+        }
+    };
+    for key in &keys {
+        let (st, made) = claim(key.clone()).await;
+        assert_eq!(st, StatusCode::CREATED, "{made}");
+        assert_eq!(made["claim"]["totals"]["total"]["effort_s"], 60, "{made}");
+    }
+    assert_eq!(claim(keys[0].clone()).await.0, StatusCode::CONFLICT);
+
+    // The review panel's tables are in a schema of their own.
+    for sql in [
+        "CREATE SCHEMA secrets",
+        "CREATE TABLE secrets.fraud_flags (user_id uuid, kind text, status text)",
+    ] {
+        sqlx::query(sql).execute(pool).await.unwrap();
+    }
+    sqlx::query("INSERT INTO secrets.fraud_flags VALUES ($1, 'some_kind', 'open')")
+        .bind(alice)
+        .execute(pool)
+        .await
+        .unwrap();
+    let (st, flags) = call(
+        &app,
+        "GET",
+        "/api/review/v1/users/alice/flags",
+        Some(&keys[0]),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{flags}");
+    assert_eq!(flags["open"], json!({"some_kind": 1}), "{flags}");
     db.drop().await;
 }

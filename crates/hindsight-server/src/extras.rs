@@ -102,10 +102,18 @@ pub async fn put(
     let extras = validate(req, Utc::now()).map_err(AppError::bad_request)?;
     let mut tx = s.pool.begin().await?;
 
-    sqlx::query("DELETE FROM kept_lines WHERE device_id = $1")
-        .bind(auth.device_id)
-        .execute(&mut *tx)
-        .await?;
+    // This computer's rows, also from when it was signed in before: signing in again makes it a
+    // new device, but its event chain still starts with the same batch.
+    sqlx::query(
+        "DELETE FROM kept_lines WHERE user_id = $2 AND (device_id = $1 OR device_id IN (
+             SELECT before.device_id FROM chain_batches mine
+             JOIN chain_batches before ON before.seq = 1 AND before.hash = mine.hash
+             WHERE mine.device_id = $1 AND mine.seq = 1))",
+    )
+    .bind(auth.device_id)
+    .bind(auth.user_id)
+    .execute(&mut *tx)
+    .await?;
     if !extras.kept.is_empty() {
         let names: BTreeSet<String> = extras.kept.keys().map(|(p, _)| p.clone()).collect();
         let ids = credit::project_ids(&mut tx, auth.user_id, names).await?;

@@ -166,6 +166,10 @@ pub struct ServerHead {
     /// Hex hash of batch `seq`; `None` when `seq` is 0.
     pub hash: Option<String>,
     pub rules: CreditRules,
+    /// Whose device this is. A computer keeps each person's history apart by it. `None` from
+    /// older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_id: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -471,6 +475,10 @@ impl HistoryProject {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HistoryDay {
     pub date: String,
+    /// Unattended time against the clock, counting a stretch with agents running in several
+    /// projects once. `None` from older servers; the projects' own then add up to too much.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unattended_seconds: Option<u64>,
     pub projects: Vec<HistoryProject>,
 }
 

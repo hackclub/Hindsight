@@ -12,7 +12,7 @@ Programs that pay out for hours need to trust them. So Hindsight does two things
 The server works out your time from your events, so editing a total isn't an option. A faked history has to get past these:
 
 - **The hash chain.** Uploaded batches can't be rewritten, reordered or dropped. See [what is uploaded](/privacy/what-is-uploaded#the-hash-chain).
-- **Receipts.** Events can't be backdated more than 20 minutes before a receipt the server already gave your computer. A client that keeps leaving receipts out of its chain gets a counter on its computer's record that reviewers can see. The counter changes nobody's time by itself.
+- **Receipts.** Events can't be backdated more than 20 minutes before a receipt the server already gave your computer. The server also counts, for each computer, the uploads that left out a receipt they should have carried. That count changes nobody's time by itself, and the Review API doesn't show it.
 - **Set-aside events.** Events dated in the future or before 2026-01-01, with impossible numbers, oversized fields or a repeated id, are accepted into the chain but never counted.
 - **Typed or pasted.** Editor edits say how much was typed. A prompt you already sent within the hour only counts for about a minute.
 - **Not you.** Prompts nobody typed (headless runs, a subagent's task, Claude Code's own notices) and commits an agent made don't count as a sign you were there.
@@ -53,7 +53,7 @@ What a person on the admin panel sees isn't something these docs can promise. Th
 
 ## Claims
 
-When a program records a ship, it can freeze the time behind it into a claim. The claim holds the projects and window, the totals as they were, which crediting rules were used, the newest batch of each of your computers, and who asked. The server signs it with an ed25519 key, and the public key is at `/.well-known/hindsight-claims.pub`. Reading a claim back also says whether working the time out again now gives the same figures. You see your claims on the project's page on the website.
+When a program records a ship, it can freeze the time behind it into a claim. The claim holds the projects and window, the totals as they were, which crediting rules were used, the newest batch of each of your computers, and who asked. The server signs it with an ed25519 key, and the public key is at `/.well-known/hindsight-claims.pub`. Reading a claim back also says whether working out those projects' time again now gives the same figures. You see your claims on the project's page on the website.
 
 ## Every read is logged
 

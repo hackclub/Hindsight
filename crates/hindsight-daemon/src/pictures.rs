@@ -82,17 +82,26 @@ pub fn evidence(dir: &Path, ts: i64) -> Option<Evidence> {
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Synced {
-    /// Which server and login the list is for; another one starts over.
+    /// Which server and account the list is for; another one starts over.
     account: String,
     ts: BTreeSet<i64>,
 }
 
-fn account(device: &Device) -> String {
+fn fingerprint(device: &Device, of: &str) -> String {
     let mut h = blake3::Hasher::new();
     h.update(device.server_url.as_bytes());
     h.update(&[0]);
-    h.update(device.api_key.as_bytes());
+    h.update(of.as_bytes());
     h.finalize().to_hex().to_string()
+}
+
+/// The server keeps pictures by person, so signing in again, with a new key, carries on with
+/// the same list. An older server doesn't say who you are: then it's by key.
+fn account(db: &Db, device: &Device) -> Result<String> {
+    Ok(match crate::owner::stored(db)? {
+        Some(user) => fingerprint(device, &format!("user:{user}")),
+        None => fingerprint(device, &device.api_key),
+    })
 }
 
 pub fn dir(cfg: &Config) -> PathBuf {
@@ -137,14 +146,22 @@ pub fn plan(local: &BTreeSet<i64>, synced: &BTreeSet<i64>) -> (Vec<i64>, Vec<i64
     (upload, remove)
 }
 
-fn load(db: &Db, account: &str) -> Result<Synced> {
+fn load(db: &Db, device: &Device) -> Result<Synced> {
+    let account = account(db, device)?;
     let stored: Option<Synced> = db
         .kv_get(SYNCED_KEY)?
         .and_then(|s| serde_json::from_str(&s).ok());
     Ok(match stored {
         Some(s) if s.account == account => s,
+        // Listed by key, before the server said who you are. Saved by account now, while
+        // this is still the key.
+        Some(s) if s.account == fingerprint(device, &device.api_key) => {
+            let s = Synced { account, ts: s.ts };
+            save(db, &s)?;
+            s
+        }
         _ => Synced {
-            account: account.to_string(),
+            account,
             ts: BTreeSet::new(),
         },
     })
@@ -179,7 +196,7 @@ async fn put(
 pub async fn sync(db: &Db, cfg: &Config, device: &Device, client: &reqwest::Client) -> Result<u32> {
     let dir = dir(cfg);
     let local = ready(&dir, SystemTime::now());
-    let mut synced = load(db, &account(device))?;
+    let mut synced = load(db, device)?;
     let (upload, remove) = plan(&local, &synced.ts);
 
     for ts in remove {
@@ -363,6 +380,8 @@ pub async fn reveal_now(
     }
     // One at a time with the sync, which keeps the same list of uploaded pictures.
     let _one_at_a_time = crate::sync::SYNC_LOCK.lock().await;
+    // The picture may be from whoever was signed in before you.
+    crate::sync::check_head(db, cfg, device, client).await?;
     let outcome = match send(db, &dir, device, client, ts).await? {
         Sent::Up { verified: true } => Ok(()),
         Sent::Up { verified: false } => Err(NotShown::Unverified),
@@ -371,7 +390,7 @@ pub async fn reveal_now(
         Sent::Gone => return Ok(Err(NotShown::NoPicture)),
     };
     // Whatever went up is the server's now, so deleting it here removes it there too.
-    let mut synced = load(db, &account(device))?;
+    let mut synced = load(db, device)?;
     synced.ts.insert(ts);
     save(db, &synced)?;
     Ok(outcome)
@@ -445,6 +464,40 @@ mod tests {
         assert!(!db.event_uploaded(e.id).unwrap(), "sealed, not uploaded");
         db.mark_synced(seq).unwrap();
         assert!(db.event_uploaded(e.id).unwrap());
+    }
+
+    #[test]
+    fn the_list_of_uploaded_pictures_outlives_the_key() {
+        let device = |key: &str| Device {
+            server_url: "http://localhost".into(),
+            api_key: key.into(),
+            device_id: Uuid::now_v7(),
+            username: "ada".into(),
+            slack_id: None,
+        };
+        let db = Db::open_in_memory().unwrap();
+        // An older server: by key, as before.
+        let mut synced = load(&db, &device("k1")).unwrap();
+        synced.ts.insert(7);
+        save(&db, &synced).unwrap();
+        assert_eq!(load(&db, &device("k1")).unwrap().ts, [7].into());
+        assert!(load(&db, &device("k2")).unwrap().ts.is_empty());
+        // The server says who you are: the same list, whatever the key from then on.
+        db.kv_set(crate::db::OWNER_KEY, &Uuid::now_v7().to_string())
+            .unwrap();
+        assert!(
+            load(&db, &device("k2")).unwrap().ts.is_empty(),
+            "not its key"
+        );
+        assert_eq!(load(&db, &device("k1")).unwrap().ts, [7].into());
+        assert_eq!(load(&db, &device("k2")).unwrap().ts, [7].into());
+        // Someone else, or another server, starts over.
+        let mut elsewhere = device("k2");
+        elsewhere.server_url = "http://elsewhere".into();
+        assert!(load(&db, &elsewhere).unwrap().ts.is_empty());
+        db.kv_set(crate::db::OWNER_KEY, &Uuid::now_v7().to_string())
+            .unwrap();
+        assert!(load(&db, &device("k2")).unwrap().ts.is_empty());
     }
 
     #[test]

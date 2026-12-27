@@ -3,7 +3,8 @@
 //! Sign in runs the same device-code flow as `hindsight-daemon login`: the daemon asks the
 //! server for a code, opens the approval page, and polls in the background while the app
 //! shows the code. Sign out uploads what's waiting, ends the device's key on the server and
-//! forgets it here. History stays on this computer either way.
+//! forgets it here. History stays on this computer either way; when someone else signs in
+//! next, it's set aside before anything of theirs goes up ([`crate::owner`]).
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -56,7 +57,7 @@ pub struct SignedOut {
     pub synced: bool,
     /// The server ended the key (or it had already).
     pub revoked: bool,
-    /// Events still only on this computer; they upload after the next sign in.
+    /// Events still only on this computer; they upload when you sign in again.
     pub pending_events: u64,
 }
 

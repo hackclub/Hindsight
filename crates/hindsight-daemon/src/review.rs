@@ -100,18 +100,36 @@ pub fn note_agent_edit(
     db.kv_set_ms(&key(hasher, &file), now)
 }
 
-/// You reviewed `path` (absolute, as the editor names it). Whether an agent edited it since
-/// you last did; either way, that edit has now been reviewed.
-pub fn take_agent_edit(db: &Db, hasher: &Hasher, path: &str, now: DateTime<Utc>) -> Result<bool> {
+/// The agent's edit of `path` (absolute, as the editor names it) that you haven't reviewed yet,
+/// if there is one. Reading it now reviews it: once that is recorded, [`reviewed`] forgets it.
+pub fn agent_edit(
+    db: &Db,
+    hasher: &Hasher,
+    path: &str,
+    now: DateTime<Utc>,
+) -> Result<Option<String>> {
     let Some(file) = normalize(path, None, cfg!(windows)) else {
-        return Ok(false);
+        return Ok(None);
     };
     let key = key(hasher, &file);
-    let Some(edited) = db.kv_get_ms(&key)? else {
-        return Ok(false);
-    };
-    db.kv_delete(&key)?;
-    Ok(edited >= now - Duration::hours(KEEP_HOURS))
+    let edited = db.kv_get_ms(&key)?;
+    let fresh = edited.is_some_and(|at| at >= now - Duration::hours(KEEP_HOURS));
+    Ok(fresh.then_some(key))
+}
+
+/// Forget an edit [`agent_edit`] gave.
+pub fn reviewed(db: &Db, edit: &str) -> Result<()> {
+    db.kv_delete(edit)
+}
+
+/// Whether an agent edited `path` since you last reviewed it, which you now have.
+#[cfg(test)]
+pub fn take_agent_edit(db: &Db, hasher: &Hasher, path: &str, now: DateTime<Utc>) -> Result<bool> {
+    let edit = agent_edit(db, hasher, path, now)?;
+    if let Some(edit) = &edit {
+        reviewed(db, edit)?;
+    }
+    Ok(edit.is_some())
 }
 
 #[cfg(test)]

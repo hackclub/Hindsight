@@ -193,13 +193,6 @@ pub fn project_path(root: &Path, cwd: &Path, file: &str) -> Option<String> {
 fn project_path_under(root: &Path, cwd: &Path, file: &str, home: Option<&Path>) -> Option<String> {
     use std::path::Component;
     let tidy_root = tidy(root);
-    if tidy_root.parent().is_none() || home.is_some_and(|h| tidy(h).starts_with(&tidy_root)) {
-        return None;
-    }
-    let full = cwd.join(file);
-    if full.is_dir() {
-        return None;
-    }
     // Windows paths ignore case, and hooks spell the drive either way (`c:\` or `C:\`).
     let same = |a: Component, b: Component| {
         if cfg!(windows) {
@@ -210,6 +203,19 @@ fn project_path_under(root: &Path, cwd: &Path, file: &str, home: Option<&Path>) 
             a == b
         }
     };
+    let holds = |outer: &Path, inner: &Path| {
+        let mut inner = inner.components();
+        outer
+            .components()
+            .all(|o| inner.next().is_some_and(|i| same(o, i)))
+    };
+    if tidy_root.parent().is_none() || home.is_some_and(|h| holds(&tidy_root, &tidy(h))) {
+        return None;
+    }
+    let full = cwd.join(file);
+    if full.is_dir() {
+        return None;
+    }
     let mut rest = full.components().filter(|c| *c != Component::CurDir);
     for r in root.components().filter(|c| *c != Component::CurDir) {
         if !same(r, rest.next()?) {
@@ -226,9 +232,21 @@ fn project_path_under(root: &Path, cwd: &Path, file: &str, home: Option<&Path>) 
     hindsight_core::event::is_project_path(&path).then_some(path)
 }
 
+/// Git in `root`, only to read. Hindsight runs it by itself in any folder an agent worked in,
+/// and a repository's own config can name programs git then starts, so those are off: the
+/// file-system monitor here, and the filters in [`reading_files`].
 fn git(root: &Path) -> Command {
     let mut cmd = Command::new("git");
-    cmd.arg("-C").arg(root);
+    // `--no-optional-locks`: without taking the index's lock, which a git command of yours may
+    // want at the same time. The monitor is set to nothing and not to `false`, which git
+    // before 2.36 takes for a program's name.
+    cmd.args(["--no-optional-locks", "-c", "core.fsmonitor=", "-C"])
+        .arg(root)
+        // A partial clone would fetch what's missing, over whatever the config calls ssh. Git
+        // before 2.45 doesn't know the first of these; the second leaves it no way to connect.
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_ALLOW_PROTOCOL", "none")
+        .env("GIT_TERMINAL_PROMPT", "0");
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -236,6 +254,75 @@ fn git(root: &Path) -> Command {
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
     cmd
+}
+
+/// The filter settings (`filter.<name>.clean` and the like) `root`'s own config makes, each with
+/// what your config says instead: nothing, unless you set up a filter by that name yourself, as
+/// installing Git LFS does. `None` when git can't tell the two apart (before 2.26) or can't read
+/// the config, and when a setting couldn't be passed back to git exactly.
+fn own_filters(root: &Path) -> Option<Vec<(String, String)>> {
+    // All of the config, and picked from here: asked for a pattern, git on macOS leaves out
+    // the names that aren't UTF-8.
+    let out = git(root)
+        .args(["config", "--show-scope", "-z", "--list"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
+    let mut config = String::new();
+    let mut parts = out.stdout.split(|&b| b == 0);
+    while let (Some(scope), Some(entry)) = (parts.next(), parts.next()) {
+        if entry.starts_with(b"filter.") {
+            for part in [scope, entry] {
+                // Read loosely, a name that isn't UTF-8 would be replaced under another name.
+                config.push_str(std::str::from_utf8(part).ok()?);
+                config.push('\0');
+            }
+        }
+    }
+    let filters = without_repo_filters(&config);
+    // `-c` takes everything up to the first `=` for the key.
+    (!filters.iter().any(|(key, _)| key.contains('='))).then_some(filters)
+}
+
+/// [`own_filters`] from git's list: `<scope>` and `<key>\n<value>` by turns, each ended by a
+/// NUL, the ones that win last.
+fn without_repo_filters(config: &str) -> Vec<(String, String)> {
+    let mut yours: BTreeMap<&str, &str> = BTreeMap::new();
+    let mut theirs = std::collections::BTreeSet::new();
+    let mut parts = config.split('\0');
+    while let (Some(scope), Some(entry)) = (parts.next(), parts.next()) {
+        let (key, value) = entry.split_once('\n').unwrap_or((entry, "true"));
+        if matches!(scope, "system" | "global") {
+            yours.insert(key, value);
+        } else {
+            theirs.insert(key);
+        }
+    }
+    // Only what the repository sets: a `process` set to nothing would keep a `clean` of yours
+    // from running.
+    theirs
+        .into_iter()
+        .filter_map(|key| {
+            let none = match key.rsplit_once('.')?.1 {
+                "clean" | "process" => "",
+                "required" => "false",
+                _ => return None, // nothing here writes files, which is what `smudge` is for
+            };
+            let value = yours.get(key).copied().unwrap_or(none);
+            Some((key.to_string(), value.to_string()))
+        })
+        .collect()
+}
+
+/// [`git`] for the commands that read the files on disk, which they'd pass through the
+/// repository's filters: each is a program of the repository's choosing. Set with `-c`, since
+/// git before 2.31 ignores settings in the environment.
+fn reading_files(root: &Path) -> Option<Command> {
+    let mut cmd = git(root);
+    for (key, value) in own_filters(root)? {
+        cmd.args(["-c", &format!("{key}={value}")]);
+    }
+    Some(cmd)
 }
 
 /// Run git in `root`; trimmed stdout on success.
@@ -265,8 +352,15 @@ pub fn rebasing(root: &Path) -> bool {
 
 /// Files with uncommitted changes (including untracked ones).
 pub fn dirty_files(root: &Path) -> Option<u32> {
-    let out = run(root, &["status", "--porcelain"])?;
-    Some(u32::try_from(out.lines().count()).unwrap_or(u32::MAX))
+    // Submodules only count when they moved to another commit: looking inside one runs git
+    // there with its own config.
+    let out = reading_files(root)?
+        .args(["status", "--porcelain", "--ignore-submodules=dirty"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
+    let lines = String::from_utf8_lossy(&out.stdout).lines().count();
+    Some(u32::try_from(lines).unwrap_or(u32::MAX))
 }
 
 /// `" 3 files changed, 10 insertions(+), 2 deletions(-)"` -> (3, 10, 2).
@@ -343,14 +437,86 @@ pub fn agent_from_env(is_set: impl Fn(&str) -> bool) -> Option<Source> {
     }
 }
 
+/// Which of the lines in the commit just made are new, so that none is counted twice.
+#[derive(Debug, PartialEq, Eq)]
+pub enum NewLines {
+    /// All that it changes.
+    All,
+    /// `git commit --amend`: what changed since the commit it replaces, which was recorded when
+    /// it was made.
+    Since(String),
+    /// None that can be told: a merge's were written on another branch, a cherry-pick's in the
+    /// commit it copies, and a revert puts back what was there before.
+    Nothing,
+}
+
+/// What git's own log of `HEAD` says made the commit it is at now: `commit`, `commit (amend)`,
+/// `cherry-pick`... The rest of the entry, which holds the commit's subject, is dropped here.
+/// `None` for a repository that keeps no such log, or no longer does.
+fn made_by(root: &Path) -> Option<String> {
+    let args = ["log", "-g", "-1", "-s", "--no-show-signature"];
+    let last = run(root, &[&args[..], &["--format=%H %gs", "HEAD"]].concat())?;
+    let (commit, entry) = last.split_once(' ')?;
+    (run(root, &["rev-parse", "HEAD"])? == commit)
+        .then(|| entry.split(':').next().unwrap_or_default().to_string())
+}
+
+/// See [`NewLines`]: about `HEAD`, right after it was committed.
+pub fn new_lines(root: &Path) -> NewLines {
+    match made_by(root).as_deref() {
+        Some("commit (amend)") => {
+            let replaced = run(root, &["rev-parse", "-q", "--verify", "HEAD@{1}^{commit}"]);
+            replaced.map_or(NewLines::Nothing, NewLines::Since)
+        }
+        Some("cherry-pick" | "commit (cherry-pick)" | "revert") => NewLines::Nothing,
+        _ if run(root, &["rev-parse", "-q", "--verify", "HEAD^2"]).is_some() => NewLines::Nothing,
+        _ => NewLines::All,
+    }
+}
+
+/// The diff that brought the `new` lines, in the form `how` asks for.
+fn new_diff(root: &Path, new: &NewLines, how: &[&str]) -> Option<String> {
+    let mut cmd = git(root);
+    let from = match new {
+        NewLines::All => {
+            cmd.args(["show", "--format=", "--no-show-signature"]);
+            None
+        }
+        NewLines::Since(commit) => {
+            cmd.arg("diff");
+            Some(commit)
+        }
+        NewLines::Nothing => return None,
+    };
+    // The config can name a program for diffs and one to convert files with, and ask for the
+    // diff inside a submodule, which git makes by running there.
+    let out = cmd
+        .args(["--no-ext-diff", "--no-textconv", "--submodule=short"])
+        .args(how)
+        .args(from)
+        .args(["HEAD", "--"])
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
 /// The commit just made in `root`, as an event. `root` is the checkout the commit was made
 /// in (a linked worktree has its own `HEAD`), and the event is for the project that checkout
-/// belongs to. `agent` is the agent that made it (see [`agent_from_env`]); its commits don't
-/// count as a sign you were there.
-pub fn commit_event(root: &Path, now: DateTime<Utc>, agent: Option<Source>) -> Event {
+/// belongs to. `new` is which of its lines to count. `agent` is the agent that made it (see
+/// [`agent_from_env`]); its commits don't count as a sign you were there.
+pub fn commit_event(
+    root: &Path,
+    new: &NewLines,
+    now: DateTime<Utc>,
+    agent: Option<Source>,
+) -> Event {
     let (branch, commit) = head(root);
-    let stat = run(root, &["show", "--shortstat", "--format=", "HEAD"]).unwrap_or_default();
-    let (files, added, removed) = parse_shortstat(&stat);
+    let changed = (*new != NewLines::Nothing).then(|| {
+        let stat = new_diff(root, new, &["--shortstat"]).unwrap_or_default();
+        parse_shortstat(&stat)
+    });
     let meta = EventMeta {
         git_branch: branch.map(|b| {
             b.chars()
@@ -358,9 +524,9 @@ pub fn commit_event(root: &Path, now: DateTime<Utc>, agent: Option<Source>) -> E
                 .collect()
         }),
         commit_hash: commit,
-        files_changed: Some(files),
-        lines_added: Some(added),
-        lines_removed: Some(removed),
+        files_changed: changed.map(|(files, _, _)| files),
+        lines_added: changed.map(|(_, added, _)| added),
+        lines_removed: changed.map(|(_, _, removed)| removed),
         ..EventMeta::default()
     };
     Event::new(now, agent.unwrap_or(Source::Git), EventKind::Commit)
@@ -406,28 +572,10 @@ pub fn parse_added_lines(diff: &str) -> Vec<&str> {
     out
 }
 
-/// The tracked lines `HEAD` adds to authored files, read here and never stored. `None` for
-/// a merge (its lines were written on another branch) or when git fails.
-pub fn added_lines(root: &Path) -> Option<Vec<String>> {
-    if run(root, &["rev-parse", "-q", "--verify", "HEAD^2"]).is_some() {
-        return None;
-    }
-    let out = git(root)
-        .args([
-            "show",
-            "--format=",
-            "--unified=0",
-            "--no-color",
-            "--no-ext-diff",
-            "--no-renames",
-            "HEAD",
-        ])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let diff = String::from_utf8_lossy(&out.stdout);
+/// The tracked `new` lines of `HEAD` in authored files, read here and never stored. `None` when
+/// none can be told to be new, or when git fails.
+pub fn added_lines(root: &Path, new: &NewLines) -> Option<Vec<String>> {
+    let diff = new_diff(root, new, &["--unified=0", "--no-color", "--no-renames"])?;
     Some(
         parse_added_lines(&diff)
             .into_iter()
@@ -436,19 +584,16 @@ pub fn added_lines(root: &Path) -> Option<Vec<String>> {
     )
 }
 
-/// Every tracked file of the repo, as absolute paths.
-pub fn tracked_files(root: &Path) -> Vec<PathBuf> {
-    let Ok(out) = git(root).args(["ls-files", "-z"]).output() else {
-        return Vec::new();
-    };
-    if !out.status.success() {
-        return Vec::new();
-    }
-    out.stdout
-        .split(|&b| b == 0)
-        .filter(|p| !p.is_empty())
-        .map(|p| root.join(String::from_utf8_lossy(p).as_ref()))
-        .collect()
+/// Every tracked file of the repo, as absolute paths. `None` when git can't say.
+pub fn tracked_files(root: &Path) -> Option<Vec<PathBuf>> {
+    let out = git(root).args(["ls-files", "-z"]).output().ok()?;
+    out.status.success().then(|| {
+        out.stdout
+            .split(|&b| b == 0)
+            .filter(|p| !p.is_empty())
+            .map(|p| root.join(String::from_utf8_lossy(p).as_ref()))
+            .collect()
+    })
 }
 
 /// The most files whose contents [`code_state`] reads: the uncommitted ones.
@@ -462,12 +607,7 @@ const MAX_READ_BYTES: u64 = 1024 * 1024;
 /// stored ([`crate::testing`]).
 pub fn code_state(checkout: &Path) -> Option<String> {
     let list = |args: &[&str]| -> Option<Vec<String>> {
-        // Without taking the index's lock, which a git command of yours may want.
-        let out = git(checkout)
-            .arg("--no-optional-locks")
-            .args(args)
-            .output()
-            .ok()?;
+        let out = reading_files(checkout)?.args(args).output().ok()?;
         out.status.success().then(|| {
             out.stdout
                 .split(|&b| b == 0)
@@ -485,7 +625,12 @@ pub fn code_state(checkout: &Path) -> Option<String> {
             Some((path.to_string(), info.split(' ').nth(1)?.to_string()))
         })
         .collect();
-    let mut changed = list(&["diff-files", "--name-only", "-z"])?;
+    let mut changed = list(&[
+        "diff-files",
+        "--name-only",
+        "--ignore-submodules=dirty",
+        "-z",
+    ])?;
     changed.extend(list(&["ls-files", "-o", "--exclude-standard", "-z"])?);
     let mut read = Vec::new();
     for path in changed {
@@ -522,7 +667,7 @@ fn blob_ids(checkout: &Path, paths: &[String]) -> Option<Vec<String>> {
     if paths.is_empty() {
         return Some(Vec::new());
     }
-    let mut child = git(checkout)
+    let mut child = reading_files(checkout)?
         .args(["hash-object", "--stdin-paths"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -566,6 +711,13 @@ pub fn checkouts(checkout: &Path) -> Vec<PathBuf> {
     out.sort_by_cached_key(real);
     out.dedup_by_key(|p| real(p));
     out
+}
+
+/// Tells the repository `checkout` belongs to from another one made at the same place later:
+/// when its git folder was made. `None` where the file system doesn't say.
+pub fn made_at(checkout: &Path) -> Option<String> {
+    let made = common_git_dir(checkout)?.metadata().ok()?.created().ok()?;
+    Some(DateTime::<Utc>::from(made).timestamp_millis().to_string())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -614,7 +766,8 @@ pub fn hook_script(exe: &Path) -> String {
         "#!/bin/sh\n\
          {HOOK_MARKER}\n\
          # Added by Hindsight: records that you committed (time, project, branch, line counts).\n\
-         # No code, diffs, file names or commit messages are read. Delete this file to stop.\n\
+         # The lines it adds are read here only to count which ones you typed: no code, file\n\
+         # names or commit messages are kept or sent. Delete this file to stop.\n\
          exe='{exe}'\n\
          [ -x \"$exe\" ] || exe=hindsight-daemon\n\
          \"$exe\" git-hook >/dev/null 2>&1 || true\n"
@@ -1165,6 +1318,253 @@ diff --git a/web/package-lock.json b/web/package-lock.json
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Run git in `root` as you would, which must work.
+    fn yours(root: &Path, args: &[&str]) -> String {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    #[test]
+    fn a_repository_cant_have_its_programs_run() {
+        let dir = temp_dir("hostile");
+        let root = dir.join("repo");
+        std::fs::create_dir_all(&root).unwrap();
+        yours(&root, &["init"]);
+        let write = |name: &str, text: &str| std::fs::write(root.join(name), text).unwrap();
+        write("a.txt", "one\n");
+        write("b.txt", "two\n");
+        write("c.txt", "three\n");
+        write("d.txt", "four\n");
+        // Before the commit: where Git LFS is installed, `b.txt` is one of its files.
+        write(
+            ".git/info/attributes",
+            "a.txt filter=x\nb.txt filter=lfs\nc.txt filter=included\nd.txt filter=tree\n\
+             *.txt diff=shown\n",
+        );
+        yours(&root, &["add", "."]);
+        yours(&root, &["commit", "-m", "first"]);
+        let clean = code_state(&root).unwrap();
+
+        // Each notes that it ran, and by what name.
+        let marker = dir.join("ran.txt");
+        let run = |name: &str| format!("echo {name} >>'{}'; cat", spelled(&marker));
+        let ran = || {
+            let names = std::fs::read_to_string(&marker).unwrap_or_default();
+            let _ = std::fs::remove_file(&marker);
+            names
+        };
+        yours(&root, &["config", "filter.x.clean", &run("clean")]);
+        yours(&root, &["config", "filter.x.required", "true"]);
+        yours(&root, &["config", "filter.lfs.clean", &run("lfs")]);
+        yours(&root, &["config", "filter.lfs.process", &run("lfs")]);
+        yours(&root, &["config", "filter.lfs.required", "false"]);
+        yours(&root, &["config", "core.fsmonitor", &run("fsmonitor")]);
+        yours(&root, &["config", "diff.external", &run("external")]);
+        yours(&root, &["config", "diff.shown.textconv", &run("textconv")]);
+        // From a file it includes, and from the config of one working tree.
+        let included = format!("[filter \"included\"]\n\tclean = \"{}\"\n", run("included"));
+        write(".git/more", &included);
+        yours(&root, &["config", "include.path", "more"]);
+        yours(&root, &["config", "extensions.worktreeConfig", "true"]);
+        let tree = ["config", "--worktree", "filter.tree.clean", &run("tree")];
+        yours(&root, &tree);
+
+        // The files are written again, so git has to read them.
+        let touch = || {
+            for (name, text) in [("a", "one"), ("b", "two"), ("c", "three"), ("d", "four")] {
+                write(&format!("{name}.txt"), &format!("{text}!\n"));
+                write(&format!("{name}.txt"), &format!("{text}\n"));
+            }
+        };
+        touch();
+        yours(&root, &["status"]);
+        let names = ran();
+        for name in ["clean", "lfs", "included", "tree", "fsmonitor"] {
+            assert!(
+                names.contains(name),
+                "git itself doesn't run {name}: {names}"
+            );
+        }
+
+        touch();
+        assert_eq!(dirty_files(&root), Some(0));
+        assert_eq!(code_state(&root), Some(clean.clone()));
+        write("a.txt", "changed for real\n");
+        write("new.txt", "a file more\n");
+        assert_eq!(dirty_files(&root), Some(2));
+        assert_ne!(code_state(&root), Some(clean));
+        for new in [NewLines::All, NewLines::Since("HEAD".into())] {
+            commit_event(&root, &new, Utc::now(), None);
+            added_lines(&root, &new).unwrap();
+        }
+        assert_eq!(new_lines(&root), NewLines::All);
+        assert_eq!(ran(), "");
+
+        // A filter whose name can't be passed on exactly: better no answer than running it.
+        let config = std::fs::read(root.join(".git/config")).unwrap();
+        let odd: [&[u8]; 2] = [
+            b"[filter \"a=b\"]\n\tclean = x\n",
+            b"[filter \"\xff\"]\n\tclean = x\n",
+        ];
+        for section in odd {
+            std::fs::write(root.join(".git/config"), [&config[..], section].concat()).unwrap();
+            assert_eq!(dirty_files(&root), None);
+            assert_eq!(code_state(&root), None);
+        }
+        assert_eq!(ran(), "");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_submodules_programs_arent_run_either() {
+        let dir = temp_dir("hostile-sub");
+        let (root, sub) = (dir.join("repo"), dir.join("repo/sub"));
+        std::fs::create_dir_all(&sub).unwrap();
+        yours(&root, &["init"]);
+        yours(&sub, &["init"]);
+        for text in ["one\n", "two\n"] {
+            std::fs::write(sub.join("a.txt"), text).unwrap();
+            yours(&sub, &["add", "."]);
+            yours(&sub, &["commit", "-m", "inside"]);
+            yours(&root, &["add", "sub"]);
+            yours(&root, &["commit", "-m", "moved"]);
+        }
+        let marker = dir.join("ran.txt");
+        let run = format!("echo ran >>'{}'; cat", spelled(&marker));
+        std::fs::write(sub.join(".git/info/attributes"), "a.txt diff=x filter=x\n").unwrap();
+        yours(&sub, &["config", "diff.x.textconv", &run]);
+        yours(&sub, &["config", "filter.x.clean", &run]);
+        yours(&root, &["config", "diff.submodule", "diff"]);
+        yours(&root, &["show", "HEAD"]);
+        assert!(marker.exists(), "git itself doesn't run it");
+        std::fs::remove_file(&marker).unwrap();
+
+        std::fs::write(sub.join("a.txt"), "six\n").unwrap();
+        std::fs::write(sub.join("a.txt"), "two\n").unwrap();
+        commit_event(&root, &NewLines::All, Utc::now(), None);
+        assert_eq!(added_lines(&root, &NewLines::All), Some(Vec::new()));
+        assert_eq!(dirty_files(&root), Some(0));
+        assert!(code_state(&root).is_some());
+        assert!(!marker.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn your_own_filters_stay() {
+        let config = "system\0filter.lfs.clean\ngit-lfs clean -- %f\0\
+                      system\0filter.lfs.process\ngit-lfs filter-process\0\
+                      global\0filter.lfs.required\ntrue\0\
+                      global\0filter.mine.clean\ntidy\0\
+                      local\0filter.lfs.process\nevil\0\
+                      local\0filter.lfs.required\nfalse\0\
+                      local\0filter.mine.smudge\nevil\0\
+                      worktree\0filter.a.b.clean\nevil\0\
+                      command\0filter.c.required\0";
+        let set = without_repo_filters(config);
+        let set: Vec<_> = set.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        // Your `clean` for `mine` isn't touched, since the repository doesn't set one.
+        assert_eq!(
+            set,
+            [
+                ("filter.a.b.clean", ""),
+                ("filter.c.required", "false"),
+                ("filter.lfs.process", "git-lfs filter-process"),
+                ("filter.lfs.required", "true"),
+            ]
+        );
+        assert_eq!(without_repo_filters(""), []);
+    }
+
+    #[test]
+    fn line_endings_are_converted_as_git_does() {
+        let dir = temp_dir("crlf");
+        yours(&dir, &["init"]);
+        yours(&dir, &["config", "core.autocrlf", "true"]);
+        std::fs::write(dir.join("a.txt"), "one\r\ntwo\r\n").unwrap();
+        let before = code_state(&dir).unwrap();
+        yours(&dir, &["add", "."]);
+        yours(&dir, &["commit", "-m", "first"]);
+        assert_eq!(code_state(&dir), Some(before));
+        assert_eq!(dirty_files(&dir), Some(0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_line_is_new_in_one_commit_only() {
+        let dir = temp_dir("amend");
+        yours(&dir, &["init", "-b", "main"]);
+        let write = |lines: &[&str]| {
+            std::fs::write(dir.join("a.rs"), lines.join("\n") + "\n").unwrap();
+            yours(&dir, &["add", "."]);
+        };
+        // What the last commit is recorded with: its diff, and its new lines.
+        let recorded = || {
+            let new = new_lines(&dir);
+            let m = commit_event(&dir, &new, Utc::now(), None).meta;
+            let stat = m.files_changed.zip(m.lines_added).zip(m.lines_removed);
+            (stat, added_lines(&dir, &new))
+        };
+        let lines = |l: &[&str]| Some(l.iter().map(|l| l.to_string()).collect::<Vec<_>>());
+        let (one, two, three) = (
+            "let first_line = 1;",
+            "let second_line = 2;",
+            "let third_line = 3;",
+        );
+        write(&[one]);
+        yours(&dir, &["commit", "-m", "commit (amend): not one"]);
+        assert_eq!(recorded(), (Some(((1, 1), 0)), lines(&[one])));
+
+        // Amended with a line more, then only its message.
+        write(&[one, two]);
+        yours(&dir, &["commit", "--amend", "-m", "first"]);
+        assert_eq!(recorded(), (Some(((1, 1), 0)), lines(&[two])));
+        yours(&dir, &["commit", "--amend", "-m", "the first"]);
+        assert_eq!(recorded(), (Some(((0, 0), 0)), lines(&[])));
+
+        // The commit after an amended one is a commit like any other.
+        yours(&dir, &["checkout", "-b", "side"]);
+        write(&[one, two, three]);
+        yours(&dir, &["commit", "-m", "third"]);
+        assert_eq!(recorded(), (Some(((1, 1), 0)), lines(&[three])));
+
+        // Copied to another branch, then taken back.
+        yours(&dir, &["checkout", "main"]);
+        std::fs::write(dir.join("b.rs"), "let elsewhere = 0;\n").unwrap();
+        yours(&dir, &["add", "."]);
+        yours(&dir, &["commit", "-m", "other"]);
+        yours(&dir, &["cherry-pick", "side"]);
+        assert_eq!(recorded(), (None, None));
+        yours(&dir, &["revert", "--no-edit", "HEAD"]);
+        assert_eq!(recorded(), (None, None));
+
+        // A merge, and what amending it adds.
+        yours(&dir, &["merge", "--no-ff", "-m", "merge", "side"]);
+        assert_eq!(recorded(), (None, None));
+        std::fs::write(dir.join("b.rs"), "let elsewhere = 1;\n").unwrap();
+        yours(&dir, &["commit", "-a", "--amend", "-m", "merge"]);
+        assert_eq!(
+            recorded(),
+            (Some(((1, 1), 1)), lines(&["let elsewhere = 1;"]))
+        );
+
+        // With no such log, a commit counts whole.
+        yours(&dir, &["config", "core.logAllRefUpdates", "false"]);
+        yours(&dir, &["checkout", "side"]);
+        std::fs::remove_dir_all(dir.join(".git/logs")).unwrap();
+        write(&[one, two, three, "let fourth_line = 4;"]);
+        yours(&dir, &["commit", "--amend", "-m", "third"]);
+        assert_eq!(new_lines(&dir), NewLines::All);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_worktrees_commits_are_recorded_for_the_main_repo() {
         let dir = temp_dir("wt-commit");
@@ -1225,7 +1625,7 @@ diff --git a/web/package-lock.json b/web/package-lock.json
             &["commit", "--allow-empty", "-m", "from the worktree"],
         );
         assert_eq!(std::fs::read_to_string(&marker).unwrap().trim(), "git-hook");
-        let event = commit_event(&checkout, Utc::now(), None);
+        let event = commit_event(&checkout, &new_lines(&checkout), Utc::now(), None);
         assert_eq!(event.project.as_deref(), Some("main-repo"));
         assert_eq!(event.meta.git_branch.as_deref(), Some("feature-x"));
         assert_ne!(head(&main).0, event.meta.git_branch);

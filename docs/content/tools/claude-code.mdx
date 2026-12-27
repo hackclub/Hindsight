@@ -32,7 +32,7 @@ Each one is a command hook with a timeout of 5, pointing at the daemon's full pa
     "hooks": [
       {
         "type": "command",
-        "command": "\"C:/Users/you/AppData/Local/Hindsight/hindsight-daemon.exe\" emit --source claude-code",
+        "command": "C:/Users/you/AppData/Local/Hindsight/hindsight-daemon.exe emit --source claude-code",
         "timeout": 5
       }
     ]
@@ -40,7 +40,11 @@ Each one is a command hook with a timeout of 5, pointing at the daemon's full pa
 ]
 ```
 
-Slashes are forward ones even on Windows, because Claude Code runs hooks in a POSIX shell (Git Bash there).
+On Windows, Claude Code runs hooks in Git Bash, or in PowerShell if Git for Windows isn't installed. A path written like
+this works in both. One with a space or another special character in it needs quotes, which the two shells write
+differently, so Hindsight looks for Git Bash and writes the form that fits. For PowerShell that's `& 'C:\...'`, with
+`"shell": "powershell"` next to it. If you add or remove Git later, the next [reconnect](/tools#reconnect) updates it. On
+macOS and Linux the path is always quoted.
 
 If the file already existed, Hindsight copies it to `settings.json.before-hindsight` in the same folder before the first
 change, and never overwrites that copy. Your own hooks and settings are left as they are. If an older Hindsight hook or a

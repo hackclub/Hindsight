@@ -17,7 +17,7 @@ import * as path from 'node:path';
 
 import * as vscode from 'vscode';
 
-import { Daemon, DaemonSettings } from './daemon';
+import { Daemon, DaemonSettings, daemonSettings } from './daemon';
 import { LocalPages, PreviewWatch, isPreview } from './preview';
 import { currentProject, projectDay } from './project';
 import { EditBatch, ReviewTracker, Report, fnv1a, formatEffort } from './reports';
@@ -57,8 +57,7 @@ function settings(): DaemonSettings & { enabled: boolean; statusBar: boolean } {
   return {
     enabled: c.get<boolean>('enabled', true),
     statusBar: c.get<boolean>('statusBar', true),
-    dataDir: c.get<string>('dataDir', '').trim(),
-    port: c.get<number>('port', 0),
+    ...daemonSettings(c),
   };
 }
 
@@ -72,6 +71,12 @@ function filePath(uri: vscode.Uri): string | undefined {
     default:
       return undefined;
   }
+}
+
+/** The path a report carries. None until you trust the folder: the daemon runs git where the
+ *  file is. */
+function reportedFile(uri: vscode.Uri): string | undefined {
+  return vscode.workspace.isTrusted ? filePath(uri) : undefined;
 }
 
 function workspaceOf(uri: vscode.Uri): string | undefined {
@@ -134,10 +139,10 @@ function onlyWorkspace(): string | undefined {
 }
 
 /** The file on screen when it isn't a diff, keyed by its version, so the agent changing it
- *  makes it a new read. */
+ *  makes it a new read. None where the file can't be reported: a read is nothing without it. */
 function activeFile(): { key: string; uri: vscode.Uri } | undefined {
   const doc = vscode.window.activeTextEditor?.document;
-  if (!doc || filePath(doc.uri) === undefined) {
+  if (!doc || reportedFile(doc.uri) === undefined) {
     return undefined;
   }
   return { key: `${doc.uri.toString()}@${doc.version}`, uri: doc.uri };
@@ -180,7 +185,7 @@ export function activate(context: vscode.ExtensionContext): void {
     const lines = tracker.takeTyped((i) => (i < doc.lineCount ? doc.lineAt(i).text : undefined));
     return lines.length === 0
       ? undefined
-      : { kind: 'lines', ts: at, file: filePath(doc.uri), workspace: workspaceOf(doc.uri), lines };
+      : { kind: 'lines', ts: at, file: reportedFile(doc.uri), workspace: workspaceOf(doc.uri), lines };
   };
 
   const flush = () => {
@@ -214,6 +219,9 @@ export function activate(context: vscode.ExtensionContext): void {
   const project = (): string | undefined => {
     const uri = vscode.window.activeTextEditor?.document.uri;
     const folder = uri ? vscode.workspace.getWorkspaceFolder(uri) : vscode.workspace.workspaceFolders?.[0];
+    if (!vscode.workspace.isTrusted) {
+      return folder?.name; // All the daemon is told (see `reportedFile`).
+    }
     return currentProject(
       uri?.scheme === 'file' ? uri.fsPath : undefined,
       folder && { path: folder.uri.scheme === 'file' ? folder.uri.fsPath : undefined, name: folder.name },
@@ -314,7 +322,7 @@ export function activate(context: vscode.ExtensionContext): void {
         const now = Date.now();
         const counts = counter.add(e.contentChanges, now, undoRedo);
         typed = counts.typed > 0;
-        edits.add(key, filePath(doc.uri), workspaceOf(doc.uri), counts, now);
+        edits.add(key, reportedFile(doc.uri), workspaceOf(doc.uri), counts, now);
       }
       // Every change to a file you've typed in moves its lines, whoever made it.
       let tracker = trackers.get(key);
@@ -390,12 +398,12 @@ export function activate(context: vscode.ExtensionContext): void {
       report({
         kind: 'review',
         ts: now,
-        file: filePath(diffOnScreen),
+        file: reportedFile(diffOnScreen),
         workspace: workspaceOf(diffOnScreen),
       });
     }
     if (cfg.enabled && reads.check(now) !== undefined && fileOnScreen) {
-      report({ kind: 'read', ts: now, file: filePath(fileOnScreen), workspace: workspaceOf(fileOnScreen) });
+      report({ kind: 'read', ts: now, file: reportedFile(fileOnScreen), workspace: workspaceOf(fileOnScreen) });
     }
     updatePreview();
     if (now - lastFlush >= FLUSH_MS) {

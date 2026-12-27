@@ -92,12 +92,11 @@ pub async fn stats(
     let now = Utc::now();
     let (start, end, label) = resolve_range(&q, now).map_err(AppError::bad_request)?;
 
-    let rows: Vec<(String, i64, i64, i64, i64, i64)> = sqlx::query_as(
+    let rows: Vec<(String, i64, i64, i64, i64)> = sqlx::query_as(
         "SELECT p.name,
                 COALESCE(SUM(c.hands_on_s), 0)::bigint,
                 COALESCE(SUM(c.watching_s), 0)::bigint,
                 COALESCE(SUM(c.testing_s), 0)::bigint,
-                COALESCE(SUM(c.unattended_s), 0)::bigint,
                 COALESCE(SUM(c.checkins), 0)::bigint
          FROM credited_minutes c JOIN projects p ON p.id = c.project_id
          WHERE c.user_id = $1 AND c.minute >= $2 AND c.minute < $3
@@ -112,13 +111,13 @@ pub async fn stats(
     let human: i64 = rows.iter().map(|r| r.1).sum();
     let ai: i64 = rows.iter().map(|r| r.2).sum();
     let testing: i64 = rows.iter().map(|r| r.3).sum();
-    let unattended: i64 = rows.iter().map(|r| r.4).sum();
-    let checkins: i64 = rows.iter().map(|r| r.5).sum();
+    let unattended = crate::timedata::unattended(&s.pool, user_id, start, end, &[]).await?;
+    let checkins: i64 = rows.iter().map(|r| r.4).sum();
     let total = human + ai + testing;
 
     let mut projects: Vec<StatsProject> = rows
         .into_iter()
-        .map(|(name, h, a, t, _, _)| (name, h + a + t))
+        .map(|(name, h, a, t, _)| (name, h + a + t))
         .filter(|(_, effort)| *effort > 0)
         .map(|(name, effort)| project_entry(name, effort, total))
         .collect();

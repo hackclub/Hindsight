@@ -17,13 +17,14 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration as StdDuration, Instant};
 
 use anyhow::{Context, Result};
-use chrono::{DateTime, Duration, Local, NaiveDate, NaiveTime, TimeZone, Utc};
+use chrono::{DateTime, Duration, Local, NaiveDate, TimeZone, Utc};
 use hindsight_core::api::{HistoryResponse, RollupsResponse, MAX_HISTORY_DAYS, MAX_SUMMARY_CHARS};
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::config::{Config, Device};
 use crate::db::Db;
-use crate::{git, hook, sync};
+use crate::{git, hook, owner, sync};
 use hindsight_core::rollup::{self, DayRollup, ProjectDay, LOOKAHEAD, LOOKBEHIND, RECOMPUTE_DAYS};
 
 const CACHE_TTL: StdDuration = StdDuration::from_secs(60);
@@ -98,11 +99,7 @@ pub const SETTINGS_CHANGED_KEY: &str = "settings_changed_at";
 
 /// Local midnight at the start of `d`, in UTC (DST-safe).
 pub fn midnight(d: NaiveDate) -> DateTime<Utc> {
-    let naive = d.and_time(NaiveTime::MIN);
-    Local
-        .from_local_datetime(&naive)
-        .earliest()
-        .map_or_else(|| naive.and_utc(), |t| t.with_timezone(&Utc))
+    crate::recap::midnight(&Local, d)
 }
 
 fn local_date(t: DateTime<Utc>) -> NaiveDate {
@@ -250,7 +247,9 @@ pub fn apply_official(days: &mut [DayRollup], resp: &HistoryResponse, today: &st
         day.hand = server.projects.iter().map(|p| p.human_seconds).sum();
         day.ai = server.projects.iter().map(|p| p.ai_assisted_seconds).sum();
         day.test = server.projects.iter().map(|p| p.testing_seconds).sum();
-        day.away = server.projects.iter().map(|p| p.unattended_seconds).sum();
+        day.away = server
+            .unattended_seconds
+            .unwrap_or_else(|| server.projects.iter().map(|p| p.unattended_seconds).sum());
         day.checkins = day
             .checkins
             .max(server.projects.iter().map(|p| p.checkins).sum());
@@ -298,8 +297,11 @@ fn apply_server_extras(days: &mut [DayRollup], resp: &HistoryResponse) {
 
 pub struct History {
     client: reqwest::Client,
-    cache: Mutex<Option<(Instant, Arc<HistoryPayload>)>>,
+    cache: Mutex<Option<Cached>>,
 }
+
+/// When it was made, and whose history from: a sync finding someone else signed in ends it.
+type Cached = (Instant, Option<Uuid>, Arc<HistoryPayload>);
 
 impl History {
     pub fn new() -> Result<Self> {
@@ -347,13 +349,14 @@ impl History {
     }
 
     pub async fn get(&self, db: &Db, cfg: &Config) -> Result<Arc<HistoryPayload>> {
-        if let Some((at, p)) = self
+        let owner = owner::stored(db)?;
+        if let Some((at, whose, p)) = self
             .cache
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .as_ref()
         {
-            if at.elapsed() < CACHE_TTL {
+            if at.elapsed() < CACHE_TTL && *whose == owner {
                 return Ok(p.clone());
             }
         }
@@ -397,7 +400,7 @@ impl History {
             settings: Settings::load(db)?,
         });
         *self.cache.lock().unwrap_or_else(|e| e.into_inner()) =
-            Some((Instant::now(), payload.clone()));
+            Some((Instant::now(), owner, payload.clone()));
         Ok(payload)
     }
 }
@@ -422,7 +425,12 @@ pub fn check_kept(db: &Db, now: DateTime<Utc>) -> Result<u64> {
             continue;
         }
         let mut present = HashSet::new();
-        for file in git::tracked_files(&root).into_iter().take(MAX_SCAN_FILES) {
+        // Git didn't answer (not installed, or it won't read this repo): nothing is known about
+        // the lines, which is not the same as every one of them being gone.
+        let Some(files) = git::tracked_files(&root) else {
+            continue;
+        };
+        for file in files.into_iter().take(MAX_SCAN_FILES) {
             if std::fs::metadata(&file).map_or(true, |m| m.len() > MAX_SCAN_FILE) {
                 continue;
             }
@@ -638,6 +646,14 @@ fn one_line(prompt: &str) -> String {
         .join(" | ")
 }
 
+/// `text` with every control character but the line break made a space. A CLI may print one,
+/// and the server refuses an upload with one in a summary.
+pub fn readable(text: &str) -> String {
+    text.chars()
+        .map(|c| if c.is_control() && c != '\n' { ' ' } else { c })
+        .collect()
+}
+
 /// What a CLI printed, down to the answer: no colour codes, no status lines.
 fn answer_text(out: &[u8]) -> String {
     let raw = String::from_utf8_lossy(out);
@@ -657,7 +673,7 @@ fn answer_text(out: &[u8]) -> String {
         }
         plain.push(c);
     }
-    plain
+    readable(&plain)
         .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty() && *l != "Loaded cached credentials.")
@@ -817,6 +833,7 @@ pub async fn write_summaries(db: &Db, cfg: &Config, history: &History) -> Result
     if !settings.summaries {
         return Ok(0);
     }
+    let whose = owner::stored(db)?;
     let payload = history.get(db, cfg).await?;
     let oldest = (local_date(Utc::now()) - Duration::days(SUMMARY_DAYS))
         .format("%Y-%m-%d")
@@ -846,6 +863,10 @@ pub async fn write_summaries(db: &Db, cfg: &Config, history: &History) -> Result
         let text = ask(agent, &summary_prompt(day))
             .await?
             .with_context(|| format!("{} isn't installed", agent.name))?;
+        // Someone else signed in while the agent wrote: it's not about their day.
+        if owner::stored(db)? != whose {
+            break;
+        }
         db.set_summary(&day.date, &text)?;
         written += 1;
     }
@@ -903,6 +924,7 @@ mod tests {
         ];
         let resp = HistoryResponse {
             days: vec![HistoryDay {
+                unattended_seconds: None,
                 date: "2026-11-20".into(),
                 projects: vec![HistoryProject {
                     project: Some("hindsight".into()),

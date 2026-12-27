@@ -118,7 +118,7 @@ curl -G https://hindsight.example.com/api/review/v1/users/orpheus/time \
 
 | Parameter | Used by | Meaning |
 |---|---|---|
-| `start`, `end` | every window | RFC 3339 (`2026-11-30T14:00:00Z`) or a day (`2026-11-30`). A bare `end` day includes that day. A window is at most 366 days. |
+| `start`, `end` | every window | RFC 3339 (`2026-11-30T14:00:00Z`) or a day (`2026-11-30`). A bare `end` day includes that day. Between the years 2000 and 2100, and a window is at most 366 days. |
 | `projects` | `time`, `days` | Comma-separated names (up to 50), matched ignoring case. |
 | `project` | `spans`, `commits`, `files` | One project name. |
 | `granularity` | `days` | `day` (default) or `hour`. |
@@ -127,7 +127,7 @@ curl -G https://hindsight.example.com/api/review/v1/users/orpheus/time \
 Without `start`, `time` looks back 366 days, and `spans`, `days`, `files` and `commits` look back 7. A `files` window is at most 31 days.
 
 :::tip[Wait for final]
-A `time` answer has `"final": true` once all the person's devices have uploaded past the end of the window, so the numbers are settled. It's best to approve ships against final figures, and you can [cache them](/developers/api/your-time#caching).
+A `time` answer has `"final": true` once all the person's devices have uploaded past the end of the window and everything uploaded is counted, so the numbers are settled. It's best to approve ships against final figures, and you can [cache them](/developers/api/your-time#caching).
 :::
 
 ### Time per file
@@ -267,11 +267,11 @@ A claim freezes the time behind a ship and signs it, so your program has proof o
 </ParamField>
 
 <ParamField body="projects" type="string[]" required>
-  The projects the ship covers.
+  The projects the ship covers, up to 50. One name per entry, so a name can have a comma in it.
 </ParamField>
 
 <ParamField body="start" type="string" required>
-  Start of the window, as RFC 3339 or a day.
+  Start of the window, as RFC 3339 or a day, between the years 2000 and 2100.
 </ParamField>
 
 <ParamField body="end" type="string" required>
@@ -279,7 +279,7 @@ A claim freezes the time behind a ship and signs it, so your program has proof o
 </ParamField>
 
 <ParamField body="external_ref" type="string">
-  Your own id for the ship, up to 200 characters. Reusing it for the same person gives a `409`, so retries are safe.
+  Your own id for the ship, up to 200 characters. Reusing it for the same person gives a `409`, so retries are safe. Ids belong to your program (the OAuth app, or the owner of the API key, whichever of their keys you use), so another program can use the same one.
 </ParamField>
 
 <ParamField body="hours_claimed" type="number">
@@ -314,7 +314,7 @@ You get `201 Created` with:
 
 <Badge color="green" shape="pill">GET</Badge> `/api/review/v1/claims/{id}` <Badge size="sm">review:claims</Badge>
 
-The same answer, plus `still_matches`: whether working the time out again today gives the same figures. If it's `false`, something changed since the claim was made, like a late upload.
+The same answer, plus `still_matches`: whether working out the time of the claim's projects again today gives the same figures. Only those projects are compared, and not how much agent code was kept, which is checked a week later. If it's `false`, something changed since the claim was made, like a late upload.
 
 ### Verify a signature
 

@@ -38,6 +38,7 @@ static_vcruntime = "3.0.0"
 tauri-winres = "0.3.7"
 
 [dev-dependencies]
+chrono-tz = "0.10.4"
 tower = { version = "0.5.3", features = ["util"] }
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]

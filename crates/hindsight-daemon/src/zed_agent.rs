@@ -448,10 +448,9 @@ fn record(
                 crate::attach_usage(fin, tokens, model.map(str::to_string));
             }
         }
-        for e in &events {
-            db.insert_event(e)?;
-        }
-        recorded += events.len();
+        recorded += crate::insert_events(db, &events, |why| {
+            tracing::warn!("dropped an event of Zed's agent: {why}");
+        })?;
         if let Some(p) = &project {
             let lines = hook::ai_line_hashes(&input, hasher);
             if !lines.is_empty() {

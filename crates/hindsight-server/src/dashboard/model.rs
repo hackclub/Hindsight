@@ -155,6 +155,10 @@ pub fn build(
                 d.away += op.unattended_seconds;
                 d.checkins += op.checkins;
             }
+            // Agents in several projects at once are away for one stretch of time.
+            if let Some(away) = o.unattended_seconds {
+                d.away = away;
+            }
         }
         if history.kept.is_some() {
             d.ai_lines_checked = 0;
@@ -879,6 +883,28 @@ pub fn period(unit: Unit, back: i64, today: NaiveDate) -> (NaiveDate, NaiveDate)
     }
 }
 
+/// What a week or month is compared with: the whole one before it, or, while it is still going,
+/// as much of the one before as has passed of this one.
+pub fn same_stretch_before(unit: Unit, back: i64, today: NaiveDate) -> (NaiveDate, NaiveDate) {
+    let (from, _) = period(unit, back, today);
+    let (before, last) = period(unit, back + 1, today);
+    if back > 0 {
+        return (before, last);
+    }
+    let passed = (today - from).num_days();
+    // The month before can be shorter than what has passed of this one.
+    (before, add_days(before, passed).min(last))
+}
+
+/// The picture of the snapshot taken at `ts`: the one with its exact time, or else the nearest one
+/// within [`MATCH_MS`], for pictures stored under their own clock.
+fn picture_at(pictures: &[Picture], ts: i64) -> Option<&Picture> {
+    pictures
+        .iter()
+        .filter(|p| (p.ts - ts).abs() < MATCH_MS)
+        .min_by_key(|p| (p.ts - ts).abs())
+}
+
 pub struct Snapshot<'a> {
     pub date: NaiveDate,
     pub at: String,
@@ -908,7 +934,7 @@ pub fn snapshots(m: &Model) -> Vec<Snapshot<'_>> {
                         let block = d.blocks.iter().find(|b| {
                             b.counted && b.start <= k.ts + 60_000 && b.end >= k.ts - 60_000
                         });
-                        let picture = m.pictures.iter().find(|p| (p.ts - k.ts).abs() < MATCH_MS);
+                        let picture = picture_at(&m.pictures, k.ts);
                         Snapshot {
                             date: d.date,
                             at: hhmm(m.tz, k.ts),
@@ -954,6 +980,7 @@ mod tests {
             match out.iter_mut().find(|x| x.date == *d) {
                 Some(x) => x.projects.push(proj),
                 None => out.push(HistoryDay {
+                    unattended_seconds: None,
                     date: (*d).into(),
                     projects: vec![proj],
                 }),
@@ -1050,6 +1077,42 @@ mod tests {
             period(Unit::Month, 11, today),
             (date("2025-12-01"), date("2025-12-31"))
         );
+    }
+
+    #[test]
+    fn a_period_is_compared_with_the_same_stretch_before() {
+        // A whole month against a whole month, however many days each has.
+        let today = date("2026-12-27");
+        assert_eq!(
+            same_stretch_before(Unit::Month, 1, today),
+            (date("2026-10-01"), date("2026-10-31"))
+        );
+        assert_eq!(
+            same_stretch_before(Unit::Month, 0, today),
+            (date("2026-11-01"), date("2026-11-27"))
+        );
+        // The 31st of March against all of February, not into March.
+        assert_eq!(
+            same_stretch_before(Unit::Month, 0, date("2027-03-31")),
+            (date("2027-02-01"), date("2027-02-28"))
+        );
+        assert_eq!(
+            same_stretch_before(Unit::Week, 0, date("2026-11-26")),
+            (date("2026-11-16"), date("2026-11-19"))
+        );
+    }
+
+    #[test]
+    fn two_snapshots_close_together_keep_their_own_pictures() {
+        let p = |ts| Picture {
+            ts,
+            verified: false,
+        };
+        let all = [p(10_000), p(13_000)];
+        assert_eq!(picture_at(&all, 13_000).map(|p| p.ts), Some(13_000));
+        assert_eq!(picture_at(&all, 10_000).map(|p| p.ts), Some(10_000));
+        assert_eq!(picture_at(&all, 12_000).map(|p| p.ts), Some(13_000));
+        assert!(picture_at(&all, 19_000).is_none());
     }
 
     #[test]

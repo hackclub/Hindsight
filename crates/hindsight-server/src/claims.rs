@@ -109,10 +109,15 @@ async fn chain_heads(pool: &PgPool, user_id: Uuid) -> AppResult<Value> {
     Ok(Value::Object(out))
 }
 
-/// The figures a later recompute must reproduce: every project's and the total's numbers,
-/// without when or whether they were final.
+/// The figures a later recompute must reproduce: every project's numbers (the total only adds
+/// them up), without when or whether they were final. Kept agent code is left out: it is
+/// checked a week after it was written, so it still changes after an honest claim.
 fn figures(r: &TimeReport) -> Value {
-    json!({ "total": r.total, "projects": r.projects, "rules_version": r.rules_version })
+    let mut projects = r.projects.clone();
+    for p in &mut projects {
+        p.work.ai_code_kept = Default::default();
+    }
+    json!(projects)
 }
 
 /// `POST /api/review/v1/claims` (`review:claims`)
@@ -124,8 +129,8 @@ pub async fn create(
     auth.require("review:claims")?;
     let w = timedata::window(Some(&req.start), Some(&req.end), 0, Utc::now())
         .map_err(AppError::bad_request)?;
-    let projects =
-        timedata::project_list(Some(&req.projects.join(","))).map_err(AppError::bad_request)?;
+    let projects = timedata::project_names(req.projects.iter().map(String::as_str))
+        .map_err(AppError::bad_request)?;
     if projects.is_empty() {
         return Err(AppError::bad_request("name the projects the claim covers"));
     }
@@ -158,13 +163,29 @@ pub async fn create(
         json!({ "projects": projects, "start": w.start, "end": w.end }),
     )
     .await?;
-    if let Some(r) = &external_ref {
-        let existing: Option<Uuid> =
-            sqlx::query_scalar("SELECT id FROM claims WHERE user_id = $1 AND external_ref = $2")
-                .bind(t.id)
-                .bind(r)
+    let (key_id, app_id, kind): (Option<Uuid>, Option<Uuid>, &str) = match auth.credential {
+        Credential::ApiKey(id) => (Some(id), None, "api_key"),
+        Credential::OAuth(token) => (
+            None,
+            sqlx::query_scalar("SELECT app_id FROM oauth_tokens WHERE id = $1")
+                .bind(token)
                 .fetch_optional(&s.pool)
-                .await?;
+                .await?,
+            "oauth_app",
+        ),
+    };
+    // Whose ship ids these are: the app's, or the key owner's, whichever of their keys it is.
+    let program_id = app_id.unwrap_or(auth.user_id);
+    if let Some(r) = &external_ref {
+        let existing: Option<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM claims
+             WHERE user_id = $1 AND program_id = $2 AND external_ref = $3",
+        )
+        .bind(t.id)
+        .bind(program_id)
+        .bind(r)
+        .fetch_optional(&s.pool)
+        .await?;
         if let Some(id) = existing {
             return Err(AppError::conflict(format!(
                 "this ship already has a claim: {id}"
@@ -178,17 +199,6 @@ pub async fn create(
     let created_at = Utc::now()
         .duration_trunc(Duration::microseconds(1))
         .unwrap_or_else(|_| Utc::now());
-    let (key_id, app_id, kind): (Option<Uuid>, Option<Uuid>, &str) = match auth.credential {
-        Credential::ApiKey(id) => (Some(id), None, "api_key"),
-        Credential::OAuth(token) => (
-            None,
-            sqlx::query_scalar("SELECT app_id FROM oauth_tokens WHERE id = $1")
-                .bind(token)
-                .fetch_optional(&s.pool)
-                .await?,
-            "oauth_app",
-        ),
-    };
     let claim = json!({
         "version": PAYLOAD_VERSION,
         "issuer": s.cfg.public_url,
@@ -213,8 +223,9 @@ pub async fn create(
     let inserted = sqlx::query(
         "INSERT INTO claims (id, user_id, created_by_key, created_by_app, created_by_name,
                              external_ref, projects, period_start, period_end, hours_claimed,
-                             totals, rules_version, chain_heads, payload, signature, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)",
+                             totals, rules_version, chain_heads, payload, signature, created_at,
+                             program_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)",
     )
     .bind(id)
     .bind(t.id)
@@ -232,6 +243,7 @@ pub async fn create(
     .bind(&payload)
     .bind(&signature)
     .bind(created_at)
+    .bind(program_id)
     .execute(&s.pool)
     .await;
     match inserted {

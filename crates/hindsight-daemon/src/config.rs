@@ -67,6 +67,10 @@ impl Config {
     pub fn device_path(&self) -> PathBuf {
         self.data_dir.join("device.json")
     }
+    /// Where the history of the people who used this computer before you is kept.
+    pub fn previous_dir(&self) -> PathBuf {
+        self.data_dir.join("previous")
+    }
 }
 
 /// Your home folder. `HINDSIGHT_HOME` stands in for it, so a test build can `connect` to a
@@ -151,6 +155,19 @@ pub fn load_or_create_token(cfg: &Config) -> Result<String> {
     let token = hex::encode(bytes);
     write_private(&path, &token)?;
     Ok(token)
+}
+
+/// Create a folder only the current user can open (0700 on Unix).
+pub fn create_private_dir(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new().mode(0o700).create(path)
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::create_dir(path)
+    }
 }
 
 /// Write a file readable only by the current user (0600 on Unix).

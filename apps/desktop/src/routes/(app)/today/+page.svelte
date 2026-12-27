@@ -64,6 +64,8 @@
         <h2 id="time-title" class="card-title">Time today</h2>
         {#if recap?.estimated}
           <span class="card-sub">Estimated on this computer: the server isn’t reachable</span>
+        {:else if !recap && live.recapError && !live.error}
+          <span class="card-sub">Couldn’t load today’s time: {live.recapError}</span>
         {/if}
       </div>
     </div>

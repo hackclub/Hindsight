@@ -49,8 +49,10 @@ mistaken for you. A held-down key counts 3 times, not 30 times a second.
   keyed hash of each one, never the text, and uses it only to count which lines of your
   commits are yours. Only that count is uploaded. Everything else is counts.
 - **The file path goes to the daemon, which never stores it.** It works out the project
-  (the git repo's folder name, or the workspace folder's) and the language from it, and
-  stores only a keyed hash of the path.
+  (the git repo's folder name, a worktree's being its main repo's, or the workspace
+  folder's) and the language from it, and stores only a keyed hash of the path.
+- **Until you trust the folder you opened, reports leave out the file**, and reading one isn't
+  reported: the daemon runs git where the file is.
 - **A file you read goes to the daemon only to check it against the agent's edits.** The
   daemon remembers, for a day, a keyed hash of each file an agent edited, and forgets it
   once you've reviewed it. A file no agent touched leaves no trace.
@@ -81,8 +83,9 @@ extension finds it where the daemon keeps it:
 | Linux   | `$XDG_DATA_HOME/hindsight` (`~/.local/share/hindsight`) |
 
 `HINDSIGHT_DATA_DIR` and `HINDSIGHT_PORT` are respected, as are the `hindsight.dataDir` and
-`hindsight.port` settings. With VS Code Remote (SSH, WSL, containers), the extension runs on
-your side, next to the daemon.
+`hindsight.port` settings. Those two only count in your user settings, so a folder you open
+can't change them. With VS Code Remote (SSH, WSL, containers), the extension runs on your
+side, next to the daemon.
 
 ## Status bar
 
@@ -90,7 +93,7 @@ The eye in the status bar shows your effort today (Hands-on + Watching + Testing
 in: the git repo of the file you have open, else the workspace folder. Point at it for the
 effort ring, drawn like the dashboard's in your theme's colours. Click it to refresh. A
 closed eye means it can't reach the daemon; edits made meanwhile are kept and sent for up to
-9 minutes.
+9 minutes. So are edits the daemon failed to store, though it gives up on those after 20 tries.
 
 **Hindsight: Show Log** says what the extension is connected to. Turn the eye off with
 `hindsight.statusBar`, or the whole extension with `hindsight.enabled`.

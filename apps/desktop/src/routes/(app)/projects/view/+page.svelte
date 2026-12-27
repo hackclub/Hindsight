@@ -176,7 +176,7 @@
 
   <div class="duo">
     <section class="card log-card" aria-labelledby="log-title">
-      <ProjectLog log={p.log} today={d.end}>
+      <ProjectLog project={p.name} log={p.log} today={d.end}>
         {#snippet head()}
           <h2 id="log-title" class="card-title">Recent work</h2>
         {/snippet}

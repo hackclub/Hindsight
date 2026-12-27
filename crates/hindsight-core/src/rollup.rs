@@ -21,7 +21,7 @@ use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 
 /// Bump when the rollup's shape or rules change, so cached days are recomputed.
-pub const VERSION: i64 = 13;
+pub const VERSION: i64 = 14;
 /// Events from this long before a day go into [`compute`] too, so runs that started before
 /// midnight are complete.
 pub const LOOKBEHIND: Duration = Duration::hours(6);
@@ -424,40 +424,6 @@ fn union(mut spans: Vec<(i64, i64)>) -> Vec<(i64, i64)> {
         }
     }
     out
-}
-
-/// Agent run spans: per session, from a run's start to its finish, or to its last activity
-/// when it went quiet for longer than the run timeout.
-fn agent_runs(events: &[&Event]) -> Vec<(i64, i64)> {
-    let timeout = attention::RUN_IDLE_TIMEOUT_SECS * 1000;
-    let mut open: HashMap<Option<&str>, (i64, i64)> = HashMap::new();
-    let mut spans = Vec::new();
-    for e in events.iter().filter(|e| e.kind.is_agent_signal()) {
-        let t = ms(e.ts);
-        let key = e.meta.session_hash.as_deref();
-        if let Some(&(s, last)) = open.get(&key) {
-            if t - last > timeout {
-                spans.push((s, last));
-                open.remove(&key);
-            }
-        }
-        match e.kind {
-            EventKind::AgentRunStarted => {
-                open.entry(key).or_insert((t, t));
-            }
-            EventKind::ToolUsed => {
-                open.entry(key).or_insert((t, t)).1 = t;
-            }
-            EventKind::AgentRunFinished => {
-                if let Some((s, _)) = open.remove(&key) {
-                    spans.push((s, t));
-                }
-            }
-            _ => {}
-        }
-    }
-    spans.extend(open.into_values());
-    union(spans)
 }
 
 /// Seconds of `iv` inside `[lo, hi)`, attributed per minute to a language and a tool.
@@ -937,7 +903,7 @@ pub fn compute(
     }
 
     // Agent run time.
-    let runs = agent_runs(&sorted);
+    let runs = attention::agent_spans(&sorted, now);
     day.agent_seconds = runs
         .iter()
         .map(|&(s, e)| ((e.min(hi) - s.max(lo)).max(0) / 1000) as u64)

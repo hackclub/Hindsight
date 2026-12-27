@@ -59,8 +59,14 @@ fn cookie(
 }
 
 /// Only allow same-site relative redirects. Long enough for an OAuth authorize request.
+/// Browsers drop tabs and newlines from an address, so `/<tab>/evil.com` is `//evil.com`.
 pub fn safe_return_to(s: &str) -> String {
-    if s.starts_with('/') && !s.starts_with("//") && !s.contains('\\') && s.len() < 2048 {
+    if s.starts_with('/')
+        && !s.starts_with("//")
+        && !s.contains('\\')
+        && !s.chars().any(char::is_control)
+        && s.len() < 2048
+    {
         s.to_string()
     } else {
         "/".to_string()
@@ -644,12 +650,16 @@ pub async fn callback(
     // Slack is asked only for a new account (its username, name and picture come from
     // there, copied once) or an old one still named from Hack Club Auth, which takes its
     // Slack name once. Everyone else signs in without a lookup.
-    let known: Option<String> = sqlx::query_scalar("SELECT username FROM users WHERE hca_id = $1")
-        .bind(&info.sub)
-        .fetch_optional(&s.pool)
-        .await?;
+    let known: Option<(String, bool)> = sqlx::query_as(
+        "SELECT username, username_changed_at IS NOT NULL FROM users WHERE hca_id = $1",
+    )
+    .bind(&info.sub)
+    .fetch_optional(&s.pool)
+    .await?;
     let slack = match &known {
-        Some(username) if !named_from_auth(username, &info) => SlackProfile::default(),
+        Some((username, picked)) if *picked || !named_from_auth(username, &info) => {
+            SlackProfile::default()
+        }
         _ => slack_lookup(&s, info.slack_id.as_deref()).await,
     };
     let (user_id, username) = upsert_user(&s.pool, &info, &slack).await?;
@@ -712,13 +722,14 @@ pub async fn upsert_user(
     if let Some((id, username)) = existing {
         set_email(pool, id, info.usable_email().as_deref()).await?;
         // An account named before usernames came from Slack takes its Slack name once, if
-        // it's free. After that the name stays put when the Slack one changes, so links to
+        // it's free and they never picked one themselves. After that the name stays put when the Slack one changes, so links to
         // the profile keep working.
         let wanted = base_username(slack_name, info);
         if slack_name.is_some() && wanted != username && named_from_auth(&username, info) {
             let renamed: Option<String> = sqlx::query_scalar(
                 "UPDATE users SET username = $2, updated_at = now()
-                 WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM users WHERE username = $2)
+                 WHERE id = $1 AND username_changed_at IS NULL
+                   AND NOT EXISTS (SELECT 1 FROM users WHERE username = $2)
                  RETURNING username",
             )
             .bind(id)
@@ -919,6 +930,9 @@ mod tests {
             "/device?user_code=ABCD-EFGH"
         );
         assert_eq!(safe_return_to("//evil.com"), "/");
+        // A browser drops tabs and newlines from an address, which would leave `//evil.com`.
+        assert_eq!(safe_return_to("/\t/evil.com"), "/");
+        assert_eq!(safe_return_to("/\n/evil.com"), "/");
         assert_eq!(safe_return_to("https://evil.com"), "/");
         assert_eq!(safe_return_to("/\\evil"), "/");
     }

@@ -61,6 +61,12 @@ fn slack_like(s: &str) -> bool {
             .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
 }
 
+/// An id written with its dashes, 36 characters. Without them it could be someone's username
+/// (at most 32), and picking another person's id as a name must not bring up their time.
+fn dashed_id(s: &str) -> Option<Uuid> {
+    (s.len() == 36).then(|| Uuid::parse_str(s).ok()).flatten()
+}
+
 /// The user `raw` names: an id, `ident!...`, a Slack id, or a username.
 pub async fn target(pool: &PgPool, raw: &str) -> AppResult<Target> {
     let raw = raw.trim();
@@ -69,7 +75,7 @@ pub async fn target(pool: &PgPool, raw: &str) -> AppResult<Target> {
             "look users up by email with POST /api/review/v1/users/lookup",
         ));
     }
-    let (column, value) = if let Ok(id) = Uuid::parse_str(raw) {
+    let (column, value) = if let Some(id) = dashed_id(raw) {
         ("id::text", id.to_string())
     } else if raw.starts_with("ident!") {
         ("hca_id", raw.to_string())
@@ -280,9 +286,9 @@ pub async fn lookup(
         .collect();
     tools_seen.sort();
     tools_seen.dedup();
-    let open_flag_count = if has_table(&s.pool, "fraud_flags").await? {
+    let open_flag_count = if has_table(&s.pool, FLAGS_TABLE).await? {
         let n: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM fraud_flags WHERE user_id = $1 AND status = 'open'",
+            "SELECT count(*) FROM secrets.fraud_flags WHERE user_id = $1 AND status = 'open'",
         )
         .bind(t.id)
         .fetch_one(&s.pool)
@@ -562,9 +568,9 @@ pub async fn flags(
     let t = target(&s.pool, &id).await?;
     log(&s.pool, &auth, t.id, "flags", json!({})).await?;
     let mut summary = FlagSummary::default();
-    if has_table(&s.pool, "fraud_flags").await? {
+    if has_table(&s.pool, FLAGS_TABLE).await? {
         let rows: Vec<(String, bool, i64)> = sqlx::query_as(
-            "SELECT kind, status = 'open', count(*) FROM fraud_flags
+            "SELECT kind, status = 'open', count(*) FROM secrets.fraud_flags
              WHERE user_id = $1 GROUP BY 1, 2",
         )
         .bind(t.id)
@@ -597,6 +603,10 @@ pub struct Timeline {
     pub has_more: bool,
     pub events: Vec<TimelineEvent>,
 }
+
+/// The review panel's flags. It keeps its tables in a schema of its own, which this server
+/// doesn't search.
+const FLAGS_TABLE: &str = "secrets.fraud_flags";
 
 const TIMELINE_DEFAULT: i64 = 500;
 const TIMELINE_MAX: i64 = 2000;
@@ -674,6 +684,14 @@ mod tests {
         assert!(slack_like("U062UG485EE"));
         assert!(!slack_like("orpheus"));
         assert!(!slack_like("UNDERSCORE_"));
+    }
+
+    #[test]
+    fn an_id_without_dashes_is_a_username() {
+        let id = Uuid::from_u128(0x1234_5678_9abc_def0_1234_5678_9abc_def0);
+        assert_eq!(dashed_id(&id.to_string()), Some(id));
+        assert_eq!(dashed_id(&id.simple().to_string()), None);
+        assert_eq!(dashed_id("orpheus"), None);
     }
 
     #[test]

@@ -12,8 +12,8 @@ use serde_json::{Map, Value};
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Table};
 
 use super::{
-    add_hooks, back_up, is_link, on_path, parse_settings, read_optional, strip_hooks, write_atomic,
-    write_settings, Outcome,
+    add_hooks, back_up, is_link, on_path, parse_settings, read_optional, sh_word, strip_hooks,
+    write_atomic, write_settings, Outcome,
 };
 use crate::config::{self, env_dir};
 
@@ -347,8 +347,13 @@ pub(super) fn disconnect_qwen(dir: &Path) -> Result<Outcome> {
 
 /// Kimi Code's hook command for this binary. It runs hooks through `cmd.exe` on Windows, which
 /// keeps a quoted path as it is, and `sh` elsewhere.
-fn kimi_command(exe: &Path) -> String {
-    format!("\"{}\" emit --source kimi-code", exe.to_string_lossy())
+fn kimi_command(exe: &Path, windows: bool) -> String {
+    let program = if windows {
+        format!("\"{}\"", exe.to_string_lossy())
+    } else {
+        sh_word(exe)
+    };
+    format!("{program} emit --source kimi-code")
 }
 
 fn is_kimi_hook(hook: &Table) -> bool {
@@ -385,7 +390,7 @@ pub(super) fn connect_kimi(dir: &Path, exe: &Path) -> Result<Outcome> {
             path.display()
         )));
     };
-    let command = kimi_command(exe);
+    let command = kimi_command(exe, cfg!(windows));
     let wanted: Vec<Table> = crate::kimi::EVENTS
         .iter()
         .map(|event| kimi_hook(event, &command))
@@ -932,7 +937,15 @@ type = "openai"
         assert_eq!(hooks.get(0).unwrap()["command"].as_str(), Some("notify"));
         assert_eq!(
             hooks.get(1).unwrap()["command"].as_str().unwrap(),
+            kimi_command(&exe(), cfg!(windows))
+        );
+        assert_eq!(
+            kimi_command(&exe(), true),
             format!("\"{}\" emit --source kimi-code", exe().display())
+        );
+        assert_eq!(
+            kimi_command(Path::new("/opt/$x/hindsight-daemon"), false),
+            "'/opt/$x/hindsight-daemon' emit --source kimi-code"
         );
         assert_eq!(doc["providers"]["mock"]["type"].as_str(), Some("openai"));
         assert_eq!(

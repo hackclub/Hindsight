@@ -37,6 +37,7 @@ mod hook;
 mod kimi;
 mod login;
 mod lsp;
+mod owner;
 mod pictures;
 mod presence;
 mod preview;
@@ -387,6 +388,9 @@ fn emit(source: &str) -> Result<()> {
     if let Some(v) = &gemini_payload {
         gemini::annotate(&db, &hasher, v, &mut input, now)?;
     }
+    let session = input.session_id.as_deref().map(|s| hasher.hash(s));
+    // Runs you stopped that ran no hook, found in the agent's log.
+    let mut stopped = Vec::new();
     // Copilot's hooks carry no model, tokens or tool duration: they're read from the session's
     // log (see `copilot`), when there is one.
     if let Some(v) = &copilot_payload {
@@ -395,37 +399,36 @@ fn emit(source: &str) -> Result<()> {
             Some("PostToolUse" | "PostToolUseFailure") => {
                 input.duration_ms = copilot::tool_duration(v);
             }
+            // Stopping its agent runs no hook: the log says when, and the next prompt finds out.
+            Some("UserPromptSubmit") => stopped = copilot::stopped_runs(&db, &hasher, &input),
             _ => {}
-        }
-    }
-    // Stopping Copilot's agent runs no hook: its log says when, and the next prompt finds out.
-    let mut from_transcript = Vec::new();
-    if copilot_payload.is_some() && input.hook_event_name.as_deref() == Some("UserPromptSubmit") {
-        for run in copilot::stopped_runs(&db, &hasher, &input) {
-            let mut fin = hindsight_core::Event::new(
-                run.at.unwrap_or(now),
-                source.clone(),
-                EventKind::AgentRunFinished,
-            )
-            .with_project(input.cwd.as_deref().and_then(hook::project_from_cwd));
-            fin.meta.session_hash = input.session_id.as_deref().map(|s| hasher.hash(s));
-            fin.meta.interrupts = Some(1);
-            attach_usage(&mut fin, &run.usage.tokens(), run.usage.model.clone());
-            attach_reply(&mut fin, run.usage.reply_chars.unwrap_or(0));
-            from_transcript.push(fin);
         }
     }
     // Qwen Code's tokens, headless verdict, and a run you stopped, which ran no hook.
     if let Some(v) = &qwen_payload {
-        if let Some(run) = qwen::annotate(&db, &hasher, v, &mut input, now)? {
+        stopped.extend(qwen::annotate(&db, &hasher, v, &mut input, now)?);
+    }
+    let mut from_transcript = Vec::new();
+    if let (true, Some(s)) = (
+        copilot_payload.is_some() || qwen_payload.is_some(),
+        session.as_deref(),
+    ) {
+        for run in stopped {
+            let Some((at, used)) = hook::end_stopped(&db, s, run, now)? else {
+                continue;
+            };
             let mut fin =
-                hindsight_core::Event::new(run.at, source.clone(), EventKind::AgentRunFinished)
+                hindsight_core::Event::new(at, source.clone(), EventKind::AgentRunFinished)
                     .with_project(input.cwd.as_deref().and_then(hook::project_from_cwd));
-            fin.meta.session_hash = input.session_id.as_deref().map(|s| hasher.hash(s));
+            fin.meta.session_hash.clone_from(&session);
             fin.meta.interrupts = Some(1);
-            attach_usage(&mut fin, &run.usage.tokens, run.usage.model);
-            attach_reply(&mut fin, run.usage.reply_chars);
+            attach_usage(&mut fin, &used.tokens(), used.model);
+            attach_reply(&mut fin, used.reply_chars.unwrap_or(0));
             from_transcript.push(fin);
+        }
+        if input.hook_event_name.as_deref() == Some("Stop") {
+            let usage = input.agent_usage.get_or_insert_default();
+            hook::add_carried(&db, s, usage)?;
         }
     }
     // Kimi Code's headless verdict and tokens (in the session's log).
@@ -512,9 +515,34 @@ fn emit(source: &str) -> Result<()> {
                 if let Some(next) = ends.next_offset {
                     db.kv_set(&key, &next.to_string())?;
                 }
+                // Its subagents' tokens are in files of their own.
+                let mut subagents = if at_stop && source == Source::ClaudeCode {
+                    let s = session_hash.as_deref();
+                    hook::subagent_usage(&db, &hasher, path, s, now)?
+                } else {
+                    Default::default()
+                };
                 if let Some(fin) = finished_run(&mut events) {
-                    attach_usage(fin, &ends.tokens, ends.model);
+                    let mut tokens = ends.tokens;
+                    for model in [None, ends.model.clone()] {
+                        tokens.add(&subagents.remove(&model).unwrap_or_default());
+                    }
+                    attach_usage(fin, &tokens, ends.model);
                     attach_reply(fin, ends.reply_chars);
+                }
+                // An event has one model, and tokens are priced by it: what subagents used of
+                // another one is a finished run of its own. It showed you nothing to read.
+                for (model, tokens) in subagents {
+                    let mut fin = hindsight_core::Event::new(
+                        now,
+                        source.clone(),
+                        EventKind::AgentRunFinished,
+                    )
+                    .with_project(project.clone());
+                    fin.meta.session_hash.clone_from(&session_hash);
+                    attach_usage(&mut fin, &tokens, model);
+                    attach_reply(&mut fin, 0);
+                    events.push(fin);
                 }
                 // Each stopped run ends when you stopped it, before this hook's events.
                 let stopped = ends.stopped.into_iter().map(|(at, tokens, model, chars)| {
@@ -549,9 +577,9 @@ fn emit(source: &str) -> Result<()> {
             }
         }
     }
-    for event in &events {
-        db.insert_event(event)?;
-    }
+    insert_events(&db, &events, |why| {
+        log_emit_error(&anyhow::anyhow!("dropped an event: {why}"));
+    })?;
 
     // Remember lines the agent wrote, to see later how many you kept (local only).
     if let Some(p) = &project {
@@ -565,6 +593,26 @@ fn emit(source: &str) -> Result<()> {
         note_repo(&db, p, cwd)?;
     }
     Ok(())
+}
+
+/// Store events, but for those that aren't sound, whose reasons `dropped` is told. The server
+/// refuses a whole upload over one of them, and once sealed it couldn't be taken out again.
+/// Returns how many were stored.
+pub(crate) fn insert_events(
+    db: &Db,
+    events: &[hindsight_core::Event],
+    dropped: impl Fn(&str),
+) -> Result<usize> {
+    let mut stored = 0;
+    for event in events {
+        if let Err(why) = event.check_text() {
+            dropped(why);
+            continue;
+        }
+        db.insert_event(event)?;
+        stored += 1;
+    }
+    Ok(stored)
 }
 
 /// Whether a Claude Code hook was run by Cursor, which also runs the hooks in
@@ -587,15 +635,29 @@ pub(crate) fn note_repo(db: &Db, project: &str, cwd: &str) -> Result<()> {
     if db.repo_root(project)?.as_deref() != Some(root_s.as_str()) {
         db.upsert_repo(project, &root_s)?;
     }
-    let checked = format!("git_hook_checked:{root_s}");
-    if git::auto_install_enabled() && db.kv_get(&checked)?.is_none() {
-        db.kv_set(&checked, "1")?;
+    if !git::auto_install_enabled() {
+        return Ok(());
+    }
+    // Which repository was checked: one deleted and cloned again to the same place is another,
+    // without the hook. In the same one, a hook that's gone was deleted by you.
+    let key = format!("git_hook_checked:{root_s}");
+    let checked = db.kv_get(&key)?;
+    let made_at = git::made_at(&root).unwrap_or_else(|| ANY_REPO.into());
+    if checked.as_deref() == Some(made_at.as_str()) || (checked.is_some() && made_at == ANY_REPO) {
+        return Ok(());
+    }
+    db.kv_set(&key, &made_at)?;
+    if checked.as_deref() != Some(ANY_REPO) {
         if let Ok(exe) = std::env::current_exe() {
             let _ = git::install_hook(&root, &exe);
         }
     }
     Ok(())
 }
+
+/// Stands for whichever repository was there when it was checked: what older versions noted,
+/// and what is noted where the file system doesn't say when a folder was made.
+const ANY_REPO: &str = "1";
 
 /// Put a finished run's token counts and model id on its event.
 /// The run this hook finishes, if it finishes one.
@@ -640,17 +702,18 @@ fn git_hook() -> Result<()> {
     // An agent's shell says so (CLAUDECODE, OPENCODE_SESSION_ID, CODEX_TOOL_CALL_ID): then
     // the agent made this commit, not you.
     let agent = git::agent_from_env(|name| std::env::var_os(name).is_some_and(|v| !v.is_empty()));
-    let mut event = git::commit_event(&root, Utc::now(), agent);
+    let new = git::new_lines(&root);
+    let mut event = git::commit_event(&root, &new, Utc::now(), agent);
     let db = Db::open(&cfg.db_path())?;
     if let Some(p) = &event.project {
         // `root` is the checkout the commit was made in, which every git command below runs
         // in; the path kept for the project is the main repo's.
         db.upsert_repo(p, &git::recorded_root(&root).to_string_lossy())?;
-        // Who wrote the lines this commit adds: you, only if you typed them in an editor
+        // Who wrote the new lines of this commit: you, only if you typed them in an editor
         // with the Hindsight extension (it left a keyed hash of each line you typed).
         // Everything else (the agent's edits and shell commands, pastes, generated code)
         // isn't yours. Lines and hashes stay here; only the counts are kept.
-        if let Some(lines) = git::added_lines(&root) {
+        if let Some(lines) = git::added_lines(&root, &new) {
             let hasher = db.hasher()?;
             let hashes: Vec<String> = lines.iter().map(|l| hook::line_hash(&hasher, l)).collect();
             let typed = db.claim_typed_lines(p, &hashes)?;
@@ -698,7 +761,7 @@ fn status(cfg: &Config, verify: bool) -> Result<()> {
     );
     println!("  data dir:      {}", cfg.data_dir.display());
     println!(
-        "  events:        {} ({} not yet sealed)",
+        "  events:        {} ({} not yet uploaded)",
         st.event_count, st.pending_events
     );
     match &st.chain_head {
@@ -839,5 +902,65 @@ mod tests {
             &Source::ClaudeCode,
             with(&["CURSOR_AGENT", "CURSOR_CONVERSATION_ID"])
         ));
+    }
+
+    #[test]
+    fn an_event_the_server_would_refuse_is_left_out() {
+        let db = Db::open_in_memory().unwrap();
+        let event = || {
+            hindsight_core::Event::new(Utc::now(), Source::ClaudeCode, EventKind::AgentRunStarted)
+        };
+        let mut bad = event();
+        bad.meta.file_path = Some("C:/Users/me/secret.txt".into());
+        let dropped = std::cell::Cell::new(0);
+        let events = [event(), bad, event()];
+        let stored = insert_events(&db, &events, |_| dropped.set(dropped.get() + 1)).unwrap();
+        assert_eq!((stored, dropped.get()), (2, 1));
+        assert_eq!(db.event_count().unwrap(), 2);
+    }
+
+    #[test]
+    fn a_repo_cloned_again_gets_the_hook_and_a_deleted_hook_stays_gone() {
+        let dir = std::env::temp_dir().join(format!("hindsight-note-{}", uuid::Uuid::now_v7()));
+        let repo = dir.join("proj");
+        let hook = repo.join(".git/hooks/post-commit");
+        let db = Db::open_in_memory().unwrap();
+        let make = || {
+            std::fs::create_dir_all(&repo).unwrap();
+            let init = std::process::Command::new("git")
+                .arg("init")
+                .arg(&repo)
+                .output();
+            assert!(init.unwrap().status.success());
+        };
+        let note = || {
+            note_repo(&db, "proj", repo.to_str().unwrap()).unwrap();
+            hook.exists()
+        };
+        make();
+        if git::made_at(&repo).is_none() {
+            return; // this file system doesn't say when a folder was made
+        }
+        assert!(note());
+        std::fs::remove_file(&hook).unwrap();
+        assert!(!note(), "you deleted it");
+        // Deleted and cloned again.
+        std::fs::remove_dir_all(&repo).unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        make();
+        assert!(note());
+        assert!(note());
+
+        // Noted by an older version, which didn't say which repository it was.
+        let root = git::recorded_root(&repo).to_string_lossy().into_owned();
+        db.kv_set(&format!("git_hook_checked:{root}"), "1").unwrap();
+        std::fs::remove_file(&hook).unwrap();
+        assert!(!note());
+        assert!(!note());
+        std::fs::remove_dir_all(&repo).unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        make();
+        assert!(note());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

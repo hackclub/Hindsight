@@ -2,7 +2,7 @@
   "name": "hindsight",
   "displayName": "Hindsight",
   "description": "Counts your hand coding and diff reviews in Hindsight, the attention-based time tracker for Hack Club.",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "publisher": "hackclub",
   "license": "AGPL-3.0-only",
   "repository": {
@@ -29,7 +29,8 @@
   ],
   "capabilities": {
     "untrustedWorkspaces": {
-      "supported": true
+      "supported": "limited",
+      "description": "Until you trust the folder, Hindsight doesn't tell the daemon which file you're in, and reading a file isn't counted."
     },
     "virtualWorkspaces": true
   },
@@ -59,11 +60,13 @@
         },
         "hindsight.dataDir": {
           "type": "string",
+          "scope": "application",
           "default": "",
           "description": "The daemon's data directory (holds local-token). Empty: HINDSIGHT_DATA_DIR, or the daemon's default."
         },
         "hindsight.port": {
           "type": "number",
+          "scope": "application",
           "default": 0,
           "description": "The daemon's local API port. 0: HINDSIGHT_PORT, or 5292."
         }

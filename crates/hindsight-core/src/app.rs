@@ -53,7 +53,13 @@ const TABLE: &[(&str, &[&str])] = &[
             "idea64",
             "jetbrains-idea",
             "jetbrains-idea-ce",
+            // macOS: the bundle's name, which is also the edition's in Toolbox and Homebrew.
             "intellij idea",
+            "intellij idea ce",
+            "intellij idea community",
+            "intellij idea community edition",
+            "intellij idea ultimate",
+            "intellij idea ultimate edition",
         ],
     ),
     (
@@ -63,6 +69,11 @@ const TABLE: &[(&str, &[&str])] = &[
             "pycharm64",
             "jetbrains-pycharm",
             "jetbrains-pycharm-ce",
+            "pycharm ce",
+            "pycharm community",
+            "pycharm community edition",
+            "pycharm professional",
+            "pycharm professional edition",
         ],
     ),
     (
@@ -152,6 +163,11 @@ pub fn is_known(app: &str) -> bool {
     TABLE.iter().any(|(shown, _)| *shown == app)
 }
 
+/// Every name the known apps go by, lowercase.
+pub fn names() -> impl Iterator<Item = &'static str> {
+    TABLE.iter().flat_map(|(_, names)| names.iter().copied())
+}
+
 /// The app a name belongs to, as the dashboard shows it. Case and a trailing `.exe` or
 /// `.desktop` don't matter, and a reverse-DNS app id (`org.gnome.Ptyxis`) also matches by
 /// its last part. `None` for anything not in the list.
@@ -193,6 +209,7 @@ mod tests {
         assert_eq!(from_name("dev.zed.Zed"), Some("Zed"));
         assert_eq!(from_name("code.desktop"), Some("VS Code"));
         assert_eq!(from_name("jetbrains-rustrover"), Some("RustRover"));
+        assert_eq!(from_name("IntelliJ IDEA CE"), Some("IntelliJ IDEA"));
         assert_eq!(from_name("chrome"), None);
         assert_eq!(from_name(""), None);
         assert_eq!(from_name("code."), None);

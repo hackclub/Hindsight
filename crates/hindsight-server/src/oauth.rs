@@ -978,6 +978,22 @@ pub async fn token(
     Ok(res)
 }
 
+/// Whether `user_id` still has `app_id` connected. Without it nothing new is issued, whatever
+/// code or refresh token the app kept.
+async fn connected(
+    conn: &mut sqlx::PgConnection,
+    app_id: Uuid,
+    user_id: Uuid,
+) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM oauth_grants WHERE app_id = $1 AND user_id = $2)",
+    )
+    .bind(app_id)
+    .bind(user_id)
+    .fetch_one(conn)
+    .await
+}
+
 async fn by_code(pool: &PgPool, app: &App, r: &TokenRequest) -> Result<TokenResponse, OAuthError> {
     let code = r
         .code
@@ -1049,6 +1065,13 @@ async fn by_code(pool: &PgPool, app: &App, r: &TokenRequest) -> Result<TokenResp
         }
         (None, _) => {}
     }
+    if !connected(&mut tx, app.id, user_id).await? {
+        tx.commit().await?;
+        return Err(OAuthError::new(
+            "invalid_grant",
+            "the person disconnected this app",
+        ));
+    }
     let issued = issue(
         &mut tx,
         app.id,
@@ -1111,6 +1134,14 @@ async fn by_refresh(
         return Err(OAuthError::new(
             "invalid_grant",
             "the refresh token expired or was revoked",
+        ));
+    }
+    if !connected(&mut tx, app.id, user_id).await? {
+        revoke_family(&mut tx, family).await?;
+        tx.commit().await?;
+        return Err(OAuthError::new(
+            "invalid_grant",
+            "the person disconnected this app",
         ));
     }
     let scopes = match r.scope.as_deref() {
@@ -1656,6 +1687,14 @@ pub async fn revoke_grant(
     if done.rows_affected() == 0 {
         return Err(AppError::not_found("That app isn’t connected."));
     }
+    // A code the app hasn't used yet would still turn into tokens. This goes before the
+    // tokens: it waits for an exchange of that code already under way, whose tokens the
+    // update below then sees.
+    sqlx::query("DELETE FROM oauth_codes WHERE app_id = $1 AND user_id = $2")
+        .bind(app_id)
+        .bind(user)
+        .execute(&mut *tx)
+        .await?;
     sqlx::query(
         "UPDATE oauth_tokens SET revoked_at = COALESCE(revoked_at, now())
          WHERE app_id = $1 AND user_id = $2",

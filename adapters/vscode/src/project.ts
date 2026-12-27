@@ -6,12 +6,61 @@ import * as path from 'node:path';
 
 import type { ProjectDay, Slices } from './ring';
 
-/** The folder name of the nearest ancestor of `dir` holding `.git`. */
+/** The first 4 KB of a file: a pointer is one short line, and someone may have named a huge
+ *  file `.git`. */
+function readStart(file: string): string {
+  const fd = fs.openSync(file, 'r');
+  try {
+    const buf = Buffer.alloc(4096);
+    return buf.toString('utf8', 0, fs.readSync(fd, buf, 0, buf.length, 0));
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/**
+ * The repository's own git folder, when `checkout` is a linked worktree: its `.git` file
+ * points at `<common>/worktrees/<name>`, whose `commondir` file says where `<common>` is.
+ * `undefined` for an ordinary checkout, and for a submodule, whose git folder has no
+ * `commondir`: it's a repository of its own.
+ */
+function linkedCommonDir(checkout: string): string | undefined {
+  try {
+    // An ordinary checkout's `.git` is a folder, which can't be read like this.
+    const target = /^gitdir:(.*)$/m.exec(readStart(path.join(checkout, '.git')))?.[1].trim();
+    if (!target) {
+      return undefined;
+    }
+    // Both can be relative: to the checkout, and to the folder `commondir` is in.
+    const gitdir = path.resolve(checkout, target);
+    const common = path.resolve(gitdir, fs.readFileSync(path.join(gitdir, 'commondir'), 'utf8').trim());
+    return fs.statSync(common).isDirectory() ? common : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The name of the repository `checkout` belongs to (`main_repo` in the daemon's git.rs): its
+ *  folder's, or for a linked worktree that of the repository it was made from. */
+function mainRepoName(checkout: string): string {
+  const common = linkedCommonDir(checkout);
+  if (common === undefined) {
+    return path.basename(checkout);
+  }
+  const name = path.basename(common);
+  if (name.toLowerCase() === '.git') {
+    return path.basename(path.dirname(common));
+  }
+  // A bare repository, usually `<name>.git`.
+  return name.endsWith('.git') ? name.slice(0, -'.git'.length) : name;
+}
+
+/** The name of the repository `dir` is in: of the nearest ancestor holding `.git`. */
 export function repoName(dir: string, exists: (p: string) => boolean = fs.existsSync): string | undefined {
   let d = path.resolve(dir);
   for (let i = 0; i < 40; i++) {
     if (exists(path.join(d, '.git'))) {
-      return path.basename(d);
+      return mainRepoName(d);
     }
     const up = path.dirname(d);
     if (up === d) {

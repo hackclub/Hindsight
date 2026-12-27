@@ -98,8 +98,13 @@ pub fn window(
 
 /// Project names from `a,b,c`, as given, without blanks or repeats (ignoring case).
 pub fn project_list(raw: Option<&str>) -> Result<Vec<String>, String> {
+    project_names(raw.unwrap_or_default().split(','))
+}
+
+/// `names` as given, checked, without blanks or repeats (ignoring case).
+pub fn project_names<'a>(names: impl Iterator<Item = &'a str>) -> Result<Vec<String>, String> {
     let mut out: Vec<String> = Vec::new();
-    for name in raw.unwrap_or_default().split(',').map(str::trim) {
+    for name in names.map(str::trim) {
         if name.is_empty() || out.iter().any(|o| o.to_lowercase() == name.to_lowercase()) {
             continue;
         }
@@ -181,7 +186,8 @@ pub async fn projects(pool: &PgPool, user_id: Uuid) -> AppResult<Vec<ProjectSumm
 }
 
 /// Whether no event can change `user_id`'s time before `end` any more: every device signed
-/// in has sealed a receipt at least [`FINAL_MARGIN`] after it.
+/// in has sealed a receipt at least [`FINAL_MARGIN`] after it, and everything stored has
+/// been credited.
 pub async fn is_final(pool: &PgPool, user_id: Uuid, end: DateTime<Utc>) -> AppResult<bool> {
     let settled = end + FINAL_MARGIN;
     if settled > Utc::now() {
@@ -196,7 +202,34 @@ pub async fn is_final(pool: &PgPool, user_id: Uuid, end: DateTime<Utc>) -> AppRe
     .bind(settled)
     .fetch_one(pool)
     .await?;
-    Ok(open == 0)
+    Ok(open == 0 && !crate::credit::is_pending(pool, user_id).await?)
+}
+
+/// Unattended time in `[start, end)` against the clock, in all projects or the `wanted` ones
+/// (as [`lowered`] spells them). Agents running in two projects at once are away for one
+/// stretch of time, not two, so a minute counts for its longest one.
+pub async fn unattended(
+    pool: &PgPool,
+    user_id: Uuid,
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+    wanted: &[String],
+) -> sqlx::Result<i64> {
+    sqlx::query_scalar(
+        "SELECT COALESCE(SUM(m.away), 0)::bigint FROM (
+             SELECT max(c.unattended_s) AS away
+             FROM credited_minutes c JOIN projects p ON p.id = c.project_id
+             WHERE c.user_id = $1 AND c.minute >= $2 AND c.minute < $3
+               AND (cardinality($4::text[]) = 0 OR lower(trim(p.name)) = ANY($4))
+             GROUP BY c.minute
+         ) m",
+    )
+    .bind(user_id)
+    .bind(start)
+    .bind(end)
+    .bind(wanted)
+    .fetch_one(pool)
+    .await
 }
 
 fn pct(part: u64, whole: u64) -> Option<u64> {
@@ -347,6 +380,8 @@ pub async fn time_report(
         });
     }
     finish_work(&mut total.work);
+    total.time.unattended_s =
+        secs(unattended(&s.pool, user_id, w.start, w.end, &lowered(wanted)).await?);
     projects.sort_by_key(|p| std::cmp::Reverse(p.time.effort_s));
 
     Ok(TimeReport {
@@ -435,8 +470,10 @@ pub async fn buckets(
     };
     type Row = (String, DateTime<Utc>, String, i64, i64, i64, i64, i64);
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT to_char(date_trunc($5, c.minute AT TIME ZONE $4), $6),
-                date_trunc($5, c.minute AT TIME ZONE $4) AT TIME ZONE $4,
+        // Truncated in the zone but kept as an instant, so the hour that comes twice when
+        // clocks go back is two buckets.
+        "SELECT to_char(date_trunc($5, c.minute, $4) AT TIME ZONE $4, $6),
+                date_trunc($5, c.minute, $4),
                 p.name, SUM(c.hands_on_s)::bigint, SUM(c.watching_s)::bigint,
                 SUM(c.testing_s)::bigint, SUM(c.unattended_s)::bigint, SUM(c.checkins)::bigint
          FROM credited_minutes c JOIN projects p ON p.id = c.project_id
@@ -457,7 +494,7 @@ pub async fn buckets(
     let mut out: Vec<TimeBucket> = Vec::new();
     for (date, start, name, h, wa, te, u, c) in rows {
         let t = TimeFigures::new(secs(h), secs(wa), secs(te), secs(u), secs(c));
-        if out.last().is_none_or(|b| b.date != date) {
+        if out.last().is_none_or(|b| b.start != start) {
             out.push(TimeBucket {
                 date,
                 start,
@@ -475,7 +512,28 @@ pub async fn buckets(
             });
         }
     }
+    let away: Vec<(DateTime<Utc>, i64)> = sqlx::query_as(
+        // As in [`unattended`], per bucket.
+        "SELECT date_trunc($5, m.minute, $4), SUM(m.away)::bigint FROM (
+             SELECT c.minute, max(c.unattended_s) AS away
+             FROM credited_minutes c JOIN projects p ON p.id = c.project_id
+             WHERE c.user_id = $1 AND c.minute >= $2 AND c.minute < $3
+               AND (cardinality($6::text[]) = 0 OR lower(trim(p.name)) = ANY($6))
+             GROUP BY c.minute
+         ) m
+         GROUP BY 1",
+    )
+    .bind(user_id)
+    .bind(w.start)
+    .bind(w.end)
+    .bind(tz)
+    .bind(unit)
+    .bind(lowered(wanted))
+    .fetch_all(pool)
+    .await?;
+    let away: HashMap<DateTime<Utc>, i64> = away.into_iter().collect();
     for b in &mut out {
+        b.total.unattended_s = secs(away.get(&b.start).copied().unwrap_or_default());
         b.projects
             .sort_by_key(|p| std::cmp::Reverse(p.time.effort_s));
     }
@@ -624,6 +682,11 @@ mod tests {
             ["Hindsight", "Byte"]
         );
         assert!(project_list(None).unwrap().is_empty());
+        // A folder can have a comma in its name; a list given as one keeps it.
+        assert_eq!(
+            project_names(["Foo, Bar", "foo, bar", " "].into_iter()).unwrap(),
+            ["Foo, Bar"]
+        );
         assert!(one_project(Some("a,b")).is_err());
         assert_eq!(one_project(Some("A")).unwrap().as_deref(), Some("A"));
         let many = (0..51).map(|i| i.to_string()).collect::<Vec<_>>().join(",");

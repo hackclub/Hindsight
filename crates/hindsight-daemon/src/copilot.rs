@@ -25,7 +25,7 @@
 //! **Stopping the agent** runs no hook at all, not even `Stop` (seen in VS Code 1.149), but the
 //! log gets an `abort` event with its time. At your next prompt the daemon reads the log on
 //! from where it was, and each `abort` there becomes a finished run you stopped, at the time
-//! it happened and with what it used.
+//! it happened and with what it used (unless that was too long ago, see `hook::end_stopped`).
 //!
 //! A log that isn't there or doesn't parse just means no usage.
 //!
@@ -43,7 +43,7 @@ use hindsight_core::privacy::Hasher;
 use serde_json::{json, Map, Value};
 
 use crate::db::Db;
-use crate::hook::{HookInput, ReportedUsage};
+use crate::hook::{HookInput, ReportedUsage, StoppedRun};
 
 fn text<'a>(v: &'a Value, keys: &[&str]) -> Option<&'a str> {
     keys.iter()
@@ -513,13 +513,6 @@ fn run_usage_in(
         cache_read: used.tokens.cache_read,
         cache_write: used.tokens.cache_write,
     })
-}
-
-/// A run you stopped, with what it used.
-pub struct StoppedRun {
-    /// When the log says you stopped it.
-    pub at: Option<DateTime<Utc>>,
-    pub usage: ReportedUsage,
 }
 
 /// The runs of this session you stopped since the log was last read, for a prompt to find:

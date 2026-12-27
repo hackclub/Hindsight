@@ -3,7 +3,7 @@
 The server runs as one container next to Postgres and a daily backup job. GitHub Actions
 builds the image on every push to `main` that touches the server
 ([`server-image.yml`](../.github/workflows/server-image.yml)) and publishes it as
-`ghcr.io/mixidthesilly/hindsight-server:latest`. The VPS only pulls it, so it never has to
+`ghcr.io/hackclub/hindsight-server:latest`. The VPS only pulls it, so it never has to
 compile Rust.
 
 You need: a domain (or subdomain) with an A record pointing at the VPS, Portainer, and an
@@ -103,7 +103,7 @@ Check: `https://hindsight.example.com/health` returns `{"status":"ok",...}`.
 Push to `main`; when **Server image** finishes, open the stack in Portainer, click
 **Update the stack** and turn on **Re-pull image and redeploy**. Every image is also
 tagged with its commit hash: set `HINDSIGHT_IMAGE` to
-`ghcr.io/mixidthesilly/hindsight-server:<sha>` to pin one or roll back.
+`ghcr.io/hackclub/hindsight-server:<sha>` to pin one or roll back.
 
 Stored time is recomputed in the background after an update that changes the crediting
 rules; uploads keep working meanwhile.
@@ -111,7 +111,8 @@ rules; uploads keep working meanwhile.
 ## 6. Backups
 
 The `backup` container writes `hindsight-<date>.sql.gz` once a day (first one at startup)
-into the `hindsight_backups` volume and keeps the last 14. Copy them off the VPS now and
+into the `hindsight_backups` volume and keeps the last 14. If a dump fails, its logs say
+`backup: pg_dump failed` and the older backups all stay. Copy them off the VPS now and
 then: on the host, `docker run --rm -v hindsight_backups:/b alpine ls -l /b` lists them.
 
 To restore one into an empty database:

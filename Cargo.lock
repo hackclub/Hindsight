@@ -2715,6 +2715,7 @@ dependencies = [
  "base64 0.23.1",
  "blake3",
  "chrono",
+ "chrono-tz",
  "clap",
  "core-foundation 0.10.1",
  "core-graphics 0.25.0",

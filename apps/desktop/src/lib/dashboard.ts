@@ -162,6 +162,9 @@ export function addDays(iso: string, n: number): string {
   return isoDay(d);
 }
 
+/** The start of a day's last minute, unix ms. A day isn't always 24 hours: the clocks change. */
+const lastMinute = (iso: string) => localDate(addDays(iso, 1)).getTime() - 60_000;
+
 export function sumMaps(maps: Record<string, number>[]): Share[] {
   const out = new Map<string, number>();
   for (const m of maps) for (const [k, v] of Object.entries(m)) out.set(k, (out.get(k) ?? 0) + v);
@@ -351,7 +354,7 @@ export function fromHistory(h: History): Dashboard {
 
   // ---- today ----
   const blocks = todayRoll?.blocks ?? [];
-  const dayEnd = localDate(end).getTime() + 86_400_000 - 60_000;
+  const dayEnd = lastMinute(end);
   const sessions: Session[] = blocks.map((b) => ({
     start: hhmm(b.start),
     end: hhmm(Math.min(b.end, dayEnd)),
@@ -436,7 +439,7 @@ export function fromHistory(h: History): Dashboard {
     const log: LogDay[] = [];
     for (let i = days.length - 1; i >= 0; i--) {
       const d = days[i];
-      const dEnd = localDate(d.date).getTime() + 86_400_000 - 60_000;
+      const dEnd = lastMinute(d.date);
       const timed: { ts: number; entry: LogEntry }[] = [
         ...d.blocks.filter(mine).map((b) => ({
           ts: b.start,

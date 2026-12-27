@@ -66,6 +66,8 @@
 //!   way, so tapping a key now and then doesn't either. A prompt or an answer to Byte reaches back only as
 //!   long as writing it took, and that time is Hands-on even while an agent works. See
 //!   [`contribution_span`].
+//!   Reading a finished run's result counts after it too ([`reading_time`]), but runs that keep
+//!   finishing with no contribution between them share one contribution window of it.
 //! * **Writing time**: how long you were seen typing or dictating before a prompt, up to
 //!   [`WRITING_LOOKBACK_SECS`]: a pasted prompt is long, but took no writing, and a short one
 //!   you thought about took longer than its length says. The daemon measures it
@@ -197,7 +199,7 @@ pub const GLANCE_SECS: i64 = 15;
 /// credit the same events differently.** The server stores the version (with its configured
 /// windows) and recomputes everyone's stored time when it changes, so no minute stays
 /// credited under rules that no longer apply.
-pub const RULES_VERSION: u32 = 15;
+pub const RULES_VERSION: u32 = 16;
 
 /// How far after `e` credit may count, if `e` is a contribution: `full` (the configured
 /// contribution window), or at most [`QUICK_REPLY_SECS`] for a quick reply. See
@@ -716,7 +718,13 @@ fn analyze(events: &[(Device, &Event)], cfg: &AttentionConfig, now: DateTime<Utc
     let n = cfg.window.num_milliseconds().max(1);
     let now_ms = now.timestamp_millis();
 
-    let mut tagged: Vec<(Device, &Event)> = events.to_vec();
+    // Only presence says you're at the computer. A `UserActive` from anywhere else is a claim
+    // any local program can make, so it isn't a sign of you at all.
+    let mut tagged: Vec<(Device, &Event)> = events
+        .iter()
+        .copied()
+        .filter(|(_, e)| e.kind != EventKind::UserActive || is_os_input(e))
+        .collect();
     tagged.sort_by_key(|(_, e)| (e.ts.timestamp_millis(), rank(e.kind)));
     let sorted: Vec<&Event> = tagged.iter().map(|&(_, e)| e).collect();
 
@@ -879,6 +887,10 @@ fn analyze(events: &[(Device, &Event)], cfg: &AttentionConfig, now: DateTime<Utc
     let near_contribution: Option<Vec<Span>> = cfg.contribution_within.map(|c| {
         let full = c.max(Duration::milliseconds(1));
         let mut spans = Vec::new();
+        // Results read since the last contribution, up to when, and how much more may count.
+        // An agent working in a loop finishes run after run with nobody asking it to.
+        let mut read_to = i64::MIN;
+        let mut read_left = full.num_milliseconds();
         for &(d, e) in &tagged {
             let t = e.ts.timestamp_millis();
             let lines = session_lines.entry(&e.meta.session_hash).or_default();
@@ -893,10 +905,18 @@ fn analyze(events: &[(Device, &Event)], cfg: &AttentionConfig, now: DateTime<Utc
                 let before = before.num_milliseconds().max(1);
                 let after = after.num_milliseconds().max(1);
                 spans.push((t.saturating_sub(before), t.saturating_add(after)));
+                read_left = full.num_milliseconds();
             } else if let Some(r) = reading_time(e, full, *lines) {
-                let span = (t, t.saturating_add(r.num_milliseconds()));
-                spans.push(span);
-                reading.push(span);
+                // Agents finishing together are read over the same time, which counts once.
+                let from = t.max(read_to);
+                let to = t.saturating_add(r.num_milliseconds());
+                let to = to.min(from.saturating_add(read_left));
+                if to > from {
+                    read_left -= to - from;
+                    read_to = to;
+                    spans.push((from, to));
+                    reading.push((from, to));
+                }
             }
             if e.kind == EventKind::AgentRunFinished {
                 *lines = 0;
@@ -1268,6 +1288,14 @@ fn to_unattended(segs: Segs) -> Vec<UnattendedRun> {
             project,
         })
         .collect()
+}
+
+/// When agents ran: every session's runs, as crediting sees them, merged. Milliseconds.
+pub(crate) fn agent_spans(events: &[&Event], now: DateTime<Utc>) -> Vec<Span> {
+    let mut sorted = events.to_vec();
+    sorted.sort_by_key(|e| (e.ts.timestamp_millis(), rank(e.kind)));
+    let runs = collect_runs(&sorted, now.timestamp_millis());
+    merge(runs.iter().map(|r| r.span).collect())
 }
 
 /// Build agent runs from time-sorted events, sorted by start.
@@ -3028,7 +3056,46 @@ mod tests {
         assert!(run_with(&events, &typed_rules(), FAR).is_empty());
         // Without the check, the same events earn the whole hour.
         let unchecked = run_with(&events, &typed_rules().without_prompt_input(), FAR);
-        assert_eq!(total(&unchecked, H), 3_585);
+        assert_eq!(total(&unchecked, H), 3_570);
+    }
+
+    #[test]
+    fn input_nobody_saw_does_not_keep_the_clock_running() {
+        // One real prompt, then a program posts input every 30s while the agent works.
+        let mut events = vec![
+            ev(UserActive, 995),
+            text(ev(PromptSubmitted, 1_000), 40),
+            ev(AgentRunStarted, 1_000),
+            ev(AgentRunFinished, 1_300),
+        ];
+        let honest = run_with(&events, &typed_rules(), FAR);
+        events.extend(
+            (1_010..1_300)
+                .step_by(30)
+                .map(|t| Event::new(ts(t), Source::ClaudeCode, UserActive)),
+        );
+        assert_eq!(run_with(&events, &typed_rules(), FAR), honest);
+    }
+
+    #[test]
+    fn runs_that_finish_on_their_own_share_one_window_of_reading() {
+        // Asked for once, the agent then finishes a run with a long reply every five minutes
+        // for two hours, in front of someone who only moves the mouse.
+        let mut events = vec![text(ev(PromptSubmitted, 1_000), 40)];
+        for t in (1_000..8_200).step_by(300) {
+            events.push(ev(AgentRunStarted, t));
+            let mut done = ev(AgentRunFinished, t + 290);
+            done.meta.reply_len = Some(100_000);
+            events.push(done);
+        }
+        events.extend(presence(990, 8_200));
+        let counted: i64 = run_with(&events, &typed_rules(), FAR)
+            .iter()
+            .map(|(_, s, e)| e - s)
+            .sum();
+        // The prompt's own window, and as much again of reading.
+        assert!(counted <= 2 * DEFAULT_CONTRIBUTION_SECS + 30, "{counted}");
+        assert!(counted > DEFAULT_CONTRIBUTION_SECS, "{counted}");
     }
 
     #[test]
@@ -3148,6 +3215,16 @@ mod tests {
         // A two-line answer leaves only the minimum to read.
         events[2] = finished(1_000, Some(20));
         assert_eq!(after_run(&events), vec![(H, 1_000, 1_000 + MIN_READ_SECS)]);
+        // What its subagents used of another model is a run of its own with nothing to read,
+        // recorded right after it: that adds no time and takes none.
+        for (tokens, read) in [(20, MIN_READ_SECS), (800, 200)] {
+            let mut events = events.clone();
+            events[2] = finished(1_000, Some(tokens));
+            let mut subagent = finished(1_000, Some(50_000));
+            subagent.meta.reply_len = Some(0);
+            events.insert(3, subagent);
+            assert_eq!(after_run(&events), vec![(H, 1_000, 1_000 + read)]);
+        }
     }
 
     #[test]

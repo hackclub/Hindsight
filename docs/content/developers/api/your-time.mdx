@@ -84,7 +84,7 @@ Time outside any project shows up with `name: null`.
 Totals for a window, plus the same figures for each project. It also tells you how the work went: how much code you typed, how much an agent wrote and kept, languages and commits.
 
 <ParamField query="start" type="string" default="366 days ago">
-  Start of the window. RFC 3339 (`2026-11-30T14:00:00Z`) or a day (`2026-11-30`).
+  Start of the window. RFC 3339 (`2026-11-30T14:00:00Z`) or a day (`2026-11-30`), between the years 2000 and 2100.
 </ParamField>
 
 <ParamField query="end" type="string" default="now">
@@ -185,7 +185,7 @@ print(f"{report['total']['effort_s'] / 3600:.1f} hours")
 </ResponseField>
 
 <ResponseField name="final" type="boolean">
-  `true` once all your devices have uploaded past the end of the window, so the figures are settled. See [caching](#caching).
+  `true` once all your devices have uploaded past the end of the window and everything uploaded is counted, so the figures are settled. See [caching](#caching).
 </ResponseField>
 
 <ResponseField name="rules_version" type="string">
@@ -197,7 +197,7 @@ print(f"{report['total']['effort_s'] / 3600:.1f} hours")
 </ResponseField>
 
 <ResponseField name="total" type="object">
-  Every figure below, added up over the projects in the answer.
+  Every figure below, added up over the projects in the answer. The exception is `unattended_s`: agents working in two projects at once while you're away are one stretch of time, so it can be less than the projects' own added up.
 </ResponseField>
 
 <ResponseField name="projects" type="object[]">
@@ -347,7 +347,7 @@ curl "https://hindsight.example.com/api/v1/my/days?tz=Europe/Berlin" \
 
 </Expandable>
 
-`date` is `YYYY-MM-DD` for days and `YYYY-MM-DDTHH:00` for hours, in the zone you asked for. Only days include `languages` and `prompts`.
+`date` is `YYYY-MM-DD` for days and `YYYY-MM-DDTHH:00` for hours, in the zone you asked for. When clocks go back, the hour that comes twice is two buckets with the same `date`; their `start` tells them apart. Only days include `languages` and `prompts`.
 
 `prompts` is how many prompts you sent to agents on that project that day, never what they said. Prompts nobody typed, like headless runs and subagent tasks, aren't in it. It always covers the whole day, even when the window starts or ends partway through. `total` is split into three tiers by length:
 

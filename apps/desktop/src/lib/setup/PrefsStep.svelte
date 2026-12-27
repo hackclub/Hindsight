@@ -1,18 +1,16 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { getStartAtLogin, setStartAtLogin } from '#lib/api.ts';
-  import { live } from '#lib/live.svelte.ts';
   import { preview } from '#lib/settings/account.svelte.ts';
   import AppearanceTab from '#lib/settings/AppearanceTab.svelte';
   import SummaryPicker from '#lib/settings/SummaryPicker.svelte';
   import type { Settings } from '#lib/api.ts';
   import { next, say } from './flow.svelte';
-  import { change, current } from './settings.svelte';
+  import { change, current, ready } from './settings.svelte';
 
   say('nerd', 'Pick whichever look you like. Light, dark, or let your computer decide.');
 
-  // Settings saved before the history has loaded would overwrite the real ones with defaults.
-  const ready = $derived(preview || !!live.history);
+  const canChange = $derived(ready());
   const settings = $derived(current());
 
   // ---- start at login: null when this build can't (a development build) ----
@@ -88,7 +86,7 @@
             <span class="st-hint">Your agent sums up each day in a few lines.</span>
           </div>
           <div class="st-control">
-            <SummaryPicker {settings} labelledby="su-sum-label" disabled={!ready || busy} onchange={changeSummaries} />
+            <SummaryPicker {settings} labelledby="su-sum-label" disabled={!canChange || busy} onchange={changeSummaries} />
           </div>
         </div>
 

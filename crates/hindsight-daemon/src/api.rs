@@ -184,6 +184,21 @@ async fn post_events(
     // event the server would refuse must never enter the chain.
     for e in &events {
         e.check_text().map_err(ApiError::bad_request)?;
+        if e.schema_version != hindsight_core::SCHEMA_VERSION {
+            return Err(ApiError::bad_request("unsupported schema_version"));
+        }
+        // What only the daemon sees for itself. Anyone else saying it is making it up, and the
+        // rest of what counts leans on it.
+        if e.source == Source::Daemon
+            || matches!(
+                e.kind,
+                EventKind::UserActive | EventKind::FocusLost | EventKind::Receipt
+            )
+        {
+            return Err(ApiError::bad_request(
+                "only Hindsight itself records presence and receipts",
+            ));
+        }
         if matches!(e.kind, EventKind::TestStarted | EventKind::TestInput) {
             return Err(ApiError::bad_request("only Hindsight itself records tests"));
         }
@@ -248,6 +263,9 @@ async fn post_note(
     Ok(Json(serde_json::json!({ "recorded": true })))
 }
 
+/// How long a snapshot waits for git to describe the repo.
+const SNAPSHOT_GIT_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// A manual marker that says "I am here and working". When the project's repo is known it
 /// also notes the branch, commit and how many files are changed. The desktop app keeps a
 /// picture of the screen next to it, which `pictures` uploads on its own: the event never
@@ -271,12 +289,16 @@ async fn post_snapshot(State(s): State<AppState>, picture: Bytes) -> ApiResult<s
         None => None,
     };
     if let Some(root) = root.map(std::path::PathBuf::from).filter(|r| r.is_dir()) {
-        let (branch, commit, dirty) = tokio::task::spawn_blocking(move || {
+        let look = tokio::task::spawn_blocking(move || {
             let (b, c) = git::head(&root);
             (b, c, git::dirty_files(&root))
-        })
-        .await
-        .map_err(|e| anyhow::anyhow!(e))?;
+        });
+        // The app is waiting for the time that names the picture, so a slow repository (a huge
+        // one, or on a drive that went away) costs the details, not the snapshot.
+        let (branch, commit, dirty) = match tokio::time::timeout(SNAPSHOT_GIT_WAIT, look).await {
+            Ok(found) => found.map_err(|e| anyhow::anyhow!(e))?,
+            Err(_) => (None, None, None),
+        };
         event.meta.git_branch = branch.map(|b| {
             b.chars()
                 .take(hindsight_core::event::MAX_BRANCH_CHARS)
@@ -357,12 +379,15 @@ async fn get_summary_agents(State(s): State<AppState>) -> ApiResult<history::Sum
     Ok(Json(history::summary_agents(&payload.days).await))
 }
 
-/// New settings. An app that predates the picture setting or the summary agent doesn't send
-/// it, and saving its other settings mustn't change those.
+/// New settings: the ones that changed. Whatever isn't sent stays as it is, so saving one
+/// setting never undoes another that was changed elsewhere.
 #[derive(Debug, serde::Deserialize)]
 struct SettingsRequest {
-    plan_monthly_usd: Option<f64>,
-    summaries: bool,
+    /// Missing: keep it. `null`: no plan.
+    #[serde(default, deserialize_with = "present")]
+    plan_monthly_usd: Option<Option<f64>>,
+    #[serde(default)]
+    summaries: Option<bool>,
     #[serde(default)]
     upload_pictures: Option<bool>,
     /// Missing: keep it. `null`: automatic. An id: that agent.
@@ -385,6 +410,7 @@ async fn post_settings(
 ) -> ApiResult<Settings> {
     if req
         .plan_monthly_usd
+        .flatten()
         .is_some_and(|v| !v.is_finite() || !(0.0..=10_000.0).contains(&v))
     {
         return Err(ApiError::bad_request(
@@ -398,8 +424,8 @@ async fn post_settings(
     }
     let saved = Settings::load(&s.db)?;
     Settings {
-        plan_monthly_usd: req.plan_monthly_usd,
-        summaries: req.summaries,
+        plan_monthly_usd: req.plan_monthly_usd.unwrap_or(saved.plan_monthly_usd),
+        summaries: req.summaries.unwrap_or(saved.summaries),
         upload_pictures: req.upload_pictures.unwrap_or(saved.upload_pictures),
         summary_agent: req.summary_agent.unwrap_or(saved.summary_agent),
     }
@@ -515,15 +541,17 @@ pub struct Connection {
     pub last_seen: Option<chrono::DateTime<Utc>>,
 }
 
-/// Whether Claude Code's settings run our hooks.
+/// Whether Claude Code's settings (`$CLAUDE_CONFIG_DIR` or `~/.claude`) run our hooks.
 fn claude_hooks_installed() -> bool {
-    let Some(home) = crate::config::home_dir() else {
-        return false;
-    };
-    ["settings.json", "settings.local.json"].iter().any(|f| {
-        std::fs::read_to_string(home.join(".claude").join(f))
-            .is_ok_and(|s| s.contains("hindsight-daemon emit"))
-    })
+    crate::config::env_dir("CLAUDE_CONFIG_DIR")
+        .or_else(|| crate::config::home_dir().map(|h| h.join(".claude")))
+        .is_some_and(|dir| {
+            ["settings.json", "settings.local.json"].iter().any(|f| {
+                std::fs::read_to_string(dir.join(f)).is_ok_and(|s| {
+                    s.contains("hindsight-daemon") && s.contains("emit --source claude-code")
+                })
+            })
+        })
 }
 
 /// Whether Codex's user `hooks.json` (`$CODEX_HOME` or `~/.codex`) has our hooks. Codex
@@ -1405,6 +1433,46 @@ pub(crate) mod project_attribution_tests {
             post(&s, "/v1/settings", unknown).await,
             StatusCode::BAD_REQUEST
         );
+    }
+
+    #[tokio::test]
+    async fn saving_one_setting_keeps_the_others() {
+        let s = state();
+        let all = r#"{"plan_monthly_usd":20,"summaries":false,"upload_pictures":false}"#;
+        assert_eq!(post(&s, "/v1/settings", all).await, StatusCode::OK);
+        let one = r#"{"upload_pictures":true}"#;
+        assert_eq!(post(&s, "/v1/settings", one).await, StatusCode::OK);
+        let saved = Settings::load(&s.db).unwrap();
+        assert_eq!(saved.plan_monthly_usd, Some(20.0));
+        assert!(!saved.summaries && saved.upload_pictures);
+        let none = r#"{"plan_monthly_usd":null}"#;
+        assert_eq!(post(&s, "/v1/settings", none).await, StatusCode::OK);
+        assert_eq!(Settings::load(&s.db).unwrap().plan_monthly_usd, None);
+    }
+
+    #[tokio::test]
+    async fn only_hindsight_says_you_were_there() {
+        let s = state();
+        let mut receipt = Event::new(Utc::now(), Source::Git, EventKind::Receipt);
+        receipt.meta.receipt = Some(format!("1795000000000.{}", "a".repeat(64)));
+        let mut newer = Event::new(Utc::now(), Source::Editor, EventKind::EditorActivity);
+        newer.schema_version += 1;
+        for e in [
+            Event::new(Utc::now(), Source::Daemon, EventKind::UserActive),
+            Event::new(Utc::now(), Source::ClaudeCode, EventKind::UserActive),
+            Event::new(Utc::now(), Source::Editor, EventKind::FocusLost),
+            Event::new(Utc::now(), Source::Daemon, EventKind::ToolUsed),
+            receipt,
+            newer,
+        ] {
+            let body = serde_json::to_string(&vec![&e]).unwrap();
+            let st = post(&s, "/v1/events", &body).await;
+            assert_eq!(st, StatusCode::BAD_REQUEST, "{e:?}");
+        }
+        assert_eq!(s.db.event_count().unwrap(), 0);
+        let edit = Event::new(Utc::now(), Source::Editor, EventKind::EditorActivity);
+        let body = serde_json::to_string(&vec![edit]).unwrap();
+        assert_eq!(post(&s, "/v1/events", &body).await, StatusCode::OK);
     }
 
     #[tokio::test]
