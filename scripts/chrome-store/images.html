@@ -27,8 +27,7 @@ h1 { position: absolute; left: 64px; font-size: 80px; font-weight: 500; line-hei
 
 .marks { position: absolute; left: 64px; right: 64px; top: 716px; font-size: 22px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .marks span { position: absolute; }
-/* the promo tiles are the website's banner, cut to size */
-.banner { background: #121212 url(/website/share.png) no-repeat; }
+.name { position: absolute; z-index: 1; font-weight: 500; line-height: 1; letter-spacing: -0.05em; }
 </style>
 
 <section id="screenshot-1">
@@ -52,8 +51,8 @@ h1 { position: absolute; left: 64px; font-size: 80px; font-weight: 500; line-hei
   <div class="marks"><span style="left: 0">Your agent builds</span><span style="left: 20%">You test</span><span style="left: 60%">You write the next prompt</span></div>
 </section>
 
-<section id="promo-small" class="banner" style="background-size: 541px; background-position: -53px -24px"></section>
-<section id="promo-marquee" class="banner" style="background-size: 1400px; background-position: 0 -190px"></section>
+<section id="promo-small"><p class="name" style="left: 150px; top: 94px; font-size: 64px">Hindsight</p></section>
+<section id="promo-marquee"><p class="name" style="left: 458px; top: 140px; font-size: 190px">Hindsight</p></section>
 
 <canvas id="dots"></canvas>
 
@@ -121,6 +120,17 @@ function field(x, y, w, h, cell, color, size, keep = 1) {
   ctx.fill();
 }
 
+/** The landing page's blue along the bottom, coming apart into dots on its way up. */
+function blue(top, deep, cell) {
+  ctx.fillStyle = '#1a4be0'; ctx.beginPath();
+  for (let q = 0; q * cell < H; q++) for (let i = 0; i * cell < W; i++) {
+    const X = (i + .5) * cell, Y = (q + .5) * cell, edge = top - deep * .35 * Math.sin(X / W * 5.2 + .9);
+    const k = (Y - edge) / deep + (BAYER[(q & 7) * 8 + (i & 7)] - .5) * .3; if (k < .06) continue;
+    const size = Math.min(.74, k * .74) * cell; ctx.moveTo(X + size, Y); ctx.arc(X, Y, size, 0, 7);
+  }
+  ctx.fill();
+}
+
 ({
   'screenshot-1'() {
     lettering('localhost', 100, 772, 196, 6.4);
@@ -136,6 +146,8 @@ function field(x, y, w, h, cell, color, size, keep = 1) {
     part(0, 1, '#5b84ff'); part(1, 3, '#a3bdfc'); part(3, 5, '#f1f1f2');
     cat('happy', 698, 578, 1.04, 3.9, [-.3, 0]);
   },
-})[name]?.();
+  'promo-small'() { blue(208, 72, 5); cat('wave', 80, 184, .58, 2, [.3, 0]); },
+  'promo-marquee'() { blue(416, 170, 9); cat('wave', 270, 366, 1.34, 4.2, [.3, 0]); },
+})[name]();
 </script>
 </html>

@@ -22,7 +22,7 @@ Source code: https://github.com/hackclub/Hindsight
 **Homepage URL:** https://hindsight.hackclub.com
 **Support URL:** https://github.com/hackclub/Hindsight/issues
 **Store icon:** `adapters/browser/icons/128.png`
-**Pictures:** `images/`: three screenshots, and the small promo tile and the marquee, which are the website's banner.
+**Pictures:** `images/`: three screenshots, the small promo tile and the marquee.
 
 ## Privacy practices
 
