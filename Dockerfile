@@ -24,6 +24,8 @@ RUN rm -f rust-toolchain.toml
 # The workspace aborts on a panic, which suits the apps. Here it would end every request in flight
 # instead of the one that panicked.
 ENV CARGO_PROFILE_RELEASE_PANIC=unwind
+# Nor does its size matter here, as it does for the apps people download.
+ENV CARGO_PROFILE_RELEASE_OPT_LEVEL=3
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     cargo build --release --locked -p hindsight-server \

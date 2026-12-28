@@ -30,6 +30,7 @@ pub mod state;
 pub mod stats;
 pub mod timedata;
 pub mod ws;
+pub mod zones;
 
 use axum::extract::DefaultBodyLimit;
 use axum::http::{header, HeaderValue};

@@ -42,7 +42,7 @@ fn ms(v: i64) -> Result<DateTime<Utc>, &'static str> {
 }
 
 /// Check the span and the shape of the zone name. Whether Postgres knows the zone is
-/// checked against `pg_timezone_names`.
+/// checked against [`crate::zones`].
 pub fn resolve(q: &HistoryQuery) -> Result<(DateTime<Utc>, DateTime<Utc>), &'static str> {
     let (start, end) = (ms(q.start)?, ms(q.end)?);
     if end <= start {
@@ -86,7 +86,7 @@ fn group(rows: Vec<Row>, away: &HashMap<String, i64>) -> Vec<HistoryDay> {
         .map(|(date, mut projects)| {
             projects.sort_by_key(|p| std::cmp::Reverse(p.effort_seconds()));
             HistoryDay {
-                unattended_seconds: away.get(&date).map(|s| (*s).max(0) as u64),
+                unattended_seconds: Some(away.get(&date).map_or(0, |s| (*s).max(0) as u64)),
                 date,
                 projects,
             }
@@ -100,12 +100,7 @@ pub async fn check(
     q: &HistoryQuery,
 ) -> AppResult<(DateTime<Utc>, DateTime<Utc>)> {
     let range = resolve(q).map_err(AppError::bad_request)?;
-    let known: bool =
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_timezone_names WHERE name = $1)")
-            .bind(&q.tz)
-            .fetch_one(pool)
-            .await?;
-    if !known {
+    if !crate::zones::known(pool, &q.tz).await? {
         return Err(AppError::bad_request("unknown time zone"));
     }
     Ok(range)
@@ -129,18 +124,20 @@ pub async fn load(
     end: DateTime<Utc>,
 ) -> AppResult<HistoryResponse> {
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT to_char(m.minute AT TIME ZONE $2, 'YYYY-MM-DD') AS day,
-                p.name,
-                SUM(m.hands_on_s)::bigint,
-                SUM(m.watching_s)::bigint,
-                SUM(m.testing_s)::bigint,
-                SUM(m.unattended_s)::bigint,
-                SUM(m.checkins)::bigint
-         FROM credited_minutes m
+        // Added up by day and project first: a year has far more minutes than days, and naming
+        // the day and the project of each is most of the work.
+        "SELECT to_char(m.day, 'YYYY-MM-DD'), p.name, m.h, m.w, m.t, m.u, m.c
+         FROM (
+             SELECT (minute AT TIME ZONE $2)::date AS day, project_id,
+                    SUM(hands_on_s)::bigint AS h, SUM(watching_s)::bigint AS w,
+                    SUM(testing_s)::bigint AS t, SUM(unattended_s)::bigint AS u,
+                    SUM(checkins)::bigint AS c
+             FROM credited_minutes
+             WHERE user_id = $1 AND minute >= $3 AND minute < $4
+             GROUP BY 1, 2
+         ) m
          JOIN projects p ON p.id = m.project_id
-         WHERE m.user_id = $1 AND m.minute >= $3 AND m.minute < $4
-         GROUP BY 1, 2
-         ORDER BY 1",
+         ORDER BY m.day, p.name",
     )
     .bind(user_id)
     .bind(tz)
@@ -152,11 +149,14 @@ pub async fn load(
     // Agents running in two projects at once are away for one stretch of time, not two, so a
     // minute counts for its longest one.
     let away: Vec<(String, i64)> = sqlx::query_as(
-        "SELECT to_char(m.minute AT TIME ZONE $2, 'YYYY-MM-DD'), SUM(m.away)::bigint
-         FROM (SELECT minute, max(unattended_s) AS away FROM credited_minutes
-               WHERE user_id = $1 AND minute >= $3 AND minute < $4
-               GROUP BY minute) m
-         GROUP BY 1",
+        "SELECT to_char(d.day, 'YYYY-MM-DD'), d.away
+         FROM (
+             SELECT (m.minute AT TIME ZONE $2)::date AS day, SUM(m.away)::bigint AS away
+             FROM (SELECT minute, max(unattended_s) AS away FROM credited_minutes
+                   WHERE user_id = $1 AND minute >= $3 AND minute < $4 AND unattended_s > 0
+                   GROUP BY minute) m
+             GROUP BY 1
+         ) d",
     )
     .bind(user_id)
     .bind(tz)
