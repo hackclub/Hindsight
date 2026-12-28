@@ -9,28 +9,19 @@ With the extension, trying out your site on `localhost` counts as [testing time]
 
 ## Install it
 
-It isn't in the Chrome Web Store, so you add it to the browser yourself. The files come with the app, and setup has a step for it. If you skipped that step, open Settings > Setup and click **Add to browser**.
+Add [Hindsight from the Chrome Web Store](https://chromewebstore.google.com/detail/hindsight/nkdnjmhfkikhggffefagblfhabglcjpl). That page works in Edge, Brave and the others too; if yours asks whether to allow extensions from other stores, say yes.
 
-<Steps>
-  <Step title="Open the extensions page">
-    Copy `chrome://extensions` from Hindsight and paste it into your browser's address bar. It works in Edge, Brave and the others too. Browsers don't let an app open this page for you.
-  </Step>
-  <Step title="Turn on Developer mode">
-    The switch is on that page.
-  </Step>
-  <Step title="Load the folder">
-    Press **Load unpacked**, then paste the path Hindsight shows into the window that opens. On a Mac, press Cmd+Shift+G there first. **Show folder** opens it in your file manager.
-  </Step>
-  <Step title="Wait for the check mark">
-    Hindsight says "Connected" as soon as the browser has loaded the extension.
-  </Step>
-</Steps>
+It needs version 0.2.1 of the app or newer. Setup has a step for it, and so does Settings > Setup, under **Add to browser**. Hindsight says "Connected" as soon as the browser has the extension.
 
 To see it work, open your site on `localhost` and click the extension. It says "Testing" and the project the time goes to.
 
-The browser loads the extension from that folder each time it starts, so leave the folder where it is. It's `browser-extension` in the [data folder](/getting-started/install#where-hindsight-keeps-its-files). An app update brings it up to date, and the browser picks that up the next time it starts.
+To use it in a second browser or profile, add it there too. To remove it, press **Remove** on your browser's extensions page, `chrome://extensions`.
 
-To use it in a second browser or profile, repeat the steps there. To remove it, press **Remove** on the extensions page.
+### If you loaded it from a folder
+
+Before it was in the store, you added the extension with **Load unpacked**. That copy keeps working: app updates still bring its folder up to date, so leave the folder where it is. It's `browser-extension` in the [data folder](/getting-started/install#where-hindsight-keeps-its-files).
+
+To switch, add the one from the store and then press **Remove** on the old one. Nothing is counted twice while you have both.
 
 ## What it can see
 

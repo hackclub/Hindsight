@@ -341,10 +341,8 @@ export const setProfile = (change: ProfileChange) => invoke<Profile>('set_profil
 export const refreshSlack = () => invoke<Profile>('refresh_slack');
 /** Opens the download page (GitHub releases) in the browser. */
 export const openDownload = () => invoke<void>('open_download');
-/** Writes the browser extension's folder if it isn't there yet, and says where it is. */
-export const browserExtensionFolder = () => invoke<string>('browser_extension_folder');
-/** Shows that folder in the file manager. */
-export const showBrowserExtension = () => invoke<void>('show_browser_extension');
+/** Opens the browser extension's Chrome Web Store page in the browser. */
+export const openExtensionStore = () => invoke<void>('open_extension_store');
 export const getDevices = () => invoke<Device[]>('get_devices');
 export const getLeaderboard = (range: LeaderboardRange, by: LeaderboardBy, page: number) =>
   invoke<Leaderboard>('get_leaderboard', { range, by, page });

@@ -5,10 +5,9 @@ Counts the time you spend testing your own site on `localhost` as Testing in
 
 ## Install
 
-Setup in the desktop app walks you through it, and so does **Add to browser** in Settings >
-Setup. The daemon carries these files and writes them to `browser-extension` in its data
-folder (see [browser.rs](../../crates/hindsight-daemon/src/browser.rs)), and you load that
-folder in the browser.
+Add it from the
+[Chrome Web Store](https://chromewebstore.google.com/detail/hindsight/nkdnjmhfkikhggffefagblfhabglcjpl).
+Setup in the desktop app takes you there, and so does **Add to browser** in Settings > Setup.
 
 To load your own copy instead:
 
@@ -32,7 +31,7 @@ hash of that and works out the time from the input the system saw.
 
 A new file goes in `FILES` in `browser.rs` too; a test there fails until it does. Raise the
 `version` in the manifest with every change, so browsers that already have the extension
-notice it.
+notice it, and upload the new package to the store.
 
 The `key` in the manifest keeps the extension's id the same on every computer. The copy in the
 Chrome Web Store has another one, and the daemon answers only those two: `EXTENSIONS` in

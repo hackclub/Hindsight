@@ -248,7 +248,7 @@ pub fn disconnect(data_dir: &Path) -> Result<bool> {
     Ok(report(&steps))
 }
 
-/// The folder the browser loads the extension from, if you added it (see [`crate::browser`]).
+/// The folder the browser loads the extension from, if you added it by hand (see [`crate::browser`]).
 fn disconnect_browser(data_dir: &Path) -> Result<Outcome> {
     let dir = crate::browser::folder(data_dir);
     Ok(if crate::browser::remove(&dir)? {
