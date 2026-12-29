@@ -13,9 +13,10 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use chrono::{Duration, Utc};
+use chrono::{DateTime, Duration, Utc};
 use hindsight_core::api::{
-    ByteNextResponse, ByteQuestion, CheckinRequest, DaemonStatus, NoteRequest, Recap, SnoozeRequest,
+    ByteNextResponse, ByteQuestion, ByteWaitingResponse, CheckinRequest, DaemonStatus, NoteRequest,
+    Recap, SnoozeRequest,
 };
 use hindsight_core::event::CheckinKind;
 use hindsight_core::{Event, EventKind, EventMeta, Source};
@@ -89,6 +90,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/settings", get(get_settings).post(post_settings))
         .route("/v1/summary-agents", get(get_summary_agents))
         .route("/v1/byte/next", get(byte_next))
+        .route("/v1/byte/waiting", get(byte_waiting))
         .route("/v1/login", get(get_login).post(post_login))
         .route("/v1/login/open", post(post_login_open))
         .route("/v1/login/cancel", post(post_login_cancel))
@@ -972,20 +974,33 @@ async fn get_connections(State(s): State<AppState>) -> ApiResult<Vec<Connection>
     Ok(Json(list))
 }
 
-async fn byte_next(State(s): State<AppState>) -> ApiResult<ByteNextResponse> {
-    let now = Utc::now();
+/// What Byte's decisions depend on, from the last hour's events (`recent`).
+fn byte_context(db: &Db, now: DateTime<Utc>, recent: &[Event]) -> anyhow::Result<byte::Context> {
     // Ask before time stops counting for lack of a contribution.
-    let window = crate::sync::rules(&s.db)
+    let window = crate::sync::rules(db)
         .contribution_within
         .unwrap_or_else(byte::ask_window);
-    let recent = s.db.events_since(now - Duration::hours(1))?;
-    let ctx = byte::Context {
+    Ok(byte::Context {
         now,
-        credit: byte::credit(&recent, window),
-        run_active: byte::run_active(&recent, now, byte::ask_window()),
-        snoozed_until: s.db.kv_get_ms("snoozed_until")?,
-        last_asked: s.db.kv_get_ms("last_asked_at")?,
-    };
+        credit: byte::credit(recent, window),
+        run_active: byte::run_active(recent, now, byte::ask_window()),
+        snoozed_until: db.kv_get_ms("snoozed_until")?,
+        last_asked: db.kv_get_ms("last_asked_at")?,
+    })
+}
+
+/// Whether the question the app got from [`byte_next`] is still worth showing.
+async fn byte_waiting(State(s): State<AppState>) -> ApiResult<ByteWaitingResponse> {
+    let now = Utc::now();
+    let recent = s.db.events_since(now - Duration::hours(1))?;
+    let waiting = byte::still_waiting(&byte_context(&s.db, now, &recent)?);
+    Ok(Json(ByteWaitingResponse { waiting }))
+}
+
+async fn byte_next(State(s): State<AppState>) -> ApiResult<ByteNextResponse> {
+    let now = Utc::now();
+    let recent = s.db.events_since(now - Duration::hours(1))?;
+    let ctx = byte_context(&s.db, now, &recent)?;
     if !byte::should_ask(&ctx) {
         return Ok(Json(ByteNextResponse { question: None }));
     }
@@ -1328,6 +1343,50 @@ pub(crate) mod project_attribution_tests {
             .filter(|e| e.kind == EventKind::CheckinAnswered)
             .map(|e| e.project)
             .collect()
+    }
+
+    #[tokio::test]
+    async fn byte_stops_waiting_once_you_prompt_or_the_agent_finishes() {
+        async fn waiting(s: &AppState) -> bool {
+            let req = Request::builder()
+                .uri("/v1/byte/waiting")
+                .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+                .body(Body::empty())
+                .unwrap();
+            let r = router(s.clone()).oneshot(req).await.unwrap();
+            assert_eq!(r.status(), StatusCode::OK);
+            let body = axum::body::to_bytes(r.into_body(), usize::MAX).await;
+            let answer: ByteWaitingResponse = serde_json::from_slice(&body.unwrap()).unwrap();
+            answer.waiting
+        }
+        let ago = |secs: i64, kind: EventKind| {
+            Event::new(
+                Utc::now() - Duration::seconds(secs),
+                Source::ClaudeCode,
+                kind,
+            )
+        };
+        // Prompted 4 minutes ago, asked 1 minute ago, and the agent is still at it.
+        let asked = || {
+            let s = state();
+            for kind in [EventKind::PromptSubmitted, EventKind::AgentRunStarted] {
+                s.db.insert_event(&ago(240, kind)).unwrap();
+            }
+            let at = Utc::now() - Duration::seconds(60);
+            s.db.kv_set_ms("last_asked_at", at).unwrap();
+            s
+        };
+
+        let s = asked();
+        assert!(waiting(&s).await);
+        s.db.insert_event(&ago(5, EventKind::PromptSubmitted))
+            .unwrap();
+        assert!(!waiting(&s).await);
+
+        let s = asked();
+        s.db.insert_event(&ago(5, EventKind::AgentRunFinished))
+            .unwrap();
+        assert!(!waiting(&s).await);
     }
 
     #[tokio::test]

@@ -16,7 +16,8 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use hindsight_core::api::{
-    ByteNextResponse, CheckinRequest, DaemonStatus, NoteRequest, Recap, SnoozeRequest,
+    ByteNextResponse, ByteWaitingResponse, CheckinRequest, DaemonStatus, NoteRequest, Recap,
+    SnoozeRequest,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -34,6 +35,8 @@ const LOGIN_NAME: &str = "Hindsight";
 /// Passed when the app starts at login: it goes straight to the tray.
 const AUTOSTART_ARG: &str = "--autostart";
 const POLL_INTERVAL: Duration = Duration::from_secs(20);
+/// While a question is showing: how often to check that it's still worth an answer.
+const WAITING_INTERVAL: Duration = Duration::from_secs(5);
 /// A question takes the keyboard so you can just type the answer, but only once you've
 /// stopped typing (and moving the mouse) for this long, so it doesn't catch what you were
 /// typing somewhere else.
@@ -1198,21 +1201,42 @@ fn ensure_start_at_login(app: &AppHandle) {
 
 // ---- background poller --------------------------------------------------------------------------
 
+/// Whether the question the daemon last gave out still needs you: not once you've prompted or
+/// edited since, or the agent is done. A daemon that can't say (an older one, or one that's
+/// restarting) never makes Byte leave.
+async fn still_waiting(app: &AppHandle) -> bool {
+    get_json::<ByteWaitingResponse>(&app.state::<AppState>().client, "/v1/byte/waiting")
+        .await
+        .map_or(true, |r| r.waiting)
+}
+
 /// Ask the daemon every few seconds whether Byte has a question. The daemon decides
-/// (snooze, attention window, rate limit); the app just displays.
+/// (snooze, attention window, rate limit); the app just displays. While a question shows, ask
+/// whether it still matters instead, and have Byte leave once it doesn't.
 fn spawn_poller(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         let mut warned = false;
         loop {
-            tokio::time::sleep(POLL_INTERVAL).await;
             let state = app.state::<AppState>();
-            if state.prompt().is_some() {
-                continue; // already showing something
+            let asking = |p: &BytePrompt| p.mode == Mode::Question;
+            tokio::time::sleep(if state.prompt().as_ref().is_some_and(asking) {
+                WAITING_INTERVAL
+            } else {
+                POLL_INTERVAL
+            })
+            .await;
+            if let Some(showing) = state.prompt() {
+                // The page knows whether you've started an answer, so it decides.
+                if asking(&showing) && !still_waiting(&app).await {
+                    let _ = app.emit_to("byte", "byte:leave", showing.id);
+                }
+                continue;
             }
             match get_json::<ByteNextResponse>(&state.client, "/v1/byte/next").await {
                 Ok(ByteNextResponse { question: Some(q) }) => {
                     warned = false;
-                    // Fetching a question counts as asking it, so it is shown either way.
+                    // Fetching a question counts as asking it, so it is shown either way,
+                    // unless what you were typing was the next prompt.
                     let question = BytePrompt {
                         mode: Mode::Question,
                         id: Some(q.id),
@@ -1223,7 +1247,7 @@ fn spawn_poller(app: AppHandle) {
                     loop {
                         let focus = wait_to_ask(&app).await;
                         // A note opened in that very moment goes first.
-                        if present_byte(&app, &question, focus) {
+                        if !still_waiting(&app).await || present_byte(&app, &question, focus) {
                             break;
                         }
                     }

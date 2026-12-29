@@ -433,6 +433,9 @@ export const setStartAtLogin = (on: boolean) => invoke<boolean>('set_start_at_lo
 
 export const onBytePrompt =(cb: (p: BytePrompt) => void): Promise<UnlistenFn> =>
   listen<BytePrompt>('byte:prompt', (e) => cb(e.payload));
+/** The question with this id no longer matters: you're back at work, or the agent is done. */
+export const onByteLeave = (cb: (id: string | null) => void): Promise<UnlistenFn> =>
+  listen<string | null>('byte:leave', (e) => cb(e.payload));
 
 /** `3725` -> `1h 02m`; `540` -> `9m`; `0` -> `0m`. */
 export function formatDuration(seconds: number): string {

@@ -10,6 +10,9 @@
 //!
 //! Byte's cadence is deliberately separate from the (much shorter) attention window, so it
 //! doesn't pop up every time you glance away from the agent.
+//!
+//! A question is a reminder to look at the agent. Once you're back at work, or the agent is
+//! done, there's nothing to be reminded of and Byte leaves by himself ([`still_waiting`]).
 
 use std::collections::HashMap;
 
@@ -107,6 +110,16 @@ pub fn should_ask(ctx: &Context) -> bool {
     }
     // At most one question per contribution.
     ctx.last_asked.is_none_or(|asked| asked < c.last)
+}
+
+/// Whether the question asked last is still worth an answer: an agent is still running and
+/// you haven't contributed since. Time running out doesn't end it: that's when you need the
+/// reminder most.
+pub fn still_waiting(ctx: &Context) -> bool {
+    let Some(asked) = ctx.last_asked else {
+        return false;
+    };
+    ctx.run_active && ctx.credit.is_none_or(|c| c.last <= asked)
 }
 
 /// What the agent has mostly been doing since your last contribution, from its tool names
@@ -278,6 +291,26 @@ mod tests {
         c.credit = Some(full(240));
         c.now = ts(450);
         assert!(should_ask(&c));
+    }
+
+    #[test]
+    fn a_question_waits_until_you_are_back_or_the_agent_is_done() {
+        let mut c = ctx(250, Some(0));
+        assert!(!still_waiting(&c)); // nothing asked
+        c.last_asked = Some(ts(200));
+        assert!(still_waiting(&c));
+        // Your time ran out, or your last contribution is too old to be looked at.
+        c.now = ts(4000);
+        assert!(still_waiting(&c));
+        c.credit = None;
+        assert!(still_waiting(&c));
+        // You prompted after he asked.
+        c.credit = Some(full(210));
+        assert!(!still_waiting(&c));
+        // The agent finished.
+        c.credit = Some(full(0));
+        c.run_active = false;
+        assert!(!still_waiting(&c));
     }
 
     #[test]

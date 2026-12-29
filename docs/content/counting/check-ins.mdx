@@ -20,7 +20,7 @@ Byte speaks only when all of these are true:
 
 "About to run out" means the last 2 minutes. With the default 5 minutes of reach, he asks 3 to 5 minutes after your last contribution. After a quick reply like "continue", which only buys a minute, he asks in its last 30 seconds.
 
-The desktop app asks the daemon every 20 seconds, so he can take up to that long to show up. If you keep prompting or editing, the time never gets low and he stays out of your way. That's true across agents too: switching between sessions and prompting them keeps him away.
+The desktop app asks the daemon every 20 seconds, so he can take up to that long to show up. He also waits for a pause in your typing. If you were typing your next prompt, he doesn't show up at all. If you keep prompting or editing, the time never gets low and he stays out of your way. That's true across agents too: switching between sessions and prompting them keeps him away.
 
 He asks at most once per contribution, so he doesn't pop up every time you glance away.
 
@@ -55,7 +55,9 @@ The check-in goes to the project you were last working in, looking back 30 minut
 
 **Skip** (or Esc) closes him and earns nothing. The daemon only notes that you skipped, so he doesn't ask again for that stretch.
 
-If you ignore him, he stays on screen until you answer or skip. He doesn't time out or ask a second question. Meanwhile the clock keeps running down. When your last contribution's reach ends, the rest of the run is unattended.
+If you ignore him, he stays on screen while there's still something to look at. He leaves by himself, within a few seconds, when you send a prompt or edit something, or when the agent finishes. If you've started typing an answer, he waits for you to send it.
+
+He doesn't ask a second question while he waits. Meanwhile the clock keeps running down. When your last contribution's reach ends, the rest of the run is unattended.
 
 ## Snoozing him
 
