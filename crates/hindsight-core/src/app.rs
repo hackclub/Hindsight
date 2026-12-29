@@ -23,6 +23,8 @@ const TABLE: &[(&str, &[&str])] = &[
         "T3 Code",
         &["t3 code", "t3 code (beta)", "t3 code (nightly)", "t3code"],
     ),
+    // A desktop client for OpenCode. Its Canary builds go by the same name.
+    ("OpenChamber", &["openchamber"]),
     (
         "VS Code",
         &[
@@ -203,6 +205,8 @@ mod tests {
         assert_eq!(from_name("Antigravity IDE.exe"), Some("Antigravity"));
         assert_eq!(from_name("T3 Code (Beta).exe"), Some("T3 Code"));
         assert_eq!(from_name("t3code"), Some("T3 Code"));
+        assert_eq!(from_name("OpenChamber.exe"), Some("OpenChamber"));
+        assert_eq!(from_name("openchamber.desktop"), Some("OpenChamber"));
         assert_eq!(from_name("zed-editor"), Some("Zed"));
         assert_eq!(from_name("WindowsTerminal"), Some(TERMINAL));
         assert_eq!(from_name("org.gnome.Ptyxis"), Some(TERMINAL));
