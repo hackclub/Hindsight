@@ -187,6 +187,18 @@
     "markUrl": "https://openai.com/"
   },
   {
+    "file": "openchamber.svg",
+    "icon": "openchamber",
+    "name": "OpenChamber",
+    "kind": "mono",
+    "source": "openchamber/openchamber@44a83671976f3ceec1051ff0c3073c88716f18c2",
+    "author": "Bohdan Triapitsyn",
+    "licence": "MIT",
+    "url": "https://github.com/openchamber/openchamber",
+    "trademark": true,
+    "markUrl": "https://openchamber.dev/"
+  },
+  {
     "file": "opencode-icon.svg",
     "icon": "logos:opencode-icon",
     "name": "Opencode",
@@ -289,6 +301,18 @@
     "url": "https://github.com/gilbarbara/logos",
     "trademark": true,
     "markUrl": "https://www.sublimetext.com"
+  },
+  {
+    "file": "t3-code.svg",
+    "icon": "t3-code",
+    "name": "T3 Code",
+    "kind": "mono",
+    "source": "pingdotgg/t3code@4825cf1098d0f4ad6636a46593e0bd02b42f938e",
+    "author": "T3 Tools Inc.",
+    "licence": "MIT",
+    "url": "https://github.com/pingdotgg/t3code",
+    "trademark": true,
+    "markUrl": "https://t3.codes"
   },
   {
     "file": "vim.svg",
