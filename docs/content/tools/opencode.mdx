@@ -55,6 +55,16 @@ each, one at a time and in order. It never fails a tool call or prints into Open
 - **Which window.** OpenCode starts one plugin per location and every one sees every location's events. The plugin
   keeps only its own location's, so a prompt isn't counted once per window.
 
+## OpenChamber
+
+[OpenChamber](https://openchamber.dev) is an app that runs OpenCode for you. There's nothing extra to install: it loads
+the same plugin, so its prompts and runs show up under OpenCode, and typing in its desktop app counts as being in an
+agent app. Your time in its window shows up as OpenChamber.
+
+- **In a browser or on your phone**, OpenChamber's window isn't one Hindsight knows, so prompts you send from there
+  don't count.
+- **From another computer**, install Hindsight on both, as with [T3 Code](/tools/t3-code#driving-an-agent-on-another-computer).
+
 ## Things to know
 
 - **The daemon it uses.** In order: the `command` option for the plugin, the `HINDSIGHT_DAEMON_BIN` environment

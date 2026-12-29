@@ -86,6 +86,8 @@ pub const DEFAULT_AGENT_APPS: &[&str] = &[
     "t3 code (beta)",
     "t3 code (nightly)",
     "t3code",
+    // OpenChamber, which runs OpenCode here or on another computer
+    "openchamber",
     // Editors
     "code",
     "code - insiders",
@@ -1017,6 +1019,10 @@ mod tests {
         assert_eq!(classify(&["Code", "Visual Studio Code"], &apps), AGENT);
         assert_eq!(classify(&["WindowsTerminal", ""], &apps), agent("Terminal"));
         assert_eq!(classify(&["Electron", "iTerm2"], &apps), agent("Terminal"));
+        assert_eq!(
+            classify(&["OpenChamber", "OpenChamber"], &apps),
+            agent("OpenChamber")
+        );
         assert_eq!(classify(&["chrome", "Google Chrome"], &apps), Other);
         assert_eq!(classify(&["", ""], &apps), Other);
         assert_eq!(classify::<&str>(&[], &apps), Other);
