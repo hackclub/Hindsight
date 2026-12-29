@@ -1,48 +1,35 @@
 <!--
-  Adding the browser extension by hand, for setup's browser step and Settings > Setup. The
-  extension's folder comes with the app; the browser has to load it itself, because no app may
-  add an extension or open `chrome://` pages for you.
+  Adding the browser extension from the Chrome Web Store, for setup's browser step and
+  Settings > Setup. The store opens in the default browser; the link can be copied for another.
 -->
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { browserExtensionFolder, getConnections, showBrowserExtension } from '#lib/api.ts';
+  import { getConnections, openExtensionStore } from '#lib/api.ts';
   import { preview, wait } from '#lib/settings/account.svelte.ts';
 
   let { connected = $bindable(false) }: { connected?: boolean } = $props();
 
-  /** Edge, Brave and the others turn this into their own page. */
-  const PAGE = 'chrome://extensions';
+  const STORE = 'https://chromewebstore.google.com/detail/hindsight/nkdnjmhfkikhggffefagblfhabglcjpl';
 
-  let folder = $state<string | null>(null);
   let error = $state<string | null>(null);
-
-  async function load() {
-    try {
-      folder = preview ? 'C:\\Users\\orpheus\\AppData\\Local\\hackclub\\hindsight\\data\\browser-extension' : await browserExtensionFolder();
-      error = null;
-    } catch (e) {
-      error = String(e);
-    }
-  }
-
-  let copied = $state<'page' | 'folder' | null>(null);
+  let copied = $state(false);
   let uncopy: ReturnType<typeof setTimeout> | undefined;
 
-  async function copy(what: 'page' | 'folder') {
+  async function copy() {
     try {
-      await navigator.clipboard.writeText(what === 'page' ? PAGE : (folder ?? ''));
+      await navigator.clipboard.writeText(STORE);
       clearTimeout(uncopy);
-      copied = what;
-      uncopy = setTimeout(() => (copied = null), 1800);
+      copied = true;
+      uncopy = setTimeout(() => (copied = false), 1800);
     } catch {
-      // clipboard blocked: the text can still be selected
+      error = 'Couldn’t copy the link.';
     }
   }
 
-  async function show() {
-    if (preview) return;
+  async function openStore() {
     try {
-      await showBrowserExtension();
+      if (preview) window.open(STORE, '_blank', 'noopener');
+      else await openExtensionStore();
       error = null;
     } catch (e) {
       error = String(e);
@@ -52,10 +39,8 @@
   onMount(() => {
     let alive = true;
     void (async () => {
-      // The extension says hello as soon as the browser has loaded it.
+      // The extension says hello as soon as the browser has added it.
       while (alive && !connected) {
-        // Again if the tracker wasn't up yet.
-        if (folder === null) await load();
         if (preview) await wait(6000);
         const list = preview ? [{ id: 'browser', connected: true }] : await getConnections().catch(() => []);
         if (!alive) return;
@@ -70,33 +55,19 @@
   });
 </script>
 
-{#snippet copyButton(what: 'page' | 'folder', label: string)}
-  <button class="icon-btn" type="button" onclick={() => copy(what)} aria-label={copied === what ? 'Copied' : label} title={label}>
-    {#if copied === what}
-      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3 3 7-7" /></svg>
-    {:else}
-      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5" /><path d="M10.5 5.5V3.5a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2" /></svg>
-    {/if}
-  </button>
-{/snippet}
-
-<ol class="steps">
+<ul class="rows">
   <li>
-    <span class="n" aria-hidden="true">1</span>
-    <span class="st-label">Open this page in your browser</span>
-    <span class="value"><code>{PAGE}</code>{@render copyButton('page', 'Copy the address')}</span>
-  </li>
-  <li>
-    <span class="n" aria-hidden="true">2</span>
-    <span class="st-label">Turn on <b>Developer mode</b></span>
-  </li>
-  <li>
-    <span class="n" aria-hidden="true">3</span>
-    <span class="st-label">Press <b>Load unpacked</b> and pick this folder</span>
-    <button class="btn btn--sm show" type="button" disabled={!folder} onclick={show}>Show folder</button>
-    {#if folder}
-      <span class="value wide"><code title={folder}>{folder}</code>{@render copyButton('folder', 'Copy the path')}</span>
-    {/if}
+    <span class="st-label name">Hindsight in the Chrome Web Store</span>
+    <span class="actions">
+      <button class="icon-btn" type="button" onclick={copy} aria-label={copied ? 'Copied' : 'Copy the link'} title="Copy the link for another browser">
+        {#if copied}
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3 3 7-7" /></svg>
+        {:else}
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5" /><path d="M10.5 5.5V3.5a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2" /></svg>
+        {/if}
+      </button>
+      <button class="btn btn--sm" type="button" onclick={openStore}>Open the store</button>
+    </span>
   </li>
   <li role="status">
     {#if connected}
@@ -107,11 +78,11 @@
       <span class="st-label waiting">Waiting for your browser…</span>
     {/if}
   </li>
-</ol>
+</ul>
 {#if error}<p class="st-status st-status--error" role="alert">{error}</p>{/if}
 
 <style>
-  .steps {
+  .rows {
     margin: 0;
     padding: 0;
     list-style: none;
@@ -131,49 +102,25 @@
     border-top: 0;
   }
 
-  b {
-    font-weight: 600;
+  .name {
+    grid-column: 1 / 3;
   }
 
-  .n,
+  .actions {
+    display: flex;
+    align-items: center;
+    gap: var(--s-2);
+  }
+
   .tick {
     display: grid;
     place-items: center;
     width: 26px;
     height: 26px;
     border-radius: 50%;
-    font-size: 13px;
-    font-weight: 600;
-  }
-
-  .n {
-    background: var(--raised);
-    color: var(--muted);
-  }
-
-  .value {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    min-width: 0;
-    padding: 2px 2px 2px 12px;
-    border-radius: var(--r-control);
-    background: var(--raised);
-  }
-
-  .wide {
-    grid-column: 2 / -1;
-  }
-
-  code {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-family: var(--mono);
-    font-size: 13px;
-    user-select: all;
+    background: var(--ok);
+    color: #fff;
+    animation: tick-in 320ms var(--ease-enter) both;
   }
 
   .waiting {
@@ -188,12 +135,6 @@
     border: 2.5px solid var(--faint);
     border-top-color: var(--accent);
     animation: spin 900ms linear infinite;
-  }
-
-  .tick {
-    background: var(--ok);
-    color: #fff;
-    animation: tick-in 320ms var(--ease-enter) both;
   }
 
   .tick svg {
@@ -218,11 +159,9 @@
   }
 
   @container (max-width: 420px) {
-    .value,
-    .show {
-      grid-column: 2 / -1;
-      justify-self: start;
-      max-width: 100%;
+    .name,
+    .actions {
+      grid-column: 1 / -1;
     }
   }
 </style>

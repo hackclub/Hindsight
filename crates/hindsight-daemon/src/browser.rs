@@ -1,20 +1,13 @@
-//! The browser extension's folder, for loading it by hand.
+//! The browser extension's folder, for browsers that loaded it by hand.
 //!
-//! The extension (`adapters/browser`) isn't in the Chrome Web Store, so you add it with the
-//! browser's own "Load unpacked", which needs a folder that stays. This binary carries the
-//! extension's files, and `POST /v1/browser-extension` writes them to the data directory and
-//! says where they are. The browser reads them from there every time it starts, so a newer
-//! daemon brings the folder up to date when it starts.
+//! The extension (`adapters/browser`) comes from the Chrome Web Store. Up to 0.2.1, setup had
+//! you add it with the browser's own "Load unpacked", from a folder in the data directory that
+//! the browser still reads every time it starts. This binary carries the extension's files to
+//! bring that folder up to date when the daemon starts. It never makes a new one.
 
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use axum::extract::State;
-use axum::routing::post;
-use axum::{Json, Router};
-use serde::Serialize;
-
-use crate::api::{ApiError, AppState};
 
 const FOLDER: &str = "browser-extension";
 
@@ -66,7 +59,7 @@ fn write(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Bring the folder up to date, if you ever asked for it.
+/// Bring the folder up to date, if there is one.
 pub fn refresh(data_dir: &Path) {
     let dir = folder(data_dir);
     if !dir.is_dir() {
@@ -84,23 +77,6 @@ pub fn remove(dir: &Path) -> Result<bool> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(e) => Err(e).with_context(|| format!("removing {}", dir.display())),
     }
-}
-
-pub fn routes() -> Router<AppState> {
-    Router::new().route("/v1/browser-extension", post(post_folder))
-}
-
-#[derive(Serialize)]
-struct Folder {
-    path: String,
-}
-
-async fn post_folder(State(s): State<AppState>) -> Result<Json<Folder>, ApiError> {
-    let dir = folder(&s.cfg.data_dir);
-    write(&dir)?;
-    Ok(Json(Folder {
-        path: dir.to_string_lossy().into_owned(),
-    }))
 }
 
 #[cfg(test)]
@@ -146,7 +122,7 @@ mod tests {
         let data = temp_dir();
         let dir = folder(&data);
 
-        // Nobody asked for it: a start leaves the disk alone.
+        // The extension wasn't loaded by hand: a start leaves the disk alone.
         refresh(&data);
         assert!(!dir.exists());
 

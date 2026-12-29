@@ -10,7 +10,7 @@ mod pictures;
 mod supervisor;
 mod updates;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
@@ -731,58 +731,15 @@ fn open_download() -> Result<(), String> {
     open::that_detached(DOWNLOAD_URL).map_err(|e| format!("couldn’t open the browser: {e}"))
 }
 
-/// `POST /v1/browser-extension`: writes the extension's folder and says where it is.
-#[derive(Deserialize)]
-struct ExtensionFolder {
-    path: String,
-}
+/// The browser extension in the Chrome Web Store, for every Chromium browser.
+const EXTENSION_URL: &str =
+    "https://chromewebstore.google.com/detail/hindsight/nkdnjmhfkikhggffefagblfhabglcjpl";
 
-async fn extension_folder(client: &reqwest::Client) -> Result<String, String> {
-    post_for::<ExtensionFolder, ()>(client, "/v1/browser-extension", None)
-        .await
-        .map(|f| f.path)
-}
-
-/// The folder your browser loads the Hindsight extension from (setup's browser step).
+/// Open the extension's store page in the browser (setup's browser step). Only this one
+/// address, like [`open_download`].
 #[tauri::command]
-async fn browser_extension_folder(state: State<'_, AppState>) -> Result<String, String> {
-    extension_folder(&state.client).await
-}
-
-/// Show that folder in the file manager. The page can't name another one.
-#[tauri::command]
-async fn show_browser_extension(state: State<'_, AppState>) -> Result<(), String> {
-    let path = extension_folder(&state.client).await?;
-    reveal(Path::new(&path)).map_err(|e| format!("couldn’t open the folder: {e}"))
-}
-
-/// Open the folder around `path` with `path` picked, so it can be dragged from there.
-#[cfg(windows)]
-fn reveal(path: &Path) -> std::io::Result<()> {
-    use std::os::windows::process::CommandExt;
-    // Explorer reads its own command line: only the path goes in quotes, with backslashes.
-    std::process::Command::new("explorer")
-        .raw_arg(format!(
-            "/select,\"{}\"",
-            path.display().to_string().replace('/', "\\")
-        ))
-        .spawn()
-        .map(drop)
-}
-
-#[cfg(target_os = "macos")]
-fn reveal(path: &Path) -> std::io::Result<()> {
-    std::process::Command::new("open")
-        .arg("-R")
-        .arg(path)
-        .status()
-        .map(drop)
-}
-
-/// Linux has no one way to pick a file, so this only opens the folder around it.
-#[cfg(not(any(windows, target_os = "macos")))]
-fn reveal(path: &Path) -> std::io::Result<()> {
-    open::that_detached(path.parent().unwrap_or(path))
+fn open_extension_store() -> Result<(), String> {
+    open::that_detached(EXTENSION_URL).map_err(|e| format!("couldn’t open the browser: {e}"))
 }
 
 /// A device id, checked before it goes into a path.
@@ -1362,8 +1319,7 @@ pub fn run() {
             rename_device,
             revoke_device,
             open_download,
-            browser_extension_folder,
-            show_browser_extension,
+            open_extension_store,
             open_note,
             take_snapshot,
             snapshot_pictures,
