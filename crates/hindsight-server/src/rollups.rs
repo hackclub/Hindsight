@@ -7,9 +7,9 @@
 //! server from two devices (logging in again re-uploads everything under a new device; a
 //! copied data folder uploads it from another computer) counts once: never when the device
 //! asking has it too, since that one rolls it up itself, otherwise on the device that
-//! registered first. Finished days are cached per viewer, device, time zone, rollup version
-//! and crediting rules; recent ones are recomputed on every request, since late events can
-//! still change them.
+//! registered first. Days are cached per viewer, device, time zone, rollup version and
+//! crediting rules once time passing can't change them ([`settled`]); an upload drops the ones
+//! its events fall on ([`forget_days`]).
 //!
 //! The website's dashboard asks with its session instead of a device: it has no days of its
 //! own, so it gets every device's days, each event counted on the device that registered
@@ -22,7 +22,7 @@ use axum::Json;
 use chrono::{DateTime, Duration, Utc};
 use hindsight_core::api::RollupsResponse;
 use hindsight_core::attention::AttentionConfig;
-use hindsight_core::rollup::{self, DayRollup, LOOKAHEAD, LOOKBEHIND, RECOMPUTE_DAYS};
+use hindsight_core::rollup::{self, DayRollup, LOOKAHEAD, LOOKBEHIND};
 use hindsight_core::Event;
 use sqlx::types::Json as SqlJson;
 use uuid::Uuid;
@@ -46,22 +46,68 @@ pub fn touches(day: &Day, first: DateTime<Utc>, last: DateTime<Utc>) -> bool {
     day.end > first && day.start - LOOKBEHIND <= last
 }
 
-/// Drop every cached rollup of `user_id`'s devices: one of them uploaded old events, which
-/// can change finished days (and, if they are copies, what other devices' days hold).
+/// Drop every cached rollup of `user_id`'s devices. Call it once the change to their events is
+/// committed.
 pub async fn forget_user(pool: &sqlx::PgPool, user_id: Uuid) -> AppResult<()> {
+    let mut tx = pool.begin().await?;
+    next_epoch(&mut tx, user_id).await?;
     sqlx::query(
         "DELETE FROM device_day_rollups
          WHERE device_id IN (SELECT id FROM devices WHERE user_id = $1)",
     )
     .bind(user_id)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(())
 }
 
-/// Whether `day` is old enough that its rollup won't change any more.
-pub fn finished(day: &Day, now: DateTime<Utc>) -> bool {
-    day.end + Duration::days(RECOMPUTE_DAYS) <= now
+/// Drop the cached rollups of the days that events between `first` and `last` can change, on all
+/// of `user_id`'s devices: if the events are copies, they change what other devices' days hold.
+/// Call it once those events are committed.
+pub async fn forget_days(
+    pool: &sqlx::PgPool,
+    user_id: Uuid,
+    (first, last): (DateTime<Utc>, DateTime<Utc>),
+) -> AppResult<()> {
+    let mut tx = pool.begin().await?;
+    next_epoch(&mut tx, user_id).await?;
+    sqlx::query(
+        // The two days either way are room for any zone, before the zone is looked at.
+        "DELETE FROM device_day_rollups r
+         WHERE r.viewer_id IN (SELECT id FROM devices WHERE user_id = $1)
+           AND r.device_id IN (SELECT id FROM devices WHERE user_id = $1)
+           AND r.day BETWEEN ($2 AT TIME ZONE 'UTC')::date - 2 AND ($3 AT TIME ZONE 'UTC')::date + 2
+           AND r.day::timestamp AT TIME ZONE r.tz <= $3 + make_interval(secs => $4)
+           AND (r.day + 1)::timestamp AT TIME ZONE r.tz > $2 - make_interval(secs => $5)",
+    )
+    .bind(user_id)
+    .bind(first)
+    .bind(last)
+    .bind(LOOKBEHIND.num_seconds() as f64)
+    .bind(LOOKAHEAD.num_seconds() as f64)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Tells whoever is rolling up `user_id`'s days right now, from events read before the ones that
+/// just changed, not to keep the result (see [`device_days`]). Locks the user, so that one either sees
+/// this or has written its rows by the time they are dropped.
+async fn next_epoch(tx: &mut sqlx::PgConnection, user_id: Uuid) -> sqlx::Result<()> {
+    sqlx::query("UPDATE users SET rollups_epoch = rollups_epoch + 1 WHERE id = $1")
+        .bind(user_id)
+        .execute(tx)
+        .await?;
+    Ok(())
+}
+
+/// Whether time passing won't change the rollup of `day` any more, only new events can.
+/// `newest` is the newest event its device has around then, if it has one. An hour after it, or
+/// after the day, no agent run is left open.
+pub fn settled(day: &Day, newest: Option<DateTime<Utc>>, now: DateTime<Utc>) -> bool {
+    newest.map_or(day.end, |t| t.min(day.end)) + LOOKAHEAD <= now
 }
 
 /// The events of `sorted` (oldest first) that [`rollup::compute`] needs for `day`.
@@ -103,6 +149,8 @@ async fn days(
 struct Ctx<'a> {
     pool: &'a sqlx::PgPool,
     user_id: Uuid,
+    /// `users.rollups_epoch` before anything else was read.
+    epoch: i64,
     /// The device asking, or `None` for the website.
     viewer: Option<Uuid>,
     tz: &'a str,
@@ -111,7 +159,7 @@ struct Ctx<'a> {
     now: DateTime<Utc>,
 }
 
-/// One device's rollup of each of `days` it has anything on, cached where finished.
+/// One device's rollup of each of `days` it has anything on, cached where [`settled`].
 async fn device_days(
     c: &Ctx<'_>,
     device: Uuid,
@@ -129,15 +177,18 @@ async fn device_days(
         return Ok(Vec::new());
     }
 
-    let cached: HashMap<String, DayRollup> = sqlx::query_as::<_, (String, SqlJson<DayRollup>)>(
+    let mut cached: HashMap<String, DayRollup> = sqlx::query_as::<_, (String, SqlJson<DayRollup>)>(
         "SELECT to_char(day, 'YYYY-MM-DD'), body FROM device_day_rollups
-         WHERE viewer_id = $5 AND device_id = $1 AND tz = $2 AND version = $3 AND rules = $4",
+         WHERE viewer_id = $5 AND device_id = $1 AND tz = $2 AND version = $3 AND rules = $4
+           AND day BETWEEN $6::date AND $7::date",
     )
     .bind(device)
     .bind(tz)
     .bind(rollup::VERSION)
     .bind(rules)
     .bind(viewer)
+    .bind(wanted.first().map(|d| &d.date))
+    .bind(wanted.last().map(|d| &d.date))
     .fetch_all(pool)
     .await?
     .into_iter()
@@ -147,9 +198,8 @@ async fn device_days(
     let missing: Vec<&Day> = wanted
         .iter()
         .copied()
-        .filter(|d| !(finished(d, now) && cached.contains_key(&d.date)))
+        .filter(|d| !cached.contains_key(&d.date))
         .collect();
-    let mut computed: HashMap<String, DayRollup> = HashMap::new();
     if let (Some(lo), Some(hi)) = (missing.first(), missing.last()) {
         let events: Vec<Event> = sqlx::query_as::<_, (SqlJson<Event>,)>(
             // Like crediting, leaves out events that reached the server before they happened.
@@ -174,21 +224,26 @@ async fn device_days(
         .into_iter()
         .map(|(SqlJson(e),)| e)
         .collect();
+        let newest = events.last().map(|e| e.ts);
         let (mut dates, mut bodies) = (Vec::new(), Vec::new());
         for d in missing {
             let day = rollup::compute(window(&events, d, now), cfg, d.start, d.end, now, &d.date);
-            if finished(d, now) {
+            if settled(d, newest, now) {
                 dates.push(d.date.clone());
                 bodies.push(serde_json::to_value(&day).map_err(anyhow::Error::from)?);
             }
-            computed.insert(d.date.clone(), day);
+            cached.insert(d.date.clone(), day);
         }
         if !dates.is_empty() {
             sqlx::query(
-                "INSERT INTO device_day_rollups
+                // Only while the events read above are still all there is (see [`next_epoch`]).
+                "WITH same AS MATERIALIZED (
+                     SELECT 1 FROM users WHERE id = $8 AND rollups_epoch = $9 FOR SHARE
+                 )
+                 INSERT INTO device_day_rollups
                      (viewer_id, device_id, tz, day, version, rules, body)
                  SELECT $7, $1, $2, t.d::date, $3, $4, t.b
-                 FROM UNNEST($5::text[], $6::jsonb[]) AS t(d, b)
+                 FROM same, UNNEST($5::text[], $6::jsonb[]) AS t(d, b)
                  ON CONFLICT (viewer_id, device_id, tz, day) DO UPDATE
                  SET version = EXCLUDED.version, rules = EXCLUDED.rules, body = EXCLUDED.body,
                      computed_at = now()",
@@ -200,6 +255,8 @@ async fn device_days(
             .bind(&dates)
             .bind(&bodies)
             .bind(viewer)
+            .bind(c.user_id)
+            .bind(c.epoch)
             .execute(pool)
             .await?;
         }
@@ -207,11 +264,7 @@ async fn device_days(
 
     Ok(wanted
         .into_iter()
-        .filter_map(|d| {
-            computed
-                .remove(&d.date)
-                .or_else(|| cached.get(&d.date).cloned())
-        })
+        .filter_map(|d| cached.remove(&d.date))
         .filter(|day| !day.is_empty())
         .collect())
 }
@@ -238,11 +291,22 @@ pub async fn load(
     end: DateTime<Utc>,
 ) -> AppResult<RollupsResponse> {
     let now = Utc::now();
+    let Some(epoch) = sqlx::query_scalar("SELECT rollups_epoch FROM users WHERE id = $1")
+        .bind(user_id)
+        .fetch_optional(&s.pool)
+        .await?
+    else {
+        return Ok(RollupsResponse { days: Vec::new() });
+    };
     let devices: Vec<(Uuid, DateTime<Utc>, DateTime<Utc>)> = sqlx::query_as(
-        "SELECT device_id, min(ts), max(ts) FROM events
-         WHERE user_id = $1 AND device_id IS DISTINCT FROM $2
-           AND ts < $4 AND ts >= $3 - interval '6 hours'
-         GROUP BY device_id",
+        // Each end from the index, rather than reading every event in between.
+        "SELECT d.id, a.ts, z.ts FROM devices d,
+             LATERAL (SELECT ts FROM events WHERE device_id = d.id
+                      AND ts < $4 AND ts >= $3 - interval '6 hours' ORDER BY ts LIMIT 1) a,
+             LATERAL (SELECT ts FROM events WHERE device_id = d.id
+                      AND ts < $4 AND ts >= $3 - interval '6 hours' ORDER BY ts DESC LIMIT 1) z
+         WHERE d.user_id = $1 AND d.id IS DISTINCT FROM $2
+         ORDER BY d.id",
     )
     .bind(user_id)
     .bind(viewer)
@@ -259,6 +323,7 @@ pub async fn load(
     let ctx = Ctx {
         pool: &s.pool,
         user_id,
+        epoch,
         viewer,
         tz,
         rules: credit::rules_fingerprint(&cfg),
@@ -312,10 +377,15 @@ mod tests {
     }
 
     #[test]
-    fn only_old_days_are_finished() {
-        let now = t(20, 12);
-        assert!(finished(&day(11), now));
-        assert!(!finished(&day(12), now));
+    fn days_settle_an_hour_after_their_end_or_their_last_event() {
+        // Still going on, or an agent run may be.
+        assert!(!settled(&day(20), Some(t(20, 12)), t(20, 12)));
+        assert!(!settled(&day(19), Some(t(20, 0)), t(20, 0)));
+        // Over, whatever came after it.
+        assert!(settled(&day(19), Some(t(20, 12)), t(20, 12)));
+        // Going on, but nothing has happened for an hour, or at all.
+        assert!(settled(&day(20), Some(t(20, 11)), t(20, 12)));
+        assert!(settled(&day(20), None, t(21, 1)));
     }
 
     #[test]

@@ -633,14 +633,7 @@ pub async fn zone(pool: &PgPool, tz: Option<&str>) -> AppResult<String> {
         && tz
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '_' | '-' | '+'));
-    let known = shaped
-        && sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS (SELECT 1 FROM pg_timezone_names WHERE name = $1)",
-        )
-        .bind(tz)
-        .fetch_one(pool)
-        .await?;
-    if !known {
+    if !(shaped && crate::zones::known(pool, tz).await?) {
         return Err(AppError::bad_request("tz must be an IANA time zone name"));
     }
     Ok(tz.to_string())

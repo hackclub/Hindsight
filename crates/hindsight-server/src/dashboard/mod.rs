@@ -118,13 +118,7 @@ async fn zone(pool: &sqlx::PgPool, headers: &HeaderMap) -> Tz {
     let Ok(tz) = name.parse::<Tz>() else {
         return Tz::UTC;
     };
-    let known: bool =
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_timezone_names WHERE name = $1)")
-            .bind(tz.name())
-            .fetch_one(pool)
-            .await
-            .unwrap_or(false);
-    if known {
+    if crate::zones::known(pool, tz.name()).await.unwrap_or(false) {
         tz
     } else {
         Tz::UTC

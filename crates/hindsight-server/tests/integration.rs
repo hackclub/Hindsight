@@ -4407,3 +4407,213 @@ async fn two_programs_may_use_the_same_ship_id_and_flags_are_read_from_the_panel
     assert_eq!(flags["open"], json!({"some_kind": 1}), "{flags}");
     db.drop().await;
 }
+
+/// Stores `events` as an upload would, and credits them.
+async fn upload_and_credit(
+    pool: &PgPool,
+    state: &AppState,
+    (user_id, device, seq): (Uuid, Uuid, i64),
+    events: &[Event],
+) {
+    store_events(pool, user_id, device, seq, events).await;
+    let mut conn = pool.acquire().await.unwrap();
+    hindsight_server::credit::note_pending(&mut conn, user_id, events)
+        .await
+        .unwrap();
+    drop(conn);
+    hindsight_server::credit::settle_all(pool, &state.cfg.attention())
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn crediting_writes_only_the_minutes_that_changed() {
+    let Some((db, _, state)) = fresh().await else {
+        return;
+    };
+    let pool = &db.pool;
+    let me = user(pool, "ident!me", "orpheus").await;
+    let device = device_key(pool, me, "hsd_me").await;
+    let t0 = chrono::DateTime::from_timestamp(minute_ago(180), 0).unwrap();
+    let at = |secs: i64, project: &str, kind: EventKind| {
+        let source = match kind {
+            EventKind::UserActive => Source::Daemon,
+            _ => Source::ClaudeCode,
+        };
+        let mut e = Event::new(t0 + Duration::seconds(secs), source, kind)
+            .with_project(Some(project.into()));
+        e.meta.session_hash = Some(project.into());
+        e
+    };
+    // Hands-on up to the prompt, then an agent nobody watches until it goes quiet.
+    let session = |from: i64, project: &str| {
+        let mut prompt = at(from + 20, project, EventKind::PromptSubmitted);
+        prompt.meta.text_len = Some(80);
+        [
+            at(from, project, EventKind::UserActive),
+            at(from + 15, project, EventKind::UserActive),
+            prompt,
+            at(from + 21, project, EventKind::AgentRunStarted),
+            at(from + 100, project, EventKind::ToolUsed),
+        ]
+    };
+    type Minute = (String, chrono::DateTime<Utc>, i16, i16, i16, i16);
+    // With the transaction that wrote each row, or without.
+    let minutes = |written: bool| async move {
+        let rows: Vec<(String, Minute)> = sqlx::query_as::<
+            _,
+            (String, String, chrono::DateTime<Utc>, i16, i16, i16, i16),
+        >(
+            "SELECT c.xmin::text, p.name, c.minute, c.hands_on_s, c.watching_s, c.unattended_s,
+                    c.checkins
+             FROM credited_minutes c JOIN projects p ON p.id = c.project_id
+             ORDER BY c.minute, p.name",
+        )
+        .fetch_all(pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|(x, p, m, h, w, u, c)| (if written { x } else { String::new() }, (p, m, h, w, u, c)))
+        .collect();
+        rows
+    };
+
+    upload_and_credit(pool, &state, (me, device, 1), &session(0, "a")).await;
+    let first = minutes(true).await;
+    assert!(first.len() > 5, "{first:?}");
+    // An hour later, in another project: all of it is worked out again, none of it changes.
+    upload_and_credit(pool, &state, (me, device, 2), &session(3600, "b")).await;
+    let second = minutes(true).await;
+    assert_eq!(second[..first.len()], first[..]);
+    assert!(second.len() > first.len());
+    // The first run ended sooner than its silence made it look: its last minutes go.
+    let done = at(130, "a", EventKind::AgentRunFinished);
+    upload_and_credit(pool, &state, (me, device, 3), &[done]).await;
+    let third = minutes(true).await;
+    assert!(third.len() < second.len(), "{third:?}");
+    assert_eq!(third[0], first[0]);
+
+    let kept = minutes(false).await;
+    sqlx::query("DELETE FROM credited_minutes")
+        .execute(pool)
+        .await
+        .unwrap();
+    hindsight_server::credit::recompute_if_rules_changed(pool, &state.cfg.attention())
+        .await
+        .unwrap();
+    assert_eq!(minutes(false).await, kept, "as if worked out from nothing");
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn a_cached_day_is_rolled_up_again_only_when_its_events_change() {
+    let Some((db, app, state)) = fresh().await else {
+        return;
+    };
+    let pool = &db.pool;
+    let me = user(pool, "ident!me", "orpheus").await;
+    device_key(pool, me, "hsd_me").await;
+    let other = device_key(pool, me, "hsd_other").await;
+    let noon = |days: i64| {
+        let day = (Utc::now() - Duration::days(days)).date_naive();
+        day.and_hms_opt(12, 0, 0).unwrap().and_utc()
+    };
+    let commit = |days: i64| {
+        Event::new(noon(days), Source::Git, EventKind::Commit)
+            .with_project(Some("hindsight".into()))
+    };
+    upload_and_credit(pool, &state, (me, other, 1), &[commit(3), commit(2)]).await;
+    let commits = || async {
+        let (start, end) = (
+            noon(10).timestamp_millis(),
+            (Utc::now() + Duration::days(1)).timestamp_millis(),
+        );
+        let uri = format!("/api/v1/rollups?start={start}&end={end}&tz=Europe/Warsaw");
+        let (st, r) = call(&app, "GET", &uri, Some("hsd_me"), None).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        let of = |days: i64| {
+            let date = noon(days).format("%Y-%m-%d").to_string();
+            let days = r["days"].as_array().unwrap();
+            let day = days.iter().find(|d| d["date"] == date.as_str());
+            day.map_or(0, |d| d["commits"].as_i64().unwrap())
+        };
+        (of(3), of(2))
+    };
+    assert_eq!(commits().await, (1, 1));
+    // Days this recent are cached too.
+    sqlx::query("UPDATE device_day_rollups SET body = jsonb_set(body, '{commits}', '7')")
+        .execute(pool)
+        .await
+        .unwrap();
+    assert_eq!(commits().await, (7, 7));
+    // A late upload drops the day it falls on, and leaves the other.
+    upload_and_credit(pool, &state, (me, other, 2), &[commit(3)]).await;
+    assert_eq!(commits().await, (2, 7));
+    // So does everything being dropped, which an event taken away needs.
+    hindsight_server::rollups::forget_user(pool, me)
+        .await
+        .unwrap();
+    assert_eq!(commits().await, (2, 1));
+
+    // Rolled up from events read before the last change, a day isn't kept.
+    hindsight_server::rollups::forget_user(pool, me)
+        .await
+        .unwrap();
+    let mut held = pool.begin().await.unwrap();
+    sqlx::query("UPDATE users SET rollups_epoch = rollups_epoch + 1")
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    let (got, ()) = tokio::join!(commits(), async {
+        // Long enough for the request to get to keeping its days, which waits for this.
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        held.commit().await.unwrap();
+    });
+    assert_eq!(got, (2, 1));
+    let cached: i64 = sqlx::query_scalar("SELECT count(*) FROM device_day_rollups")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(cached, 0);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn copies_of_an_event_count_once_whatever_time_they_say() {
+    let Some((db, _, _)) = fresh().await else {
+        return;
+    };
+    let pool = &db.pool;
+    let me = user(pool, "ident!me", "orpheus").await;
+    // The one whose id comes first keeps the event.
+    let mut devices = [
+        device_key(pool, me, "hsd_a").await,
+        device_key(pool, me, "hsd_b").await,
+    ];
+    devices.sort();
+    let t0 = chrono::DateTime::from_timestamp(minute_ago(60), 0).unwrap();
+    let at = |secs: i64| {
+        Event::new(
+            t0 + Duration::seconds(secs),
+            Source::Daemon,
+            EventKind::UserActive,
+        )
+    };
+    let (first, second, third) = (at(0), at(10), at(20));
+    // A copy that says another time, and an event only the second device has.
+    let mut moved = second.clone();
+    moved.ts = t0 + Duration::seconds(300);
+    store_events(pool, me, devices[1], 1, &[first.clone(), moved, at(15)]).await;
+    store_events(pool, me, devices[0], 1, &[third, second, first]).await;
+    let events = hindsight_server::credit::credited_events(
+        pool,
+        me,
+        t0 - Duration::hours(1),
+        t0 + Duration::hours(1),
+    )
+    .await
+    .unwrap();
+    let times: Vec<i64> = events.iter().map(|e| (e.ts - t0).num_seconds()).collect();
+    assert_eq!(times, [0, 10, 15, 20]);
+    db.drop().await;
+}

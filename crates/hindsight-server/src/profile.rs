@@ -211,14 +211,7 @@ async fn timezone(pool: &PgPool, raw: &str) -> AppResult<Option<String>> {
     if name.is_empty() {
         return Ok(None);
     }
-    let known = name.parse::<chrono_tz::Tz>().is_ok()
-        && sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS (SELECT 1 FROM pg_timezone_names WHERE name = $1)",
-        )
-        .bind(name)
-        .fetch_one(pool)
-        .await?;
-    if !known {
+    if name.parse::<chrono_tz::Tz>().is_err() || !crate::zones::known(pool, name).await? {
         return Err(AppError::bad_request("Pick a time zone from the list."));
     }
     Ok(Some(name.to_string()))

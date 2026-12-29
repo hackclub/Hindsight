@@ -13,7 +13,6 @@ use chrono::{DateTime, Duration, DurationRound, Utc};
 use hindsight_core::api::{MinuteBucket, Recap};
 use hindsight_core::attention::{self, AttentionConfig, Device};
 use hindsight_core::files::{self, FileTime};
-use hindsight_core::rollup::RECOMPUTE_DAYS;
 use hindsight_core::{recap, testing, Event};
 use serde::Deserialize;
 use sqlx::types::Json as SqlJson;
@@ -139,7 +138,8 @@ fn combine(buckets: Vec<MinuteBucket>) -> BTreeMap<(String, i64), Row> {
         r.watching = (r.watching + b.ai_s).min(60 - r.hands_on);
         r.testing = (r.testing + b.testing_s).min(60 - r.hands_on - r.watching);
         r.unattended = (r.unattended + b.unattended_s).min(60);
-        r.checkins += b.checkins;
+        // As many as its column holds.
+        r.checkins = (r.checkins + b.checkins).min(i16::MAX as u32);
     }
     out
 }
@@ -159,19 +159,13 @@ async fn load_events(
     from: DateTime<Utc>,
     to: DateTime<Utc>,
 ) -> sqlx::Result<DeviceEvents> {
-    let rows: Vec<(Uuid, SqlJson<Event>)> = sqlx::query_as(
-        // An event two devices uploaded (a re-login re-uploads the whole history, a copied
-        // data folder uploads it again from another device) counts once, on the device that
-        // registered first. An event that reached the server before it happened earns
-        // nothing (see [`CLOCK_TOLERANCE`]).
-        "SELECT device_id, body FROM (
-             SELECT DISTINCT ON (e.id) e.id, e.device_id, e.body, e.ts FROM events e
-             JOIN chain_batches b ON b.device_id = e.device_id AND b.seq = e.batch_seq
-             WHERE e.user_id = $1 AND e.ts >= $2 AND e.ts < $3
-               AND e.ts <= b.received_at + make_interval(secs => $4)
-             ORDER BY e.id, e.device_id
-         ) e
-         ORDER BY ts, id",
+    let mut rows: Vec<(DateTime<Utc>, Uuid, Uuid, SqlJson<Event>)> = sqlx::query_as(
+        // An event that reached the server before it happened earns nothing (see
+        // [`CLOCK_TOLERANCE`]).
+        "SELECT e.ts, e.id, e.device_id, e.body FROM events e
+         JOIN chain_batches b ON b.device_id = e.device_id AND b.seq = e.batch_seq
+         WHERE e.user_id = $1 AND e.ts >= $2 AND e.ts < $3
+           AND e.ts <= b.received_at + make_interval(secs => $4)",
     )
     .bind(user_id)
     .bind(from)
@@ -179,11 +173,20 @@ async fn load_events(
     .bind(CLOCK_TOLERANCE.num_seconds() as f64)
     .fetch_all(conn)
     .await?;
+    // An event two devices uploaded (a re-login re-uploads the whole history, a copied data
+    // folder uploads it again from another device) counts once, on the device that registered
+    // first, whatever time the copies say. Sorted here rather than in Postgres, which copies
+    // every event around to do it. One device never has an id twice.
+    if rows.iter().any(|r| r.2 != rows[0].2) {
+        rows.sort_unstable_by_key(|&(_, id, device, _)| (id, device));
+        rows.dedup_by_key(|&mut (_, id, _, _)| id);
+    }
+    rows.sort_unstable_by_key(|&(ts, id, _, _)| (ts, id));
     // Number the devices in this result; only "same device or not" matters.
     let mut ids: HashMap<Uuid, Device> = HashMap::new();
     Ok(DeviceEvents(
         rows.into_iter()
-            .map(|(device, SqlJson(e))| {
+            .map(|(_, _, device, SqlJson(e))| {
                 let next = ids.len() as Device;
                 (*ids.entry(device).or_insert(next), e)
             })
@@ -307,14 +310,22 @@ pub async fn settle(
     .fetch_all(pool)
     .await?;
     if pending.is_empty() {
+        // Every device uploads each minute, most of them with nobody at them. With no event
+        // lately there is no run left to close, so the last few minutes are empty, and stay so.
+        let lately: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM events WHERE user_id = $1 AND ts >= $2)",
+        )
+        .bind(user_id)
+        .bind(now - RECENT - LOOKAHEAD)
+        .fetch_one(pool)
+        .await?;
+        if !lately {
+            return Ok(());
+        }
         return recompute(pool, user_id, &ranges_around(None, now), cfg, now).await;
     }
     for (id, first, last) in pending {
-        // Old events (an offline stretch, or a whole history re-uploaded after logging in
-        // again) can change days the rollup cache already holds as finished.
-        if first < now - Duration::days(RECOMPUTE_DAYS) {
-            crate::rollups::forget_user(pool, user_id).await?;
-        }
+        crate::rollups::forget_days(pool, user_id, (first, last)).await?;
         recompute(
             pool,
             user_id,
@@ -351,8 +362,20 @@ pub async fn project_ids(
     user_id: Uuid,
     names: BTreeSet<String>,
 ) -> AppResult<HashMap<String, Uuid>> {
-    let mut ids = HashMap::new();
+    let known: Vec<String> = names.iter().cloned().collect();
+    let mut ids: HashMap<String, Uuid> = sqlx::query_as::<_, (String, Uuid)>(
+        "SELECT name, id FROM projects WHERE user_id = $1 AND name = ANY($2)",
+    )
+    .bind(user_id)
+    .bind(&known)
+    .fetch_all(&mut *tx)
+    .await?
+    .into_iter()
+    .collect();
     for name in names {
+        if ids.contains_key(&name) {
+            continue;
+        }
         let (id,): (Uuid,) = sqlx::query_as(
             "INSERT INTO projects (user_id, name) VALUES ($1, $2)
              ON CONFLICT (user_id, name) DO UPDATE SET name = EXCLUDED.name
@@ -376,7 +399,7 @@ async fn recompute_span(
 ) -> AppResult<()> {
     let mut tx = pool.begin().await?;
     // One recompute per user at a time: two devices uploading together must not interleave
-    // their delete-and-insert.
+    // reading what is stored and writing what changed.
     // NO KEY, so it doesn't stop (or deadlock with) writes that only refer to the user, like
     // an upload's events or another device's extras.
     sqlx::query("SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE")
@@ -393,31 +416,49 @@ async fn recompute_span(
             .collect(),
     );
 
-    sqlx::query("DELETE FROM credited_minutes WHERE user_id = $1 AND minute >= $2 AND minute < $3")
+    // An upload recomputes hours, of which it changes a few minutes: only those are written.
+    let mut stored = stored_minutes(&mut tx, user_id, (start, end)).await?;
+    let mut changed: Vec<(&(String, i64), &Row)> = Vec::new();
+    for (key, row) in &rows {
+        if stored.remove(key) != Some(*row) {
+            changed.push((key, row));
+        }
+    }
+    // What's left is no longer credited.
+    if !stored.is_empty() {
+        let (names, minutes): (Vec<String>, Vec<i64>) = stored.into_keys().unzip();
+        sqlx::query(
+            "DELETE FROM credited_minutes c
+             USING UNNEST($2::text[], $3::bigint[]) AS r(name, m), projects p
+             WHERE p.user_id = $1 AND p.name = r.name
+               AND c.user_id = $1 AND c.project_id = p.id
+               AND c.minute = to_timestamp(r.m::double precision)",
+        )
         .bind(user_id)
-        .bind(start)
-        .bind(end)
+        .bind(&names)
+        .bind(&minutes)
         .execute(&mut *tx)
         .await?;
-    if rows.is_empty() {
+    }
+    if changed.is_empty() {
         tx.commit().await?;
         return Ok(());
     }
 
-    let names = rows.keys().map(|(p, _)| p.clone()).collect::<BTreeSet<_>>();
+    let names = changed.iter().map(|((p, _), _)| p.clone()).collect();
     let project_ids = project_ids(&mut tx, user_id, names).await?;
 
     let (mut pids, mut minutes) = (Vec::new(), Vec::new());
     let (mut hs, mut ws, mut ts) = (Vec::new(), Vec::new(), Vec::new());
     let (mut us, mut cs) = (Vec::new(), Vec::new());
-    for ((project, minute), r) in &rows {
+    for ((project, minute), r) in changed {
         pids.push(project_ids[project]);
         minutes.push(*minute);
         hs.push(r.hands_on as i32);
         ws.push(r.watching as i32);
         ts.push(r.testing as i32);
         us.push(r.unattended as i32);
-        cs.push(r.checkins.min(i16::MAX as u32) as i32);
+        cs.push(r.checkins as i32);
     }
     sqlx::query(
         "INSERT INTO credited_minutes
@@ -427,7 +468,11 @@ async fn recompute_span(
                 r.t::smallint, r.u::smallint, r.c::smallint
          FROM UNNEST($2::uuid[], $3::bigint[], $4::int[], $5::int[], $6::int[], $7::int[],
                      $8::int[])
-              AS r(p, m, h, w, t, u, c)",
+              AS r(p, m, h, w, t, u, c)
+         ON CONFLICT (user_id, project_id, minute) DO UPDATE
+         SET hands_on_s = EXCLUDED.hands_on_s, watching_s = EXCLUDED.watching_s,
+             testing_s = EXCLUDED.testing_s, unattended_s = EXCLUDED.unattended_s,
+             checkins = EXCLUDED.checkins, computed_at = now()",
     )
     .bind(user_id)
     .bind(&pids)
@@ -441,6 +486,40 @@ async fn recompute_span(
     .await?;
     tx.commit().await?;
     Ok(())
+}
+
+/// The minutes of `user_id` credited in `[start, end)` as they are stored.
+async fn stored_minutes(
+    conn: &mut sqlx::PgConnection,
+    user_id: Uuid,
+    (start, end): Range,
+) -> sqlx::Result<BTreeMap<(String, i64), Row>> {
+    type Stored = (String, DateTime<Utc>, i16, i16, i16, i16, i16);
+    let rows: Vec<Stored> = sqlx::query_as(
+        "SELECT p.name, c.minute, c.hands_on_s, c.watching_s, c.testing_s, c.unattended_s,
+                c.checkins
+         FROM credited_minutes c JOIN projects p ON p.id = c.project_id
+         WHERE c.user_id = $1 AND c.minute >= $2 AND c.minute < $3",
+    )
+    .bind(user_id)
+    .bind(start)
+    .bind(end)
+    .fetch_all(conn)
+    .await?;
+    let n = |v: i16| u32::try_from(v).unwrap_or(0);
+    Ok(rows
+        .into_iter()
+        .map(|(name, minute, h, w, t, u, c)| {
+            let row = Row {
+                hands_on: n(h),
+                watching: n(w),
+                testing: n(t),
+                unattended: n(u),
+                checkins: n(c),
+            };
+            ((name, minute.timestamp()), row)
+        })
+        .collect())
 }
 
 /// How the server picks the events it credits, on top of [`attention::RULES_VERSION`].
