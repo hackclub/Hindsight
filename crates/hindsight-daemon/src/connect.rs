@@ -28,6 +28,9 @@
 //!   runs that binary as its language server (`hindsight-daemon lsp`).
 //! * **Pi, Cline, Kilo Code, Qwen Code, Kimi Code, Neovim, Vim, Sublime Text and the JetBrains
 //!   IDEs**: see [`plugins`].
+//!
+//! T3 Code runs some of these from folders of its own, which get the same hooks: see
+//! [`t3code`].
 
 use std::ffi::OsStr;
 use std::io::Read;
@@ -41,6 +44,7 @@ use serde_json::{Map, Value};
 use crate::config;
 
 mod plugins;
+pub(crate) mod t3code;
 
 pub(crate) use plugins::tool_states;
 
@@ -79,6 +83,7 @@ struct Places {
     codex: PathBuf,
     gemini_cli: PathBuf,
     opencode: PathBuf,
+    t3: t3code::Homes,
 }
 
 impl Places {
@@ -92,11 +97,68 @@ impl Places {
         Ok(Places {
             codex: codex_home(&home),
             gemini_cli: gemini_cli_dir(&home),
+            t3: t3code::homes(&home),
             home,
             claude,
             opencode,
         })
     }
+}
+
+impl Places {
+    /// Codex's folder and the others T3 Code runs it from.
+    fn codex_dirs(&self) -> Vec<&Path> {
+        with_t3(&self.codex, self.t3.codex_dirs())
+    }
+
+    /// Fail the tools that T3 Code may run from a folder that couldn't be found, rather than
+    /// call them done. One that failed already keeps its own reason.
+    fn tell_t3_trouble(&self, steps: &mut [(&'static str, Result<Outcome>)]) {
+        for (tool, result) in steps {
+            let Ok(outcome) = &*result else { continue };
+            let installed = *outcome != Outcome::NotInstalled;
+            if let Some(why) = self.t3.trouble(tool, installed) {
+                *result = Err(anyhow::Error::msg(why));
+            }
+        }
+    }
+}
+
+/// A tool's own folder, then the ones T3 Code runs it from, each once.
+fn with_t3<'a>(own: &'a Path, t3: impl IntoIterator<Item = &'a PathBuf>) -> Vec<&'a Path> {
+    let mut dirs = vec![own];
+    for dir in t3 {
+        if !dirs.contains(&dir.as_path()) {
+            dirs.push(dir);
+        }
+    }
+    dirs
+}
+
+/// One outcome for a tool with several folders, since each tool gets one line. Every folder
+/// is tried, and what matters most is told: a failure, then what only you can do, then what
+/// changed.
+fn in_each(dirs: &[&Path], mut step: impl FnMut(&Path) -> Result<Outcome>) -> Result<Outcome> {
+    let results: Vec<_> = dirs.iter().map(|dir| step(dir)).collect();
+    let outcomes = results.into_iter().collect::<Result<Vec<_>>>()?;
+    let rank = |o: &Outcome| match o {
+        Outcome::NeedsYou(_) => 0,
+        Outcome::Connected(_) | Outcome::Disconnected(_) => 1,
+        Outcome::Skipped(_) => 2,
+        Outcome::AlreadyConnected => 3,
+        Outcome::NotConnected => 4,
+        Outcome::NotInstalled => 5,
+    };
+    let merged = outcomes.into_iter().reduce(|a, b| match (a, b) {
+        (Outcome::NeedsYou(a), Outcome::NeedsYou(b)) => Outcome::NeedsYou(format!("{a}; {b}")),
+        (Outcome::Connected(a), Outcome::Connected(b)) => Outcome::Connected(format!("{a}; {b}")),
+        (Outcome::Disconnected(a), Outcome::Disconnected(b)) => {
+            Outcome::Disconnected(format!("{a}; {b}"))
+        }
+        (a, b) if rank(&b) < rank(&a) => b,
+        (a, _) => a,
+    });
+    Ok(merged.unwrap_or(Outcome::NotInstalled))
 }
 
 /// `hindsight-daemon connect`. Returns false when a tool failed.
@@ -116,10 +178,17 @@ pub fn connect(exe: &Path, vsix: Option<&Path>, jetbrains: Option<&Path>) -> Res
         }
     }
     let mut steps = vec![
-        ("Claude Code", connect_claude(&places.claude, exe)),
+        (
+            "Claude Code",
+            in_each(&with_t3(&places.claude, &places.t3.claude), |dir| {
+                connect_claude(dir, exe)
+            }),
+        ),
         (
             "Codex",
-            connect_codex(&places.codex, exe).map(|o| ask_codex_trust(&places.codex, o)),
+            in_each(&places.codex_dirs(), |dir| {
+                connect_codex(dir, exe).map(|o| ask_codex_trust(dir, o))
+            }),
         ),
         ("OpenCode", connect_opencode(&places.opencode, exe)),
     ];
@@ -150,8 +219,12 @@ pub fn connect(exe: &Path, vsix: Option<&Path>, jetbrains: Option<&Path>) -> Res
         antigravity_installed(&gemini, find_cli("antigravity-ide", &places.home).is_some());
     steps.push((
         "Antigravity agent",
-        connect_antigravity_hooks(&gemini, antigravity_installed, exe),
+        in_each(&with_t3(&gemini, &places.t3.antigravity), |dir| {
+            // T3 Code only makes its folders once it has run Antigravity.
+            connect_antigravity_hooks(dir, antigravity_installed || dir != gemini, exe)
+        }),
     ));
+    places.tell_t3_trouble(&mut steps);
     steps.push(("Zed", connect_zed(&zed_data_dirs(&places.home), exe)));
     let files = plugins::file_plugins(&places.home);
     for plugin in &files {
@@ -192,8 +265,14 @@ pub fn connect(exe: &Path, vsix: Option<&Path>, jetbrains: Option<&Path>) -> Res
 pub fn disconnect(data_dir: &Path) -> Result<bool> {
     let places = Places::detect()?;
     let mut steps = vec![
-        ("Claude Code", disconnect_claude(&places.claude)),
-        ("Codex", disconnect_codex(&places.codex)),
+        (
+            "Claude Code",
+            in_each(
+                &with_t3(&places.claude, &places.t3.claude),
+                disconnect_claude,
+            ),
+        ),
+        ("Codex", in_each(&places.codex_dirs(), disconnect_codex)),
         ("OpenCode", disconnect_opencode(&places.opencode)),
     ];
     for editor in &EDITORS {
@@ -225,8 +304,11 @@ pub fn disconnect(data_dir: &Path) -> Result<bool> {
         antigravity_installed(&gemini, find_cli("antigravity-ide", &places.home).is_some());
     steps.push((
         "Antigravity agent",
-        disconnect_antigravity_hooks(&gemini, antigravity_installed),
+        in_each(&with_t3(&gemini, &places.t3.antigravity), |dir| {
+            disconnect_antigravity_hooks(dir, antigravity_installed || dir != gemini)
+        }),
     ));
+    places.tell_t3_trouble(&mut steps);
     steps.push(("Zed", disconnect_zed(&zed_data_dirs(&places.home))));
     let files = plugins::file_plugins(&places.home);
     for plugin in &files {
@@ -724,9 +806,10 @@ fn ask_codex_trust(dir: &Path, outcome: Outcome) -> Outcome {
     match outcome {
         // Just written, so whatever was trusted there before was another hook.
         Outcome::Connected(how) => Outcome::NeedsYou(how),
-        Outcome::AlreadyConnected if !codex_trusts_us(dir) => Outcome::NeedsYou(
-            "trust Hindsight's hooks in Codex (Settings > Hooks, or /hooks)".into(),
-        ),
+        Outcome::AlreadyConnected if !codex_trusts_us(dir) => Outcome::NeedsYou(format!(
+            "trust Hindsight's hooks in {} in Codex (Settings > Hooks, or /hooks)",
+            dir.display()
+        )),
         other => other,
     }
 }
@@ -2131,6 +2214,68 @@ mod tests {
         disconnect_antigravity_hooks(&gemini, true).unwrap();
         assert!(!path.exists());
         let _ = std::fs::remove_dir_all(&gemini);
+    }
+
+    #[test]
+    fn antigravity_is_connected_in_t3_codes_folder_too() {
+        let dir = temp_dir("antigravity-t3");
+        let (gemini, t3) = (dir.join(".gemini"), dir.join("t3-profile"));
+        std::fs::create_dir_all(&t3).unwrap();
+        let t3_only = [t3.clone()];
+        let dirs = with_t3(&gemini, &t3_only);
+        let connect = |own: bool| {
+            in_each(&dirs, |d| {
+                connect_antigravity_hooks(d, own || d != gemini, &exe())
+            })
+            .unwrap()
+        };
+        let hooks = |d: &Path| d.join("config").join("hooks.json");
+
+        // Antigravity only ever ran in T3 Code: your own folder is left alone.
+        assert!(matches!(connect(false), Outcome::Connected(_)));
+        assert!(read_json(&hooks(&t3))["hindsight"]["Stop"].is_array());
+        assert!(!gemini.exists());
+        assert_eq!(connect(false), Outcome::AlreadyConnected);
+
+        assert!(matches!(connect(true), Outcome::Connected(_)));
+        assert_eq!(connect(true), Outcome::AlreadyConnected);
+        let gone = in_each(&dirs, |d| disconnect_antigravity_hooks(d, true)).unwrap();
+        assert!(matches!(gone, Outcome::Disconnected(_)), "{gone:?}");
+        assert!(!hooks(&gemini).exists() && !hooks(&t3).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn several_folders_give_one_outcome() {
+        let (a, b) = (PathBuf::from("a"), PathBuf::from("b"));
+        let twice = [a.clone(), b.clone()];
+        let dirs = with_t3(&a, &twice);
+        assert_eq!(dirs, [a.as_path(), b.as_path()]);
+        let both = |first: fn() -> Result<Outcome>, second: fn() -> Result<Outcome>| {
+            in_each(&dirs, |d| if d == a { first() } else { second() })
+        };
+        let connected = || Ok(Outcome::Connected("x".into()));
+        let needs_you = || Ok(Outcome::NeedsYou("y".into()));
+        assert_eq!(
+            both(|| Ok(Outcome::NotInstalled), connected).unwrap(),
+            Outcome::Connected("x".into())
+        );
+        assert_eq!(
+            both(connected, connected).unwrap(),
+            Outcome::Connected("x; x".into())
+        );
+        assert_eq!(
+            both(connected, needs_you).unwrap(),
+            Outcome::NeedsYou("y".into())
+        );
+        // One that fails doesn't keep the others from being tried.
+        let mut tried = 0;
+        let result = in_each(&dirs, |_| {
+            tried += 1;
+            bail!("no")
+        });
+        assert!(result.is_err());
+        assert_eq!(tried, 2);
     }
 
     #[test]

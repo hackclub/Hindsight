@@ -542,11 +542,16 @@ pub struct Connection {
     pub last_seen: Option<chrono::DateTime<Utc>>,
 }
 
-/// Whether Claude Code's settings (`$CLAUDE_CONFIG_DIR` or `~/.claude`) run our hooks.
+/// Whether Claude Code's settings (`$CLAUDE_CONFIG_DIR` or `~/.claude`, or a folder T3 Code
+/// runs it from) run our hooks.
 fn claude_hooks_installed() -> bool {
-    crate::config::env_dir("CLAUDE_CONFIG_DIR")
-        .or_else(|| crate::config::home_dir().map(|h| h.join(".claude")))
-        .is_some_and(|dir| {
+    let Some(home) = crate::config::home_dir() else {
+        return false;
+    };
+    let own = crate::config::env_dir("CLAUDE_CONFIG_DIR").unwrap_or_else(|| home.join(".claude"));
+    std::iter::once(own)
+        .chain(crate::connect::t3code::homes(&home).claude)
+        .any(|dir| {
             ["settings.json", "settings.local.json"].iter().any(|f| {
                 std::fs::read_to_string(dir.join(f)).is_ok_and(|s| {
                     s.contains("hindsight-daemon") && s.contains("emit --source claude-code")
@@ -555,13 +560,19 @@ fn claude_hooks_installed() -> bool {
         })
 }
 
-/// Whether Codex's user `hooks.json` (`$CODEX_HOME` or `~/.codex`) has our hooks. Codex
-/// still runs them only once you've trusted them (`connect` asks for that).
+/// Whether Codex's user `hooks.json` (`$CODEX_HOME` or `~/.codex`, or a folder T3 Code runs it
+/// from) has our hooks. Codex still runs them only once you've trusted them (`connect` asks
+/// for that).
 fn codex_hooks_installed() -> bool {
-    crate::config::env_dir("CODEX_HOME")
-        .or_else(|| crate::config::home_dir().map(|h| h.join(".codex")))
-        .and_then(|dir| std::fs::read_to_string(dir.join("hooks.json")).ok())
-        .is_some_and(|s| s.contains("hindsight-daemon") && s.contains("emit --source codex"))
+    let Some(home) = crate::config::home_dir() else {
+        return false;
+    };
+    let own = crate::config::env_dir("CODEX_HOME").unwrap_or_else(|| home.join(".codex"));
+    let mut dirs = vec![own];
+    dirs.extend(crate::connect::t3code::homes(&home).codex_dirs().cloned());
+    dirs.into_iter()
+        .filter_map(|dir| std::fs::read_to_string(dir.join("hooks.json")).ok())
+        .any(|s| s.contains("hindsight-daemon") && s.contains("emit --source codex"))
 }
 
 /// Whether Cursor's user `hooks.json` (`~/.cursor`) has our hooks.
@@ -579,15 +590,17 @@ fn copilot_hooks_installed() -> bool {
         .is_some_and(|s| s.contains("hindsight-daemon") && s.contains("emit --source copilot"))
 }
 
-/// Whether Antigravity's global `hooks.json` (`~/.gemini/config`) has our hooks.
+/// Whether Antigravity's global `hooks.json` (`~/.gemini/config`, or the folder T3 Code runs
+/// it from) has our hooks.
 fn antigravity_hooks_installed() -> bool {
-    crate::config::home_dir()
-        .and_then(|h| {
-            std::fs::read_to_string(h.join(".gemini").join("config").join("hooks.json")).ok()
-        })
-        .is_some_and(|s| {
-            s.contains("hindsight-daemon") && s.contains("emit --source antigravity-agent")
-        })
+    let Some(home) = crate::config::home_dir() else {
+        return false;
+    };
+    let t3 = crate::connect::t3code::homes(&home).antigravity;
+    std::iter::once(home.join(".gemini"))
+        .chain(t3)
+        .filter_map(|dir| std::fs::read_to_string(dir.join("config").join("hooks.json")).ok())
+        .any(|s| s.contains("hindsight-daemon") && s.contains("emit --source antigravity-agent"))
 }
 
 /// Whether Gemini CLI's user `settings.json` (`$GEMINI_CLI_HOME/.gemini` or `~/.gemini`) has

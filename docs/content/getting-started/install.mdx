@@ -60,6 +60,8 @@ It only touches tools that are on your computer. It writes nothing if a tool is 
 | VS Code, Cursor, Antigravity editors | The Hindsight extension, installed with each editor's own `--install-extension` command. |
 | Zed | A `daemon-path` file in the Hindsight extension's folder inside Zed's data folder. You still add the Hindsight extension inside Zed. |
 
+If you run Claude Code, Codex or Antigravity through T3 Code, the same hooks also go in [the folders it runs them from](/tools/t3-code#agents-t3-code-runs-from-another-folder).
+
 Each hook runs `hindsight-daemon emit` with the tool's name, using the full path of the tracker, so nothing has to be on your `PATH`. Hooks stay quiet and always exit cleanly, so a hook that hits a problem can't block your agent or break a commit.
 
 Two tools need a nudge from you. Codex skips a hook until you trust it, so open Codex's Settings > Hooks (or type `/hooks`) and trust Hindsight's. Codex ties that trust to the hook's place in the file, which is why Hindsight updates its hooks where they sit instead of moving them. And for Zed, add the Hindsight extension inside Zed. Zed's own agent is read straight from its saved threads, so that needs nothing else.

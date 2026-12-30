@@ -18,6 +18,9 @@ Antigravity's global hooks file, `~/.gemini/config/hooks.json`, with the daemon'
 Hooks you already have stay as they are. Antigravity picks the change up by itself, and
 there's nothing to approve.
 
+T3 Code runs Antigravity from a folder of its own, which doesn't get your hooks. `connect` adds
+the entry there too, in `~/.t3/userdata/providers/antigravity/<id>/config/hooks.json`.
+
 On Windows Antigravity runs hooks through `cmd /s /c "..."`, so the command is written as
 `"C:\...\hindsight-daemon.exe" emit --source antigravity-agent`.
 

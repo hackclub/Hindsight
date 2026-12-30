@@ -71,6 +71,8 @@ Setup comes back if this computer is ever signed out, and you can run it again a
     `$GEMINI_CLI_HOME/.gemini`), next to yours. Nothing to trust.
   - **Antigravity's agent** (the app, the IDE and the `agy` CLI): hooks are added to
     `~/.gemini/config/hooks.json`.
+  - **T3 Code**: Claude Code, Codex and Antigravity get the same hooks in the folders T3 Code
+    runs them from, when those aren't the usual ones.
   - **Pi, Cline and Kilo Code**: a plugin, `hindsight.js`, is put in `~/.pi/agent/extensions`,
     `~/.cline/plugins` and `~/.config/kilo/plugin`.
   - **Qwen Code and Kimi Code**: hooks are added to `~/.qwen/settings.json` and
