@@ -13,7 +13,7 @@
 <section class="su-step" aria-labelledby="browser-h">
   <header class="su-head">
     <h1 id="browser-h" class="su-title">Do you make websites?</h1>
-    <p class="su-lede">Add Hindsight to Chrome, Edge, Brave or Arc, and trying out your site on localhost counts too.</p>
+    <p class="su-lede">Add Hindsight to your browser, and trying out your site on localhost counts too.</p>
   </header>
 
   <div class="su-body">
