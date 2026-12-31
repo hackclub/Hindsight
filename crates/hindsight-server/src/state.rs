@@ -43,6 +43,8 @@ pub struct AppState {
     pub slack_invites: Arc<tokio::sync::Notify>,
     /// Everyone's totals for the leaderboard, kept a few minutes.
     pub leaderboard: Arc<crate::leaderboard::Cache>,
+    /// The day's total for TrackerTracker.
+    pub trackertracker: Arc<crate::trackertracker::Cache>,
 }
 
 impl FromRef<AppState> for Key {
@@ -82,6 +84,7 @@ impl AppState {
             claim_key,
             slack_invites: Arc::default(),
             leaderboard: Arc::default(),
+            trackertracker: Arc::default(),
         })
     }
 }

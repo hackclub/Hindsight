@@ -4116,6 +4116,49 @@ async fn the_leaderboard_ranks_who_is_on_it_and_shows_you_your_place() {
 }
 
 #[tokio::test]
+async fn trackertracker_gets_the_hours_up_to_midnight() {
+    let Some((db, app, state)) = fresh().await else {
+        return;
+    };
+    let uri = "/.well-known/trackertracker.json";
+    let midnight = Utc::now()
+        .date_naive()
+        .and_time(chrono::NaiveTime::MIN)
+        .and_utc();
+    let before: Vec<_> = (1..=60).map(|m| midnight - Duration::minutes(m)).collect();
+
+    let me = user(&db.pool, "ident!me", "orpheus").await;
+    credit(&db.pool, me, "hindsight", &before, 30, 20).await;
+    // Testing counts, Unattended doesn't.
+    sqlx::query("UPDATE credited_minutes SET testing_s = 10, unattended_s = 60")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    // Today waits for tomorrow's number.
+    credit(&db.pool, me, "hindsight", &[midnight], 60, 0).await;
+    let held = user(&db.pool, "ident!held", "heidi").await;
+    credit(&db.pool, held, "faked", &before, 60, 0).await;
+    sqlx::query("UPDATE users SET held_at = now() WHERE id = $1")
+        .bind(held)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+
+    let report = json!({ "trackertracker": 1, "hours_total": 1.0 });
+    let (st, body) = call(&app, "GET", uri, None, None).await;
+    assert_eq!((st, &body), (StatusCode::OK, &report));
+
+    // It stays the day's number, whatever is counted meanwhile.
+    credit(&db.pool, me, "older", &before, 0, 60).await;
+    assert_eq!(call(&app, "GET", uri, None, None).await.1, report);
+    // A server that hasn't worked it out yet has the new hour.
+    let other = AppState::new(db.pool.clone(), (*state.cfg).clone()).unwrap();
+    let (_, body) = call(&hindsight_server::router(other), "GET", uri, None, None).await;
+    assert_eq!(body["hours_total"], 2.0);
+    db.drop().await;
+}
+
+#[tokio::test]
 async fn only_our_own_page_links_a_device() {
     let Some((db, app, state)) = fresh().await else {
         return;
