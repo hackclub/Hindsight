@@ -53,7 +53,8 @@
 //!   proves you're at the computer, not that you're working: someone scrolling while the
 //!   agent builds the whole project is there, but isn't contributing. So every credited
 //!   second (Hands-on and Watching) must lie within [`AttentionConfig::contribution_within`]
-//!   (default [`DEFAULT_CONTRIBUTION_SECS`]) of a *contribution*, before or after it: a
+//!   (default [`DEFAULT_CONTRIBUTION_SECS`], longer after it for someone who stays: see
+//!   Staying with it) of a *contribution*, before or after it: a
 //!   prompt, an edit, a diff review, an answer to Byte, your own commit (see
 //!   [`Event::is_contribution`]). Agent time outside that is Unattended; presence outside it
 //!   simply isn't counted.
@@ -68,6 +69,13 @@
 //!   [`contribution_span`].
 //!   Reading a finished run's result counts after it too ([`reading_time`]), but runs that keep
 //!   finishing with no contribution between them share one contribution window of it.
+//! * **Staying with it**: after a contribution that reaches the full window, the window only
+//!   runs down while you're away (outside `W`). While you're active in the agent app it
+//!   stands still, up to [`MAX_REACH_FACTOR`] windows after the contribution. So a prompt is
+//!   worth 5 minutes, and up to 10 if you follow what the agent does with it; if you left and
+//!   came back 8 minutes later, it has run out. Presence only stretches a contribution, it
+//!   never makes one, and a quick reply or a repeat is never stretched. Nor is the reach
+//!   *before* a contribution. See [`run_down`].
 //! * **Writing time**: how long you were seen typing or dictating before a prompt, up to
 //!   [`WRITING_LOOKBACK_SECS`]: a pasted prompt is long, but took no writing, and a short one
 //!   you thought about took longer than its length says. The daemon measures it
@@ -112,8 +120,13 @@ pub const RUN_PAUSE_SECS: i64 = 15 * 60;
 pub const CONFIRM_SECS: i64 = 20;
 
 /// Time only counts this close to a contribution (before or after it). Long enough to read
-/// the agent's result, think and write the next prompt.
+/// the agent's result, think and write the next prompt. Someone who stays active in the agent
+/// app after it gets longer, up to [`MAX_REACH_FACTOR`] times this.
 pub const DEFAULT_CONTRIBUTION_SECS: i64 = 5 * 60;
+
+/// How many contribution windows after a contribution time may count at most, for someone
+/// active in the agent app the whole time. Most agent runs are over within two (10 minutes).
+pub const MAX_REACH_FACTOR: i64 = 2;
 
 /// A prompt or Byte answer needs at least this many typed characters to reach the full
 /// contribution window. "continue", "yes do it" and "ok" fall short; "fix the flaky login
@@ -198,11 +211,12 @@ pub const GLANCE_SECS: i64 = 15;
 /// credit the same events differently.** The server stores the version (with its configured
 /// windows) and recomputes everyone's stored time when it changes, so no minute stays
 /// credited under rules that no longer apply.
-pub const RULES_VERSION: u32 = 16;
+pub const RULES_VERSION: u32 = 17;
 
 /// How far after `e` credit may count, if `e` is a contribution: `full` (the configured
-/// contribution window), or at most [`QUICK_REPLY_SECS`] for a quick reply. See
-/// [`contribution_span`] for how far before it.
+/// contribution window), or at most [`QUICK_REPLY_SECS`] for a quick reply. Staying active in
+/// the agent app makes `full` last longer ([`run_down`]). See [`contribution_span`] for how
+/// far before it.
 pub fn contribution_reach(e: &Event, full: Duration) -> Option<Duration> {
     contribution_span(e, full, false).map(|(_, after)| after)
 }
@@ -466,6 +480,11 @@ pub struct AttentionConfig {
     /// before or after it. `None` lets presence alone earn time, which only makes sense for
     /// testing the other rules on their own.
     pub contribution_within: Option<Duration>,
+    /// The time after a contribution only runs down while you're away from the agent app, up
+    /// to [`MAX_REACH_FACTOR`] times [`contribution_within`](Self::contribution_within).
+    /// `false` makes it the same for everyone, which only makes sense for testing the other
+    /// rules on their own.
+    pub activity_extends: bool,
     /// A human signal other than presence (a prompt, an edit, a review, an answer to Byte, a
     /// commit) only counts if one of your computers recorded keyboard or mouse input within
     /// this long of it (see [`PROMPT_INPUT_SECS`]). Named for prompts, the first signal it
@@ -487,6 +506,7 @@ impl AttentionConfig {
             window: Duration::seconds(seconds.max(1)),
             confirm_within: Some(Duration::seconds(CONFIRM_SECS)),
             contribution_within: Some(Duration::seconds(DEFAULT_CONTRIBUTION_SECS)),
+            activity_extends: true,
             prompt_input_within: Some(Duration::seconds(PROMPT_INPUT_SECS)),
         }
     }
@@ -512,6 +532,14 @@ impl AttentionConfig {
     pub fn with_contribution_secs(self, seconds: i64) -> Self {
         Self {
             contribution_within: (seconds > 0).then(|| Duration::seconds(seconds)),
+            ..self
+        }
+    }
+
+    /// The same rules, but staying active doesn't make a contribution last longer.
+    pub fn without_extension(self) -> Self {
+        Self {
+            activity_extends: false,
             ..self
         }
     }
@@ -702,6 +730,23 @@ fn disjoint(mut spans: Segs) -> Segs {
     out
 }
 
+/// When a contribution at `t` stops letting time count: once you've been away for `full`
+/// (ms) since, all in all, and at most [`MAX_REACH_FACTOR`] times `full` after it. `active`
+/// (sorted and merged) is when you were active in the agent app.
+fn run_down(t: i64, full: i64, active: &[Span]) -> i64 {
+    let latest = t.saturating_add(full.saturating_mul(MAX_REACH_FACTOR));
+    let (mut at, mut left) = (t, full);
+    for &(start, end) in &active[active.partition_point(|&(_, end)| end <= t)..] {
+        let away = (start - at).max(0);
+        if away >= left || at >= latest {
+            break;
+        }
+        left -= away;
+        at = end;
+    }
+    at.saturating_add(left).min(latest)
+}
+
 /// The parts of `segs` that lie inside `keep` (sorted and merged), each keeping its project.
 fn clip(segs: Segs, keep: &[Span]) -> Segs {
     segs.into_iter()
@@ -876,6 +921,14 @@ fn analyze(events: &[(Device, &Event)], cfg: &AttentionConfig, now: DateTime<Utc
         })
         .collect();
 
+    // When you were active in an agent app, on any of your devices.
+    let window: Vec<Span> = merge(
+        signals
+            .iter()
+            .map(|&(t, d, _, _)| (t, t.saturating_add(n).min(next_focus_loss(d, t))))
+            .collect(),
+    );
+
     // --- contributions: credit only counts near one (before or after) ------------------
     // Across devices: a prompt on your laptop shows you're working at your desktop too. A
     // finished run's result also takes a while to read, which counts after it: its reply,
@@ -903,7 +956,14 @@ fn analyze(events: &[(Device, &Event)], cfg: &AttentionConfig, now: DateTime<Utc
             if let Some((before, after)) = span {
                 let before = before.num_milliseconds().max(1);
                 let after = after.num_milliseconds().max(1);
-                spans.push((t.saturating_sub(before), t.saturating_add(after)));
+                // Following along makes it last, unless it was only a quick reply.
+                let quick = is_quick_reply(e) || repeats.is_repeat(e);
+                let until = if cfg.activity_extends && !quick {
+                    run_down(t, after, &window)
+                } else {
+                    t.saturating_add(after)
+                };
+                spans.push((t.saturating_sub(before), until));
                 read_left = full.num_milliseconds();
             } else if let Some(r) = reading_time(e, full, *lines) {
                 // Agents finishing together are read over the same time, which counts once.
@@ -924,12 +984,6 @@ fn analyze(events: &[(Device, &Event)], cfg: &AttentionConfig, now: DateTime<Utc
         merge(spans)
     });
 
-    let window: Vec<Span> = merge(
-        signals
-            .iter()
-            .map(|&(t, d, _, _)| (t, t.saturating_add(n).min(next_focus_loss(d, t))))
-            .collect(),
-    );
     // Agent time outside it can't be Watching: it falls to Unattended below.
     let window = match &near_contribution {
         Some(near) => intersect(&window, near),
@@ -2422,11 +2476,13 @@ mod tests {
 
     // --- contribution ------------------------------------------------------------------
 
-    /// A 45s window with a 600s contribution rule, without confirmation.
+    /// A 45s window with a 600s contribution rule that activity doesn't extend, without
+    /// confirmation.
     fn contrib() -> AttentionConfig {
         AttentionConfig::with_seconds(45)
             .without_confirmation()
             .with_contribution_secs(600)
+            .without_extension()
             .without_prompt_input()
     }
 
@@ -3249,6 +3305,125 @@ mod tests {
         assert_eq!(off.contribution_within, None);
         assert_eq!(run_with(&events, &off, FAR), vec![(H, 0, 3_000)]);
         assert!(run_with(&events, &contrib(), FAR).is_empty());
+    }
+
+    // --- staying with it makes a contribution last ---------------------------------------
+
+    /// The rules everyone's time is credited with.
+    fn everything() -> AttentionConfig {
+        AttentionConfig::default()
+    }
+
+    /// A prompt of `len` characters at 0 and a 20 minute agent run, with input in the agent
+    /// app at `inputs` and the app left at `left`.
+    fn prompted(len: u32, inputs: impl IntoIterator<Item = i64>, left: &[i64]) -> Vec<Event> {
+        let mut events = vec![
+            ev(UserActive, -5),
+            text(ev(PromptSubmitted, 0), len),
+            ev(AgentRunStarted, 1),
+            finished(1_200, None),
+        ];
+        events.extend((60..1_200).step_by(60).map(|t| ev(ToolUsed, t)));
+        events.extend(inputs.into_iter().map(|t| ev(UserActive, t)));
+        events.extend(left.iter().map(|&t| ev(FocusLost, t)));
+        events
+    }
+
+    /// When credit after the prompt at 0 ends, and how much of it there is.
+    fn credited(events: &[Event], cfg: &AttentionConfig) -> (i64, i64) {
+        let out = run_with(events, cfg, FAR);
+        // Up to the end of the run: reading its result is another rule.
+        let during: Vec<Span> = out.iter().map(|&(_, s, e)| (s, e)).collect();
+        let during = intersect(&merge(during), &[(0, 1_200)]);
+        let end = during.last().map_or(0, |&(_, e)| e);
+        (end, during.iter().map(|&(s, e)| e - s).sum())
+    }
+
+    #[test]
+    fn following_the_agent_all_along_counts_for_ten_minutes() {
+        let events = prompted(40, (10..1_200).step_by(15), &[]);
+        assert_eq!(credited(&events, &everything()), (600, 600));
+        // Without it, everyone gets the same five.
+        let flat = everything().without_extension();
+        assert_eq!(credited(&events, &flat), (300, 300));
+    }
+
+    #[test]
+    fn a_prompt_left_running_earns_only_until_you_left() {
+        // Sent the prompt, looked for 10 more seconds, and went away for good.
+        let events = prompted(40, [10], &[12]);
+        let (end, sum) = credited(&events, &everything());
+        assert!(end <= 12 && sum <= 12, "{end} {sum}");
+        assert_eq!(
+            (end, sum),
+            credited(&events, &everything().without_extension())
+        );
+    }
+
+    #[test]
+    fn coming_back_after_the_window_ran_out_earns_nothing() {
+        // Back 8 minutes after the prompt, then there until the run ends.
+        let back = || (480..1_200).step_by(15);
+        let events = prompted(40, [10].into_iter().chain(back()), &[12]);
+        let (end, sum) = credited(&events, &everything());
+        assert!(end <= 12 && sum <= 12, "{end} {sum}");
+        // Doing something to the work starts a new window.
+        let mut events = events;
+        events.push(text(ev(PromptSubmitted, 500), 60));
+        assert_eq!(credited(&events, &everything()).0, 1_100);
+    }
+
+    #[test]
+    fn being_there_half_the_time_counts_for_the_half_you_were_there() {
+        // A minute there, a minute away, all through the run.
+        let there = (0..1_200)
+            .step_by(120)
+            .flat_map(|m| (m + 5..m + 60).step_by(15));
+        let left: Vec<i64> = (0..1_200).step_by(120).map(|m| m + 60).collect();
+        let events = prompted(40, there, &left);
+        let (end, sum) = credited(&events, &everything());
+        assert!((480..=600).contains(&end), "{end}");
+        assert!((230..=300).contains(&sum), "{sum}");
+        assert!(sum > credited(&events, &everything().without_extension()).1);
+    }
+
+    #[test]
+    fn activity_never_stretches_a_quick_reply_or_a_repeat() {
+        let there = || (10..1_200).step_by(15);
+        let events = prompted(8, there(), &[]);
+        assert_eq!(credited(&events, &everything()), (60, 60));
+
+        let mut events = prompted(40, there(), &[]);
+        for e in events.iter_mut().filter(|e| e.kind == PromptSubmitted) {
+            e.meta.content_hash = Some("same".into());
+        }
+        let mut before = text(ev(PromptSubmitted, -1_800), 40);
+        before.meta.content_hash = Some("same".into());
+        events.push(before);
+        assert_eq!(credited(&events, &everything()), (60, 60));
+    }
+
+    #[test]
+    fn a_quick_reply_does_not_cut_a_real_prompt_short() {
+        let mut events = prompted(40, (10..1_200).step_by(15), &[]);
+        events.push(text(ev(PromptSubmitted, 200), 2));
+        assert_eq!(credited(&events, &everything()), (600, 600));
+    }
+
+    #[test]
+    fn a_window_runs_down_only_while_you_are_away() {
+        // Away the whole time: the plain window.
+        assert_eq!(run_down(0, 300, &[]), 300);
+        assert_eq!(run_down(0, 300, &[(-50, 0), (400, 900)]), 300);
+        // Coming back the moment it ran out is too late.
+        assert_eq!(run_down(0, 300, &[(300, 900)]), 300);
+        assert_eq!(run_down(0, 300, &[(299, 350)]), 351);
+        // Every second there is a second more.
+        assert_eq!(run_down(0, 300, &[(0, 100)]), 400);
+        assert_eq!(run_down(0, 300, &[(-20, 40), (100, 150)]), 390);
+        // Twice the window is the most, however it was filled.
+        assert_eq!(run_down(0, 300, &[(0, 5_000)]), 600);
+        assert_eq!(run_down(0, 300, &[(0, 350), (360, 5_000)]), 600);
     }
 
     // --- one agent at a time -----------------------------------------------------------

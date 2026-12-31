@@ -54,7 +54,7 @@ Each check only looks at input from the last 20 seconds. Older input isn't recor
 
 ## Presence alone doesn't last
 
-A second only counts if it's within 5 minutes of something you actually did, before or after. A prompt, an edit, a diff review, a commit and a note all qualify. Scrolling and mouse movement don't.
+A second only counts if it's close to something you actually did: within 5 minutes before or after it, or up to 10 minutes after it if you [stay with it](#staying-with-it). A prompt, an edit, a diff review, a commit and a note all qualify. Scrolling and mouse movement don't.
 
 The reason is simple. Someone scrolling while an agent builds their whole project is there, but isn't contributing. Without this rule, one prompt and a jiggling mouse would pay out all night.
 
@@ -64,9 +64,9 @@ Not every contribution is worth the same 5 minutes.
 
 | What you did | How far it reaches |
 |---|---|
-| A prompt or a note with 20 or more characters | 5 minutes after. Before, as long as writing it took (see below). |
-| An edit with 20 or more typed characters | 5 minutes, before and after |
-| A diff review, a file review, your own commit, a snapshot | 5 minutes, before and after |
+| A prompt or a note with 20 or more characters | 5 to 10 minutes after. Before, as long as writing it took (see below). |
+| An edit with 20 or more typed characters | 5 minutes before, 5 to 10 after |
+| A diff review, a file review, your own commit, a snapshot | 5 minutes before, 5 to 10 after |
 | A quick reply: fewer than 20 characters, like "ok" or "continue" | 1 minute, before and after |
 | A prompt or a note you already wrote in the last hour (same text) | 1 minute, before and after |
 | Stopping the agent mid-run | 1 minute, before and after |
@@ -75,7 +75,21 @@ If you type "continue" every few minutes you'd otherwise keep the clock going fo
 
 For edits, only the characters you typed count. If you pasted most of what changed, or a completion or the agent wrote it, those characters don't add up to 20. A pasted prompt still counts as something you did, so it's judged by its whole length here. It just earns little or no [writing time](#writing-a-prompt-counts).
 
-The 5 minutes is also a default that the server sets.
+### Staying with it
+
+After a prompt, an edit, a review or a commit you have 5 minutes, and they only run down while you're away. While you're active in your agent's app, scrolling through what it's doing or typing, they stand still. 10 minutes after the last thing you did, they're over either way.
+
+Say you send a prompt and the agent works on it for 20 minutes:
+
+| What you do | How long time can count |
+|---|---|
+| Follow along the whole time | 10 minutes |
+| Be there about half the time | The half you're there, over 10 minutes |
+| Leave right away and come back after 8 minutes | Until you left. The 5 minutes ran out while you were gone. |
+
+Being active is the same as in [the 35-second rule](#the-35-second-rule), so it stops when you switch to another app. It only makes something you did last longer. It never starts the clock by itself, and a quick reply stays at 1 minute. Your next prompt, edit, review or commit starts a new 5 minutes.
+
+The 5 minutes is a default that the server sets, and the most is always twice that.
 
 ## Writing a prompt counts
 

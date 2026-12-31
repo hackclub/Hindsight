@@ -11,8 +11,9 @@ use hindsight_core::attention::{AttentionConfig, DEFAULT_CONTRIBUTION_SECS, DEFA
 /// change credit within what [`crate::credit`] recomputes.
 pub const WINDOW_RANGE_SECS: std::ops::RangeInclusive<i64> = 30..=900;
 
-/// Allowed range for `CONTRIBUTION_WINDOW_SECONDS`. A new contribution changes credit this
-/// far forward, which [`crate::credit`] must still recompute (0 turns the rule off).
+/// Allowed range for `CONTRIBUTION_WINDOW_SECONDS`. A new contribution changes credit up to
+/// [`MAX_REACH_FACTOR`](hindsight_core::attention::MAX_REACH_FACTOR) times this far forward,
+/// which [`crate::credit`] must still recompute (0 turns the rule off).
 pub const CONTRIBUTION_RANGE_SECS: std::ops::RangeInclusive<i64> = 0..=1800;
 
 #[derive(Debug, Clone)]
