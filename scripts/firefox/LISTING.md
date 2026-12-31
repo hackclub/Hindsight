@@ -4,8 +4,8 @@ What to put in each field on [addons.mozilla.org](https://addons.mozilla.org/dev
 `node scripts/firefox/zip.mjs` makes the package. Zen, LibreWolf and the other browsers made
 from Firefox install from the same page.
 
-Publish it only once an app release has the daemon that answers it, one above 0.2.2. With an
-older one the extension says "Update Hindsight to use this extension".
+It has to be public before the first app release above 0.2.2: setup there links to it. Until
+people have that release, the extension says "Update Hindsight to use this extension".
 
 ## Uploading
 
@@ -63,7 +63,6 @@ Without the app, the extension says "Hindsight isn't running".
 
 ## Once it's public
 
-- Setup and Settings > Setup in the app link only to the Chrome Web Store: `BrowserInstall.svelte`,
-  `BrowserStep.svelte` and `open_extension_store` in the desktop app.
-- The docs: `tools/browser`, "What isn't seen" in `counting/testing`, `dashboard/settings`,
-  `getting-started/quick-start`, and the README in `adapters/browser`.
+Setup and Settings > Setup already link to it, by its id. The docs don't yet: `tools/browser`,
+"What isn't seen" in `counting/testing`, `dashboard/settings`, `getting-started/quick-start`, and
+the README in `adapters/browser`.

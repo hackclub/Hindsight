@@ -734,15 +734,33 @@ fn open_download() -> Result<(), String> {
     open::that_detached(DOWNLOAD_URL).map_err(|e| format!("couldn’t open the browser: {e}"))
 }
 
-/// The browser extension in the Chrome Web Store, for every Chromium browser.
-const EXTENSION_URL: &str =
-    "https://chromewebstore.google.com/detail/hindsight/nkdnjmhfkikhggffefagblfhabglcjpl";
+/// The stores that have the browser extension.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum ExtensionStore {
+    /// For every Chromium browser.
+    Chrome,
+    /// For Firefox and the browsers made from it.
+    Firefox,
+}
 
-/// Open the extension's store page in the browser (setup's browser step). Only this one
-/// address, like [`open_download`].
+impl ExtensionStore {
+    /// The extension's page there. Mozilla's finds it by the id in `scripts/firefox`.
+    fn url(self) -> &'static str {
+        match self {
+            Self::Chrome => {
+                "https://chromewebstore.google.com/detail/hindsight/nkdnjmhfkikhggffefagblfhabglcjpl"
+            }
+            Self::Firefox => "https://addons.mozilla.org/firefox/addon/hindsight@hackclub.com/",
+        }
+    }
+}
+
+/// Open the extension's page in a store (setup's browser step). Only these two addresses,
+/// like [`open_download`].
 #[tauri::command]
-fn open_extension_store() -> Result<(), String> {
-    open::that_detached(EXTENSION_URL).map_err(|e| format!("couldn’t open the browser: {e}"))
+fn open_extension_store(store: ExtensionStore) -> Result<(), String> {
+    open::that_detached(store.url()).map_err(|e| format!("couldn’t open the browser: {e}"))
 }
 
 /// A device id, checked before it goes into a path.

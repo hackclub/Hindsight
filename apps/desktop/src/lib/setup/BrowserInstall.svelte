@@ -1,35 +1,47 @@
 <!--
-  Adding the browser extension from the Chrome Web Store, for setup's browser step and
-  Settings > Setup. The store opens in the default browser; the link can be copied for another.
+  Adding the browser extension from its store, for setup's browser step and Settings > Setup.
+  The store opens in the default browser; the link can be copied for another.
 -->
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { getConnections, openExtensionStore } from '#lib/api.ts';
+  import { getConnections, openExtensionStore, type ExtensionStore } from '#lib/api.ts';
   import { preview, wait } from '#lib/settings/account.svelte.ts';
 
   let { connected = $bindable(false) }: { connected?: boolean } = $props();
 
-  const STORE = 'https://chromewebstore.google.com/detail/hindsight/nkdnjmhfkikhggffefagblfhabglcjpl';
+  // `ExtensionStore::url` in the app has the same addresses.
+  const STORES: { id: ExtensionStore; browsers: string; url: string }[] = [
+    {
+      id: 'chrome',
+      browsers: 'Chrome, Edge, Brave and others',
+      url: 'https://chromewebstore.google.com/detail/hindsight/nkdnjmhfkikhggffefagblfhabglcjpl'
+    },
+    {
+      id: 'firefox',
+      browsers: 'Firefox, Zen and others',
+      url: 'https://addons.mozilla.org/firefox/addon/hindsight@hackclub.com/'
+    }
+  ];
 
   let error = $state<string | null>(null);
-  let copied = $state(false);
+  let copied = $state<ExtensionStore | null>(null);
   let uncopy: ReturnType<typeof setTimeout> | undefined;
 
-  async function copy() {
+  async function copy(store: (typeof STORES)[number]) {
     try {
-      await navigator.clipboard.writeText(STORE);
+      await navigator.clipboard.writeText(store.url);
       clearTimeout(uncopy);
-      copied = true;
-      uncopy = setTimeout(() => (copied = false), 1800);
+      copied = store.id;
+      uncopy = setTimeout(() => (copied = null), 1800);
     } catch {
       error = 'Couldn’t copy the link.';
     }
   }
 
-  async function openStore() {
+  async function openStore(store: (typeof STORES)[number]) {
     try {
-      if (preview) window.open(STORE, '_blank', 'noopener');
-      else await openExtensionStore();
+      if (preview) window.open(store.url, '_blank', 'noopener');
+      else await openExtensionStore(store.id);
       error = null;
     } catch (e) {
       error = String(e);
@@ -56,19 +68,21 @@
 </script>
 
 <ul class="rows">
-  <li>
-    <span class="st-label name">Hindsight in the Chrome Web Store</span>
-    <span class="actions">
-      <button class="icon-btn" type="button" onclick={copy} aria-label={copied ? 'Copied' : 'Copy the link'} title="Copy the link for another browser">
-        {#if copied}
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3 3 7-7" /></svg>
-        {:else}
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5" /><path d="M10.5 5.5V3.5a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2" /></svg>
-        {/if}
-      </button>
-      <button class="btn btn--sm" type="button" onclick={openStore}>Open the store</button>
-    </span>
-  </li>
+  {#each STORES as store (store.id)}
+    <li>
+      <span class="st-label name">{store.browsers}</span>
+      <span class="actions">
+        <button class="icon-btn" type="button" onclick={() => copy(store)} aria-label={copied === store.id ? 'Copied' : `Copy the link for ${store.browsers}`} title="Copy the link for another browser">
+          {#if copied === store.id}
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3 3 7-7" /></svg>
+          {:else}
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5" /><path d="M10.5 5.5V3.5a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2" /></svg>
+          {/if}
+        </button>
+        <button class="btn btn--sm" type="button" onclick={() => openStore(store)} aria-label={`Open the store for ${store.browsers}`}>Open the store</button>
+      </span>
+    </li>
+  {/each}
   <li role="status">
     {#if connected}
       <span class="tick"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg></span>
