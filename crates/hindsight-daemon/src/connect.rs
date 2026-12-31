@@ -111,16 +111,26 @@ impl Places {
         with_t3(&self.codex, self.t3.codex_dirs())
     }
 
-    /// Fail the tools that T3 Code may run from a folder that couldn't be found, rather than
-    /// call them done. One that failed already keeps its own reason.
-    fn tell_t3_trouble(&self, steps: &mut [(&'static str, Result<Outcome>)]) {
-        for (tool, result) in steps {
-            let Ok(outcome) = &*result else { continue };
-            let installed = *outcome != Outcome::NotInstalled;
-            if let Some(why) = self.t3.trouble(tool, installed) {
-                *result = Err(anyhow::Error::msg(why));
+    fn is_codex_shadow(&self, dir: &Path) -> bool {
+        dir != self.codex && self.t3.codex_shadows.iter().any(|shadow| shadow == dir)
+    }
+}
+
+/// Say so when T3 Code may run a tool from a folder that couldn't be found, after what was
+/// done in the others. One that failed already keeps its own reason.
+fn tell_t3_trouble(t3: &t3code::Homes, steps: &mut [(&'static str, Result<Outcome>)]) {
+    for (tool, result) in steps {
+        let Ok(outcome) = result else { continue };
+        let installed = *outcome != Outcome::NotInstalled;
+        let Some(why) = t3.trouble(tool, installed) else {
+            continue;
+        };
+        *outcome = Outcome::NeedsYou(match outcome {
+            Outcome::NeedsYou(what) | Outcome::Connected(what) | Outcome::Skipped(what) => {
+                format!("{what}; {why}")
             }
-        }
+            _ => why,
+        });
     }
 }
 
@@ -136,11 +146,19 @@ fn with_t3<'a>(own: &'a Path, t3: impl IntoIterator<Item = &'a PathBuf>) -> Vec<
 }
 
 /// One outcome for a tool with several folders, since each tool gets one line. Every folder
-/// is tried, and what matters most is told: a failure, then what only you can do, then what
-/// changed.
+/// is tried, and what matters most is told: failures (and what only you can do elsewhere),
+/// then what only you can do, then what changed.
 fn in_each(dirs: &[&Path], mut step: impl FnMut(&Path) -> Result<Outcome>) -> Result<Outcome> {
     let results: Vec<_> = dirs.iter().map(|dir| step(dir)).collect();
-    let outcomes = results.into_iter().collect::<Result<Vec<_>>>()?;
+    if results.iter().any(Result::is_err) {
+        let told = results.iter().filter_map(|result| match result {
+            Err(e) => Some(format!("{e:#}")),
+            Ok(Outcome::NeedsYou(what)) => Some(what.clone()),
+            Ok(_) => None,
+        });
+        bail!("{}", told.collect::<Vec<_>>().join("; "));
+    }
+    let outcomes: Vec<_> = results.into_iter().flatten().collect();
     let rank = |o: &Outcome| match o {
         Outcome::NeedsYou(_) => 0,
         Outcome::Connected(_) | Outcome::Disconnected(_) => 1,
@@ -166,8 +184,16 @@ fn in_each(dirs: &[&Path], mut step: impl FnMut(&Path) -> Result<Outcome>) -> Re
 /// Each tool's line is printed as soon as it's known, since setup shows them as they come.
 /// Starting an editor's command-line tool takes seconds, so those are named first, then run
 /// side by side while everything else is already done.
-pub fn connect(exe: &Path, vsix: Option<&Path>, jetbrains: Option<&Path>) -> Result<bool> {
+pub fn connect(
+    data_dir: &Path,
+    exe: &Path,
+    vsix: Option<&Path>,
+    jetbrains: Option<&Path>,
+) -> Result<bool> {
     let places = Places::detect()?;
+    if let Err(e) = t3code::remember(data_dir, &places.t3) {
+        tracing::warn!("couldn't note T3 Code's folders for disconnecting: {e:#}");
+    }
     for editor in &EDITORS {
         if editor_installed(
             editor,
@@ -187,7 +213,12 @@ pub fn connect(exe: &Path, vsix: Option<&Path>, jetbrains: Option<&Path>) -> Res
         (
             "Codex",
             in_each(&places.codex_dirs(), |dir| {
-                connect_codex(dir, exe).map(|o| ask_codex_trust(dir, o))
+                let outcome = if places.is_codex_shadow(dir) {
+                    connect_codex_shadow(dir, exe, cfg!(windows))
+                } else {
+                    connect_codex(dir, exe)
+                };
+                outcome.map(|o| ask_codex_trust(dir, dir == places.codex, o))
             }),
         ),
         ("OpenCode", connect_opencode(&places.opencode, exe)),
@@ -224,7 +255,7 @@ pub fn connect(exe: &Path, vsix: Option<&Path>, jetbrains: Option<&Path>) -> Res
             connect_antigravity_hooks(dir, antigravity_installed || dir != gemini, exe)
         }),
     ));
-    places.tell_t3_trouble(&mut steps);
+    tell_t3_trouble(&places.t3, &mut steps);
     steps.push(("Zed", connect_zed(&zed_data_dirs(&places.home), exe)));
     let files = plugins::file_plugins(&places.home);
     for plugin in &files {
@@ -263,7 +294,8 @@ pub fn connect(exe: &Path, vsix: Option<&Path>, jetbrains: Option<&Path>) -> Res
 
 /// `hindsight-daemon disconnect`. Returns false when a tool failed.
 pub fn disconnect(data_dir: &Path) -> Result<bool> {
-    let places = Places::detect()?;
+    let mut places = Places::detect()?;
+    places.t3 = t3code::with_connected(places.t3, data_dir);
     let mut steps = vec![
         (
             "Claude Code",
@@ -272,7 +304,16 @@ pub fn disconnect(data_dir: &Path) -> Result<bool> {
                 disconnect_claude,
             ),
         ),
-        ("Codex", in_each(&places.codex_dirs(), disconnect_codex)),
+        (
+            "Codex",
+            in_each(&places.codex_dirs(), |dir| {
+                // A link leads to a file of another folder here, which is done by now.
+                if places.is_codex_shadow(dir) && is_link(&dir.join("hooks.json")) {
+                    return Ok(Outcome::NotConnected);
+                }
+                disconnect_codex(dir)
+            }),
+        ),
         ("OpenCode", disconnect_opencode(&places.opencode)),
     ];
     for editor in &EDITORS {
@@ -308,7 +349,9 @@ pub fn disconnect(data_dir: &Path) -> Result<bool> {
             disconnect_antigravity_hooks(dir, antigravity_installed || dir != gemini)
         }),
     ));
-    places.tell_t3_trouble(&mut steps);
+    if steps.iter().all(|(_, result)| result.is_ok()) {
+        t3code::forget(data_dir);
+    }
     steps.push(("Zed", disconnect_zed(&zed_data_dirs(&places.home))));
     let files = plugins::file_plugins(&places.home);
     for plugin in &files {
@@ -796,20 +839,51 @@ fn connect_codex(dir: &Path, exe: &Path) -> Result<Outcome> {
     }
     write_settings(&path, &settings)?;
     Ok(Outcome::Connected(format!(
-        "hooks added to {}; trust them in Codex (Settings > Hooks, or /hooks)",
+        "hooks added to {}",
         path.display()
     )))
 }
 
-/// Say so when Codex isn't running our hooks yet because you haven't trusted them.
-fn ask_codex_trust(dir: &Path, outcome: Outcome) -> Outcome {
+/// The same for a shadow of the shared folder, which T3 Code links `hooks.json` into. Writes
+/// one only where it can't: a file of ours would keep T3 Code from linking the shared one.
+fn connect_codex_shadow(dir: &Path, exe: &Path, windows: bool) -> Result<Outcome> {
+    let path = dir.join("hooks.json");
+    // Any other file linked there shows that Windows lets T3 Code link files.
+    let links_files = || {
+        std::fs::read_dir(dir).is_ok_and(|all| {
+            all.flatten()
+                .any(|e| is_link(&e.path()) && !e.path().is_dir())
+        })
+    };
+    if windows && !is_link(&path) && (path.exists() || !links_files()) {
+        return connect_codex(dir, exe);
+    }
+    // Without ours, T3 Code hasn't linked it yet. It does when it next starts.
+    let ours = read_optional(&path)?.is_some_and(|s| s.contains("emit --source codex"));
+    Ok(if ours {
+        Outcome::AlreadyConnected
+    } else {
+        Outcome::NotConnected
+    })
+}
+
+/// Say so when Codex isn't running our hooks yet because you haven't trusted them. `usual`:
+/// `dir` is the folder Codex uses unless it's told otherwise.
+fn ask_codex_trust(dir: &Path, usual: bool, outcome: Outcome) -> Outcome {
+    let how = if usual {
+        "in Codex (Settings > Hooks, or /hooks)".to_string()
+    } else {
+        format!(
+            "for T3 Code (run codex with CODEX_HOME set to {}, then /hooks)",
+            dir.display()
+        )
+    };
     match outcome {
         // Just written, so whatever was trusted there before was another hook.
-        Outcome::Connected(how) => Outcome::NeedsYou(how),
-        Outcome::AlreadyConnected if !codex_trusts_us(dir) => Outcome::NeedsYou(format!(
-            "trust Hindsight's hooks in {} in Codex (Settings > Hooks, or /hooks)",
-            dir.display()
-        )),
+        Outcome::Connected(what) => Outcome::NeedsYou(format!("{what}; trust them {how}")),
+        Outcome::AlreadyConnected if !codex_trusts_us(dir) => {
+            Outcome::NeedsYou(format!("trust Hindsight's hooks {how}"))
+        }
         other => other,
     }
 }
@@ -818,7 +892,8 @@ fn ask_codex_trust(dir: &Path, outcome: Outcome) -> Outcome {
 /// `[hooks.state.'<hooks.json>:user_prompt_submit:0:0']` with a hash of the hook (seen in
 /// Codex 0.172). The hash isn't checked, so a hook that changed since you trusted it still
 /// counts as trusted; so does a `config.toml` that can't be read, rather than asking for
-/// something you may have done.
+/// something you may have done. Codex goes by the folder it runs from, even when `hooks.json`
+/// is a link, so trust in the file it leads to doesn't count.
 fn codex_trusts_us(dir: &Path) -> bool {
     let path = dir.join("hooks.json");
     let (Ok(Some(hooks)), Ok(config)) = (
@@ -841,8 +916,11 @@ fn codex_trusts_us(dir: &Path) -> bool {
         let named = Path::new(named);
         named == path
             || (cfg!(windows) && named.as_os_str().eq_ignore_ascii_case(path.as_os_str()))
-            || std::fs::canonicalize(named)
-                .is_ok_and(|n| std::fs::canonicalize(&path).is_ok_and(|p| p == n))
+            || (named.file_name() == path.file_name()
+                && named
+                    .parent()
+                    .and_then(|folder| std::fs::canonicalize(folder).ok())
+                    .is_some_and(|n| std::fs::canonicalize(dir).is_ok_and(|d| d == n)))
     };
     // `<event>:<group>:<hook>` of everything trusted in this file.
     let trusted: Vec<&str> = config
@@ -1189,7 +1267,7 @@ fn set_commands(v: &mut Value, command: &str) {
 /// run: each keeps its data in `~/.gemini/antigravity*`, and the CLI lives in
 /// `~/.gemini/bin`. `~/.gemini` alone may be Gemini CLI's. `ide_cli`: the IDE's
 /// command-line tool was found, so it's installed, though it may not have run yet.
-fn antigravity_installed(gemini: &Path, ide_cli: bool) -> bool {
+pub(crate) fn antigravity_installed(gemini: &Path, ide_cli: bool) -> bool {
     let ran = std::fs::read_dir(gemini).is_ok_and(|dir| {
         dir.flatten().any(|e| {
             e.file_name().to_string_lossy().starts_with("antigravity") && e.path().is_dir()
@@ -2268,14 +2346,136 @@ mod tests {
             both(connected, needs_you).unwrap(),
             Outcome::NeedsYou("y".into())
         );
-        // One that fails doesn't keep the others from being tried.
-        let mut tried = 0;
-        let result = in_each(&dirs, |_| {
-            tried += 1;
-            bail!("no")
-        });
-        assert!(result.is_err());
-        assert_eq!(tried, 2);
+        // One that fails doesn't keep the others from being tried, or what they need untold.
+        let told = |result: Result<Outcome>| result.unwrap_err().to_string();
+        assert_eq!(told(both(|| bail!("no"), || bail!("nor me"))), "no; nor me");
+        assert_eq!(told(both(|| bail!("no"), needs_you)), "no; y");
+        assert_eq!(told(both(|| bail!("no"), connected)), "no");
+    }
+
+    #[test]
+    fn trouble_with_t3_codes_folders_keeps_what_was_done() {
+        let t3 = t3code::Homes {
+            unreadable_settings: vec!["settings.json is broken".into()],
+            ..Default::default()
+        };
+        let trouble = "T3 Code's folders: settings.json is broken";
+        let tell = |tool, result| {
+            let mut steps = [(tool, result)];
+            tell_t3_trouble(&t3, &mut steps);
+            let [(_, result)] = steps;
+            result
+        };
+        for (outcome, expected) in [
+            (Outcome::AlreadyConnected, trouble.to_string()),
+            (
+                Outcome::Connected("hooks added".into()),
+                format!("hooks added; {trouble}"),
+            ),
+            (
+                Outcome::NeedsYou("trust them".into()),
+                format!("trust them; {trouble}"),
+            ),
+        ] {
+            assert_eq!(
+                tell("Codex", Ok(outcome)).unwrap(),
+                Outcome::NeedsYou(expected)
+            );
+        }
+        assert_eq!(
+            tell("Codex", Ok(Outcome::NotInstalled)).unwrap(),
+            Outcome::NotInstalled
+        );
+        assert_eq!(
+            tell("Codex", Err(anyhow::anyhow!("no")))
+                .unwrap_err()
+                .to_string(),
+            "no"
+        );
+        // Its folders aren't in the settings.
+        assert_eq!(
+            tell("Antigravity agent", Ok(Outcome::AlreadyConnected)).unwrap(),
+            Outcome::AlreadyConnected
+        );
+    }
+
+    /// A file link, or false where Windows doesn't allow one (it needs Developer Mode).
+    fn link_file(to: &Path, link: &Path) -> bool {
+        #[cfg(unix)]
+        let made = std::os::unix::fs::symlink(to, link);
+        #[cfg(windows)]
+        let made = std::os::windows::fs::symlink_file(to, link);
+        cfg!(unix) || made.is_ok()
+    }
+
+    #[test]
+    fn a_codex_shadow_gets_a_file_only_where_t3_code_cant_link_one() {
+        let dir = temp_dir("codex-shadow");
+        let (shared, shadow) = (dir.join("shared"), dir.join("shadow"));
+        for d in [&shared, &shadow] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        connect_codex(&shared, &exe()).unwrap();
+        std::fs::write(shared.join("config.toml"), "").unwrap();
+        let hooks = shadow.join("hooks.json");
+
+        // macOS and Linux: always T3 Code's to link.
+        assert_eq!(
+            connect_codex_shadow(&shadow, &exe(), false).unwrap(),
+            Outcome::NotConnected
+        );
+        assert!(!hooks.exists());
+        // Windows, with nothing linked.
+        assert!(matches!(
+            connect_codex_shadow(&shadow, &exe(), true).unwrap(),
+            Outcome::Connected(_)
+        ));
+        assert_eq!(
+            connect_codex_shadow(&shadow, &exe(), true).unwrap(),
+            Outcome::AlreadyConnected
+        );
+        std::fs::remove_file(&hooks).unwrap();
+
+        if link_file(&shared.join("config.toml"), &shadow.join("config.toml")) {
+            // Windows, where another file is linked.
+            assert_eq!(
+                connect_codex_shadow(&shadow, &exe(), true).unwrap(),
+                Outcome::NotConnected
+            );
+            assert!(!hooks.exists());
+
+            // Once linked, trust in the shared folder isn't trust in this one.
+            assert!(link_file(&shared.join("hooks.json"), &hooks));
+            let trust = |folder: &Path| {
+                let events = read_json(&hooks)["hooks"].as_object().unwrap().clone();
+                let config: String = events
+                    .keys()
+                    .map(|event| {
+                        format!(
+                            "[hooks.state.'{}:{}:0:0']\ntrusted_hash = \"sha256:00\"\n",
+                            folder.join("hooks.json").display(),
+                            snake_case(event)
+                        )
+                    })
+                    .collect();
+                std::fs::write(shared.join("config.toml"), config).unwrap();
+            };
+            for windows in [true, false] {
+                let connect = || {
+                    let outcome = connect_codex_shadow(&shadow, &exe(), windows).unwrap();
+                    ask_codex_trust(&shadow, false, outcome)
+                };
+                trust(&shared);
+                assert!(codex_trusts_us(&shared));
+                let Outcome::NeedsYou(what) = connect() else {
+                    panic!("trusted without being asked for");
+                };
+                assert!(what.contains(&shadow.display().to_string()), "{what}");
+                trust(&shadow);
+                assert_eq!(connect(), Outcome::AlreadyConnected);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -2814,7 +3014,7 @@ mod tests {
     fn codex_asks_for_trust_until_every_hook_of_ours_has_it() {
         let dir = temp_dir("codex-trust");
         let path = dir.join("hooks.json");
-        let connect = || ask_codex_trust(&dir, connect_codex(&dir, &exe()).unwrap());
+        let connect = || ask_codex_trust(&dir, true, connect_codex(&dir, &exe()).unwrap());
         // Yours comes first, so ours is group 1 of `Stop`.
         let yours = serde_json::json!({
             "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "notify" }] }] }

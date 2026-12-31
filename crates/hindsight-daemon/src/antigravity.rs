@@ -48,7 +48,7 @@ use serde_json::{json, Value};
 
 use crate::checks::Exit;
 use crate::db::Db;
-use crate::hook::{project_from_cwd, HookInput, ReportedUsage};
+use crate::hook::{is_automated_prompt, project_from_cwd, HookInput, ReportedUsage};
 
 /// What every hook prints: no decision of ours, so Antigravity carries on as it would.
 pub const RESPONSE: &str = "{}";
@@ -466,7 +466,9 @@ pub fn read_turn(
             }
         }
         if !headless {
-            for (at, prompt) in &found.prompts {
+            // One T3 Code sent by itself (a scheduled task, another agent) isn't yours either.
+            let yours = |(_, prompt): &&(_, String)| !is_automated_prompt(prompt);
+            for (at, prompt) in found.prompts.iter().filter(yours) {
                 turn.events.push(new_event(
                     *at,
                     EventKind::PromptSubmitted,
@@ -851,8 +853,18 @@ mod tests {
         assert_eq!(kinds(&end.events), [EventKind::PromptSubmitted]);
         assert_eq!(end.usage.unwrap().output, 10);
 
+        // Nor is one T3 Code sent by itself.
+        let note =
+            r#"[T3 Code: scheduled task "s1" sent this prompt, not the user typing in this chat.]"#;
+        let sent = format!("{note}\n\ntidy up");
+        append(&t, &user(10, &sent, "2026-11-29T11:23:20Z"));
+        let begun = read_turn(&db, &h, &start(&t, &sent), now, false).unwrap();
+        assert!(begun.events.is_empty());
+        let end = read_turn(&db, &h, &stop(&t, &sent), now, false).unwrap();
+        assert!(end.events.is_empty() && end.usage.is_some());
+
         // Headless: the run is recorded, the prompt isn't yours.
-        append(&t, &user(10, "count", "2026-11-29T11:23:31Z"));
+        append(&t, &user(11, "count", "2026-11-29T11:23:31Z"));
         let begun = read_turn(&db, &h, &start(&t, "count"), now, true).unwrap();
         assert!(begun.events.is_empty());
         let _ = std::fs::remove_file(&t);

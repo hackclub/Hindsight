@@ -26,16 +26,41 @@ Some agents in T3 Code don't read the settings in your home folder. When Hindsig
 hooks to the folders T3 Code uses instead:
 
 - **Antigravity**: `~/.t3/userdata/providers/antigravity/<id>/config/hooks.json`.
-- **Codex and Claude accounts with their own folder**: the one you gave the account in T3 Code's settings. Codex asks you
-  to trust the hooks there too.
+- **Codex and Claude accounts with their own folder**: the one you gave the account in T3 Code's settings.
 - **More Codex accounts**: T3 Code links them to your main Codex folder, hooks included. On Windows it can't always do
-  that, so Hindsight adds them itself.
+  that, and then Hindsight adds them itself.
+
+Accounts you turned off in T3 Code are left alone.
+
+Codex wants the hooks trusted once per folder, even when they're a link to ones you already trust. Until then it skips
+them, and that account's prompts aren't recorded. Hindsight names the folder that's left. Run Codex from it and type
+`/hooks`:
+
+<Tabs>
+  <Tab title="Windows">
+    ```powershell
+    $env:CODEX_HOME = "C:\path\to\the\folder"; codex
+    ```
+  </Tab>
+  <Tab title="macOS and Linux">
+    ```sh
+    CODEX_HOME=/path/to/the/folder codex
+    ```
+  </Tab>
+</Tabs>
 
 If you set `T3CODE_HOME`, Hindsight has to see it too. A folder T3 Code makes later is picked up the next time Hindsight
 starts, and chats that are already open may need a restart.
 
-Disconnecting looks in the folders T3 Code uses at that moment. If you removed an account from T3 Code before that but
-kept its folder, take the entries that run `hindsight-daemon emit` out of that folder yourself.
+Hindsight remembers which folders it added hooks to, so disconnecting also cleans up after accounts you've removed from
+T3 Code since.
+
+### Antigravity can't write T3 Code's titles any more
+
+T3 Code can have an agent write short texts for it, such as thread titles. It doesn't use Antigravity for that when
+Antigravity has hooks or MCP servers of its own, and Hindsight's hooks count. If you had picked Antigravity, T3 Code says
+its text generation is unavailable: choose another model for it in T3 Code's settings. Your chats with Antigravity work
+as before.
 
 ## Prompts T3 Code sends for you
 

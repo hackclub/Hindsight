@@ -19,7 +19,8 @@ Hooks you already have stay as they are. Antigravity picks the change up by itse
 there's nothing to approve.
 
 T3 Code runs Antigravity from a folder of its own, which doesn't get your hooks. `connect` adds
-the entry there too, in `~/.t3/userdata/providers/antigravity/<id>/config/hooks.json`.
+the entry there too, in `~/.t3/userdata/providers/antigravity/<id>/config/hooks.json`. T3 Code
+then no longer uses Antigravity to write its own short texts, such as thread titles.
 
 On Windows Antigravity runs hooks through `cmd /s /c "..."`, so the command is written as
 `"C:\...\hindsight-daemon.exe" emit --source antigravity-agent`.
