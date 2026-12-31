@@ -3,6 +3,7 @@
 //! Routes live under `/v1`. Clients send the contents of `local-token` as
 //! `Authorization: Bearer <token>`.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -508,26 +509,88 @@ pub struct Connection {
     pub last_seen: Option<chrono::DateTime<Utc>>,
 }
 
-/// Whether Claude Code's settings (`$CLAUDE_CONFIG_DIR` or `~/.claude`) run our hooks.
-fn claude_hooks_installed() -> bool {
-    crate::config::env_dir("CLAUDE_CONFIG_DIR")
-        .or_else(|| crate::config::home_dir().map(|h| h.join(".claude")))
-        .is_some_and(|dir| {
-            ["settings.json", "settings.local.json"].iter().any(|f| {
-                std::fs::read_to_string(dir.join(f)).is_ok_and(|s| {
-                    s.contains("hindsight-daemon") && s.contains("emit --source claude-code")
-                })
-            })
-        })
+/// A tool's hook files, for one that T3 Code may also run from folders of its own.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct HookFiles {
+    /// At least one runs our hooks.
+    found: bool,
+    /// The ones in use that don't.
+    missing: Vec<PathBuf>,
 }
 
-/// Whether Codex's user `hooks.json` (`$CODEX_HOME` or `~/.codex`) has our hooks. Codex
-/// still runs them only once you've trusted them (`connect` asks for that).
-fn codex_hooks_installed() -> bool {
-    crate::config::env_dir("CODEX_HOME")
-        .or_else(|| crate::config::home_dir().map(|h| h.join(".codex")))
-        .and_then(|dir| std::fs::read_to_string(dir.join("hooks.json")).ok())
-        .is_some_and(|s| s.contains("hindsight-daemon") && s.contains("emit --source codex"))
+impl HookFiles {
+    /// Looks for the hooks of `source` in each folder, in any of `files`.
+    fn look(folders: impl IntoIterator<Item = PathBuf>, files: &[&str], source: &str) -> Self {
+        let emit = format!("emit --source {source}");
+        let mut all = Self::default();
+        for dir in folders {
+            let ours = files.iter().any(|f| {
+                std::fs::read_to_string(dir.join(f))
+                    .is_ok_and(|s| s.contains("hindsight-daemon") && s.contains(&emit))
+            });
+            if ours {
+                all.found = true;
+            } else {
+                all.missing.push(dir.join(files[0]));
+            }
+        }
+        all
+    }
+
+    fn connected(&self) -> bool {
+        self.found && self.missing.is_empty()
+    }
+
+    /// `arriving` and `quiet` are for a tool that's connected, `usual` is the file in your home.
+    fn detail(&self, recent: bool, arriving: &str, quiet: &str, usual: &str) -> String {
+        if self.found && !self.missing.is_empty() {
+            let missing: Vec<_> = self
+                .missing
+                .iter()
+                .map(|p| p.display().to_string())
+                .collect();
+            return format!("Hooks not found in {}", missing.join(", "));
+        }
+        match (self.found, recent) {
+            (_, true) => arriving.into(),
+            (true, false) => quiet.into(),
+            (false, false) => format!("Hooks not found in {usual}"),
+        }
+    }
+}
+
+/// Claude Code's settings (`$CLAUDE_CONFIG_DIR` or `~/.claude`, and T3 Code's folders).
+fn claude_hooks() -> HookFiles {
+    let Some(home) = crate::config::home_dir() else {
+        return HookFiles::default();
+    };
+    let own = crate::config::env_dir("CLAUDE_CONFIG_DIR").unwrap_or_else(|| home.join(".claude"));
+    let own = Some(own).filter(|dir| dir.is_dir());
+    HookFiles::look(
+        own.into_iter()
+            .chain(crate::connect::t3code::homes(&home).claude),
+        &["settings.json", "settings.local.json"],
+        "claude-code",
+    )
+}
+
+/// Codex's `hooks.json` (`$CODEX_HOME` or `~/.codex`, and T3 Code's folders). Codex still runs
+/// them only once you've trusted them (`connect` asks for that).
+fn codex_hooks() -> HookFiles {
+    let Some(home) = crate::config::home_dir() else {
+        return HookFiles::default();
+    };
+    let own = crate::config::env_dir("CODEX_HOME").unwrap_or_else(|| home.join(".codex"));
+    let t3 = crate::connect::t3code::homes(&home);
+    // T3 Code links a shadow's when it next starts, so one without the file isn't missing it.
+    let shadows = t3.codex_shadows.into_iter();
+    let shadows = shadows.filter(|dir| dir.join("hooks.json").exists());
+    let own = Some(own).filter(|dir| dir.is_dir());
+    HookFiles::look(
+        own.into_iter().chain(t3.codex).chain(shadows),
+        &["hooks.json"],
+        "codex",
+    )
 }
 
 /// Whether Cursor's user `hooks.json` (`~/.cursor`) has our hooks.
@@ -545,15 +608,20 @@ fn copilot_hooks_installed() -> bool {
         .is_some_and(|s| s.contains("hindsight-daemon") && s.contains("emit --source copilot"))
 }
 
-/// Whether Antigravity's global `hooks.json` (`~/.gemini/config`) has our hooks.
-fn antigravity_hooks_installed() -> bool {
-    crate::config::home_dir()
-        .and_then(|h| {
-            std::fs::read_to_string(h.join(".gemini").join("config").join("hooks.json")).ok()
-        })
-        .is_some_and(|s| {
-            s.contains("hindsight-daemon") && s.contains("emit --source antigravity-agent")
-        })
+/// Antigravity's global `hooks.json` (`~/.gemini/config`, and T3 Code's folders). `~/.gemini`
+/// alone may be Gemini CLI's.
+fn antigravity_hooks() -> HookFiles {
+    let Some(home) = crate::config::home_dir() else {
+        return HookFiles::default();
+    };
+    let own = Some(home.join(".gemini"));
+    let own = own.filter(|dir| crate::connect::antigravity_installed(dir, false));
+    let t3 = crate::connect::t3code::homes(&home).antigravity;
+    HookFiles::look(
+        own.into_iter().chain(t3).map(|dir| dir.join("config")),
+        &["hooks.json"],
+        "antigravity-agent",
+    )
 }
 
 /// Whether Gemini CLI's user `settings.json` (`$GEMINI_CLI_HOME/.gemini` or `~/.gemini`) has
@@ -622,7 +690,7 @@ fn config_lists_plugin(text: &str) -> bool {
 
 /// JSON with comments to JSON: drops `//` and `/* */` comments outside strings and commas
 /// before a closing bracket.
-fn strip_jsonc(text: &str) -> String {
+pub(crate) fn strip_jsonc(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     let (mut in_string, mut escaped) = (false, false);
@@ -673,7 +741,7 @@ async fn get_connections(State(s): State<AppState>) -> ApiResult<Vec<Connection>
         &["prompt_submitted", "tool_used"],
         Some(&Source::ClaudeCode),
     )?;
-    let hooks = claude_hooks_installed();
+    let claude_hooks = claude_hooks();
     let oc_seen = s.db.last_event_ts(
         &["prompt_submitted", "tool_used"],
         Some(&Source::opencode()),
@@ -684,7 +752,7 @@ async fn get_connections(State(s): State<AppState>) -> ApiResult<Vec<Connection>
     )?;
     let codex_seen =
         s.db.last_event_ts(&["prompt_submitted", "tool_used"], Some(&Source::codex()))?;
-    let codex_hooks = codex_hooks_installed();
+    let codex_hooks = codex_hooks();
     let cursor_seen = s.db.last_event_ts(
         &["prompt_submitted", "tool_used"],
         Some(&Source::cursor_agent()),
@@ -697,7 +765,7 @@ async fn get_connections(State(s): State<AppState>) -> ApiResult<Vec<Connection>
         &["prompt_submitted", "tool_used"],
         Some(&Source::antigravity_agent()),
     )?;
-    let antigravity_hooks = antigravity_hooks_installed();
+    let antigravity_hooks = antigravity_hooks();
     let gemini_cli_seen = s.db.last_event_ts(
         &["prompt_submitted", "tool_used"],
         Some(&Source::gemini_cli()),
@@ -756,12 +824,13 @@ async fn get_connections(State(s): State<AppState>) -> ApiResult<Vec<Connection>
         Connection {
             id: "claude_code",
             name: "Claude Code",
-            detail: match (hooks, recent(cc_seen)) {
-                (_, true) => "Hooks installed, prompts arriving".into(),
-                (true, false) => "Hooks installed, nothing this week".into(),
-                (false, _) => "Hooks not found in ~/.claude/settings.json".into(),
-            },
-            connected: hooks || recent(cc_seen),
+            detail: claude_hooks.detail(
+                recent(cc_seen),
+                "Hooks installed, prompts arriving",
+                "Hooks installed, nothing this week",
+                "~/.claude/settings.json",
+            ),
+            connected: claude_hooks.connected() || recent(cc_seen),
             last_seen: cc_seen,
         },
         Connection {
@@ -778,15 +847,13 @@ async fn get_connections(State(s): State<AppState>) -> ApiResult<Vec<Connection>
         Connection {
             id: "codex",
             name: "Codex",
-            detail: match (codex_hooks, recent(codex_seen)) {
-                (_, true) => "Prompts and tool use arriving".into(),
-                (true, false) => {
-                    "Hooks installed, nothing this week. Trust them in Codex: Settings > Hooks, or /hooks"
-                        .into()
-                }
-                (false, _) => "Hooks not found in ~/.codex/hooks.json".into(),
-            },
-            connected: codex_hooks || recent(codex_seen),
+            detail: codex_hooks.detail(
+                recent(codex_seen),
+                "Prompts and tool use arriving",
+                "Hooks installed, nothing this week. Trust them in Codex: Settings > Hooks, or /hooks",
+                "~/.codex/hooks.json",
+            ),
+            connected: codex_hooks.connected() || recent(codex_seen),
             last_seen: codex_seen,
         },
         Connection {
@@ -814,12 +881,13 @@ async fn get_connections(State(s): State<AppState>) -> ApiResult<Vec<Connection>
         Connection {
             id: "antigravity_agent",
             name: "Antigravity agent",
-            detail: match (antigravity_hooks, recent(antigravity_seen)) {
-                (_, true) => "Prompts and tool use arriving".into(),
-                (true, false) => "Hooks installed, nothing this week".into(),
-                (false, _) => "Hooks not found in ~/.gemini/config/hooks.json".into(),
-            },
-            connected: antigravity_hooks || recent(antigravity_seen),
+            detail: antigravity_hooks.detail(
+                recent(antigravity_seen),
+                "Prompts and tool use arriving",
+                "Hooks installed, nothing this week",
+                "~/.gemini/config/hooks.json",
+            ),
+            connected: antigravity_hooks.connected() || recent(antigravity_seen),
             last_seen: antigravity_seen,
         },
         Connection {
@@ -1497,6 +1565,34 @@ pub(crate) mod project_attribution_tests {
         )
         .unwrap();
         assert!(opencode_plugin_installed(std::slice::from_ref(&dir)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_folder_without_hooks_is_named_even_when_another_has_them() {
+        let dir = std::env::temp_dir().join(format!("hindsight-hooks-{}", uuid::Uuid::now_v7()));
+        let (own, t3) = (dir.join("own"), dir.join("t3"));
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::create_dir_all(&t3).unwrap();
+        let look = || HookFiles::look([own.clone(), t3.clone()], &["hooks.json"], "codex");
+        let detail = |recent| look().detail(recent, "arriving", "quiet", "~/usual");
+
+        assert!(!look().connected());
+        assert_eq!(detail(false), "Hooks not found in ~/usual");
+        // A plugin or a project's hooks may bring them in.
+        assert_eq!(detail(true), "arriving");
+
+        let ours = r#"{"command": "hindsight-daemon emit --source codex"}"#;
+        std::fs::write(t3.join("hooks.json"), ours).unwrap();
+        let missing = format!("Hooks not found in {}", own.join("hooks.json").display());
+        assert!(!look().connected());
+        assert_eq!(detail(false), missing);
+        assert_eq!(detail(true), missing);
+
+        std::fs::write(own.join("hooks.json"), ours).unwrap();
+        assert!(look().connected());
+        assert_eq!(detail(false), "quiet");
+        assert_eq!(detail(true), "arriving");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

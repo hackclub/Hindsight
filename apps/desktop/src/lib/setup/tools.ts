@@ -8,16 +8,14 @@ export interface Tool {
   icon: string;
   parts: string[];
   conn: string[];
-  /** The step only you can take, for a tool that says it needs you. */
+  /** The step only you can take, for a tool that says it needs you. Without it, setup shows
+   * what `connect` said (Codex's can be in one of several folders). */
   ask?: string;
 }
 
 export const tools: Tool[] = [
   { id: 'claude', name: 'Claude Code', icon: 'claude-icon.svg', parts: ['Claude Code'], conn: ['claude_code'] },
-  {
-    id: 'codex', name: 'Codex', icon: 'openai-icon.svg', parts: ['Codex'], conn: ['codex'],
-    ask: 'Trust Hindsight’s hooks in Codex: Settings > Hooks, or type /hooks.'
-  },
+  { id: 'codex', name: 'Codex', icon: 'openai-icon.svg', parts: ['Codex'], conn: ['codex'] },
   { id: 'cursor', name: 'Cursor', icon: 'cursor-icon.svg', parts: ['Cursor agent', 'Cursor'], conn: ['cursor_agent', 'cursor_editor'] },
   { id: 'vscode', name: 'VS Code', icon: 'visual-studio-code.svg', parts: ['VS Code'], conn: ['vscode'] },
   { id: 'copilot', name: 'Copilot', icon: 'github.svg', parts: ['Copilot'], conn: ['copilot'] },

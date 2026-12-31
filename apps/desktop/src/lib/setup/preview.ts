@@ -18,7 +18,7 @@ export async function previewConnect(on: (t: ToolSetup) => void): Promise<void> 
 
   function answer(tool: string): ToolSetup {
     if (!here.includes(tool)) return { tool, state: 'missing', detail: null };
-    if (apps === 'stuck' && (tool === 'Codex' || tool === 'Zed')) return { tool, state: 'needs_you', detail: 'trust it' };
+    if (apps === 'stuck' && (tool === 'Codex' || tool === 'Zed')) return { tool, state: 'needs_you', detail: 'trust Hindsight’s hooks in Codex (Settings > Hooks, or /hooks)' };
     if (apps === 'stuck' && tool === 'OpenCode') return { tool, state: 'skipped', detail: '~/.config/opencode/plugins/hindsight holds another plugin; left it alone' };
     if (tool === 'Cursor' && run === 1) return { tool, state: 'failed', detail: 'cursor.cmd exited with 1' };
     return { tool, state: 'connected', detail: null };

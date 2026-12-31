@@ -236,6 +236,7 @@ fn real_main(cli: Cli) -> Result<()> {
         } => {
             let exe = std::env::current_exe().context("finding this binary")?;
             if !connect::connect(
+                &cfg.data_dir,
                 &exe,
                 vscode_extension.as_deref(),
                 jetbrains_plugin.as_deref(),

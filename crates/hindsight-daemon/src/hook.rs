@@ -1163,13 +1163,13 @@ pub fn add_carried(db: &Db, session: &str, usage: &mut ReportedUsage) -> anyhow:
 /// opening tag is looked at; a prompt with IDE context (`<ide_selection>` ...) is still the
 /// user's.
 ///
-/// Claude Code feeds some messages in on its own. T3 Code (which runs Codex and Claude Code)
+/// Claude Code feeds some messages in on its own. T3 Code (which runs several agents)
 /// opens every message nobody typed with a line of its own: another thread's agent
 /// (`delegate_task`), a scheduled task, or its CLI and tools, e.g.
 /// `[T3 Code: scheduled task "abc" sent this prompt, not the user typing in this chat.]`.
 /// The whole first line has to match, so typed text can't trip it by accident; faking it
 /// would only lose you the prompt.
-fn is_automated_prompt(prompt: &str) -> bool {
+pub(crate) fn is_automated_prompt(prompt: &str) -> bool {
     const TAGS: [&str; 3] = [
         "<task-notification>",
         "<agent-message",
