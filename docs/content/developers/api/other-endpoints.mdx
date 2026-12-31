@@ -1,11 +1,11 @@
 ---
 title: Other endpoints
-description: "Public stats in the Hackatime and WakaTime shape, a live WebSocket feed, the health check, and the endpoints the daemon uses."
+description: "Public stats in the Hackatime and WakaTime shape, a live WebSocket feed, everyone's total hours, the health check, and the endpoints the daemon uses."
 sidebar:
   order: 5
 ---
 
-Public stats, a live feed, and a health check. None of these need a key.
+Public stats, a live feed, everyone's total hours, and a health check. None of these need a key.
 
 ## Public stats
 
@@ -77,6 +77,18 @@ ws.onmessage = (e) => {
 ```
 
 Leave out `username` to follow your own account, using the website's session cookie. Private profiles can only be followed by their owner.
+
+## Total hours
+
+<Badge color="green" shape="pill">GET</Badge> `/.well-known/trackertracker.json`
+
+The hours counted for everyone together, which [TrackerTracker](https://trackertracker.getclack.club/) reads for its leaderboard.
+
+```json
+{ "trackertracker": 1, "hours_total": 1234.5 }
+```
+
+It counts Hands-on, Watching and Testing up to the last midnight UTC, so it changes once a day. Held accounts are left out.
 
 ## Health
 

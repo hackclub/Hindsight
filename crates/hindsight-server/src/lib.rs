@@ -29,6 +29,7 @@ pub mod snapshots;
 pub mod state;
 pub mod stats;
 pub mod timedata;
+pub mod trackertracker;
 pub mod ws;
 pub mod zones;
 
@@ -164,6 +165,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/review/v1/claims", post(claims::create))
         .route("/api/review/v1/claims/{id}", get(claims::get))
         .route("/.well-known/hindsight-claims.pub", get(claims::public_key))
+        .route("/.well-known/trackertracker.json", get(trackertracker::get))
         .route("/ws", get(ws::ws))
         .route("/", get(dashboard::front))
         // The dashboard, a page per tab.
