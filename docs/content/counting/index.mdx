@@ -10,7 +10,7 @@ Hindsight counts three kinds of time, and leaves a fourth out on purpose.
 
 **Hands-on time** is you typing, prompting, reviewing a diff or committing. **Watching time** is your agent working while you're sitting there following along. **Testing time** is you trying out what you made, in your own app or on your local site. Add them up and that's your total. **Unattended time** is the agent working while nobody's around. It shows up on your timeline, hatched out, and never touches the total.
 
-Byte, the cat in your tray, is how Hindsight tells the difference. While your agent is busy and you've gone quiet, he pops up and asks what it's up to. Answer him and the clock keeps going.
+Hindsight tells the difference by itself, from what you do in the apps you work in. It never stops you to ask.
 
 ## Two things have to be true
 
@@ -18,7 +18,7 @@ For a second to count, you have to be there, and you have to have done something
 
 **Being there** means keyboard or mouse input in an app where you work with your agent: a terminal, an editor, or the Claude, Codex or OpenCode desktop app. Stop touching it for 35 seconds and the clock stops. Switch to another app and it stops right away (unless you're back within 15 seconds, which counts as a glance). Your own app and your local site are the exception: time there is [testing](/counting/testing), with rules of its own.
 
-**Having done something** means a prompt, an edit, a diff review, a commit or an answer to Byte, within 5 minutes before or after that second. Scrolling and mouse wiggles prove you're at the computer, not that you're working. Someone scrolling while an agent builds a whole project is there, but isn't contributing.
+**Having done something** means a prompt, an edit, a diff review, a commit or a note, within 5 minutes before or after that second. Scrolling and mouse wiggles prove you're at the computer, not that you're working. Someone scrolling while an agent builds a whole project is there, but isn't contributing.
 
 That second rule is what stops the obvious trick. You can't send one prompt, leave the mouse jiggling, and collect hours.
 
@@ -33,9 +33,6 @@ That second rule is what stops the obvious trick. You can't send one prompt, lea
   </Card>
   <Card title="Testing time" href="/counting/testing" icon="flask-conical">
     Trying out your own app or site, and how much of it counts.
-  </Card>
-  <Card title="Byte's check-ins" href="/counting/check-ins" icon="cat">
-    When he asks, what he asks, and what answering does.
   </Card>
   <Card title="Unattended time" href="/counting/unattended" icon="moon">
     Runs that don't count, and how Hindsight notices you left.
@@ -53,13 +50,13 @@ Here's one made-up hour with the default rules.
 |---|---|---|
 | 14:00 to 14:12 | You type code in VS Code with the Hindsight extension. | 12 minutes hands-on |
 | 14:12 | You write a 120-character prompt in Claude Code. Writing it took about 40 seconds. | 40 seconds hands-on |
-| 14:12 to 14:20 | The agent works. You read along and scroll now and then. Around 14:15 Byte asks what it's running, and you answer in a sentence. | 8 minutes watching |
+| 14:12 to 14:20 | The agent works. You read along and scroll now and then. At 14:15 you send it a follow-up in a sentence. | 8 minutes watching |
 | 14:20 to 14:24 | You go make tea. The agent keeps going until 14:24. | 4 minutes unattended, not counted |
 | 14:30 to 14:44 | You're back. You review the diff, fix two things and commit. | 14 minutes hands-on |
 
 Your total for the hour is about 35 minutes: 27 hands-on and 8 watching. The 4 unattended minutes sit on your timeline as a hatched block.
 
-Why does watching stop at 14:20? Your prompt keeps the clock going for 5 minutes, which takes it to about 14:17. Answering Byte at 14:15 pushes that out to about 14:20. Then you walked off.
+Why does watching stop at 14:20? Your prompt keeps the clock going for 5 minutes, which takes it to about 14:17. The follow-up at 14:15 pushes that out to about 14:20. Then you walked off.
 
 ## The numbers at a glance
 
@@ -72,7 +69,7 @@ These are the defaults. The pages in this section explain each one.
 | Time counts within this long of something you did | 5 minutes, before and after |
 | A quick reply ("ok", "continue", under 20 typed characters) | 1 minute, before and after |
 | A glance at another app | up to 15 seconds |
-| A prompt or an answer to Byte you already wrote in the last hour | counts as a quick reply |
+| A prompt or a note you already wrote in the last hour | counts as a quick reply |
 | Agent run with no activity ends | 5 minutes after its last activity |
 | Agent run silent for longer than this pauses | 15 minutes |
 | Reading what a finished run wrote | 30 seconds to 5 minutes, shared by runs that finish without you doing anything in between |
@@ -88,7 +85,7 @@ Some things the server does to keep that honest:
 - Events are chained together with hashes, so history can't be rewritten after it's uploaded.
 - Every upload gets a receipt stamped with the server's clock. An event recorded after a receipt can't be dated more than 20 minutes before it, or it earns nothing.
 - An event dated more than 5 minutes after it reached the server earns nothing, since an event can only be reported after it happens.
-- A prompt, an edit, a review, an answer to Byte or a commit only counts if keyboard or mouse input was recorded near it, so a script typing into your agent, posting edits or committing while you're away earns nothing.
+- A prompt, an edit, a review, a note or a commit only counts if keyboard or mouse input was recorded near it, so a script typing into your agent, posting edits or committing while you're away earns nothing.
 - The same event uploaded from two computers counts once, and your computers are counted together, so two machines can't double your hours.
 - When a release changes the rules, the server recomputes everyone's history under the new ones.
 

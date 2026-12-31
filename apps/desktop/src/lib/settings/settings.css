@@ -109,11 +109,6 @@
   gap: var(--s-3);
 }
 
-/* A segmented control on a card needs its own track to show. */
-.st-card .segmented {
-  background: var(--raised);
-}
-
 /* An error under a row, inside the card. */
 .st-row + .st-status,
 .st-card--rows > .st-status {

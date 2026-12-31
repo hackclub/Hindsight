@@ -9,7 +9,6 @@ export default defineMeta({
     "hands-on",
     "watching",
     "testing",
-    "check-ins",
     "unattended",
     "projects-and-languages",
   ],

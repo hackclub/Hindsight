@@ -125,7 +125,6 @@ main > section:not(.hero, .visit) { padding-top: var(--gap); }
 .marks { position: relative; height: 34px; margin-top: 10px; font-size: 15px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .marks span { position: absolute; transform: translateX(-50%); }
 .marks span:first-child { transform: none; } .marks span:nth-child(3) { transform: translateX(-100%); }
-.marks i { position: absolute; top: 5px; width: 13px; height: 13px; margin-left: -6px; border-radius: 50%; background: var(--blue-lit); }
 .kinds { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 32px clamp(20px, 3vw, 48px); margin-top: 28px; }
 .kind button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 0; border: 0; background: none; color: inherit; font: 500 22px/1.2 var(--text); letter-spacing: -0.025em; text-align: left; cursor: pointer; }
 .kind svg { flex: none; width: 34px; height: 26px; }
@@ -133,7 +132,6 @@ main > section:not(.hero, .visit) { padding-top: var(--gap); }
 .kind.is-on p { color: var(--chalk); }
 .kind button span { text-decoration: underline 3px transparent; text-underline-offset: 6px; transition: text-decoration-color 160ms ease; }
 .kind.is-on button span, .kind button:hover span { text-decoration-color: currentColor; }
-.marks i[hidden] { display: none; }
 
 /* ---- the week: Hindsight's Home page in its dark theme ---- */
 .week h2 { max-width: 15ch; }
@@ -224,21 +222,6 @@ main > section:not(.hero, .visit) { padding-top: var(--gap); }
 .hd-bars .bar { transition: width 900ms cubic-bezier(.22, 1, .36, 1); } .hd-bars li:nth-child(2) .bar { transition-delay: 70ms; } .hd-bars li:nth-child(3) .bar { transition-delay: 140ms; } .hd-bars li:nth-child(4) .bar { transition-delay: 210ms; }
 .hd-field .hd-split { transform-origin: 0 50%; transition: transform 900ms cubic-bezier(.22, 1, .36, 1); }
 .app.is-waiting .bar { width: 0 !important; } .app.is-waiting .hd-field .hd-split { transform: scaleX(0); }
-/* Byte's check-in, in the corner of your screen for as long as the app is on it */
-.dock { position: sticky; bottom: 0; z-index: 2; height: 0; }
-.pop { position: absolute; right: 24px; bottom: 24px; z-index: 2; display: none; grid-template-columns: 84px minmax(0, 1fr); align-items: end; column-gap: 8px; width: min(440px, calc(100% - 32px)); transform: translateY(40px) scale(.94); transform-origin: 100% 100%; opacity: 0; transition: transform 420ms cubic-bezier(.34, 1.4, .64, 1), opacity 200ms ease; pointer-events: none; }
-.app.is-live .pop { display: grid; }
-.pop.is-up { transform: none; opacity: 1; }
-.pop img { width: 84px; height: auto; }
-.pop__box { padding: 14px 18px 18px; background: var(--bg); border: 1px solid var(--line-strong); border-radius: 16px; box-shadow: 0 12px 32px rgb(0 0 0 / .6); }
-.pop__head { display: flex; align-items: baseline; gap: 8px; font-size: 14px; } .pop__head b { font-weight: 600; } .pop__head .mono { font-size: 12px; color: var(--muted); }
-.pop__q { min-height: 2lh; margin-top: 6px; font-size: 16px; font-weight: 500; line-height: 1.4; }
-.pop__row { display: flex; gap: 8px; margin-top: 10px; }
-.pop__in { flex: 1; min-width: 0; height: 40px; padding: 0 12px; line-height: 38px; border: 1px solid var(--blue-lit); border-radius: 10px; font-size: 14px; white-space: nowrap; overflow: hidden; }
-.pop__in:empty:not(.is-typing)::before { content: "Write a note for Byte"; color: var(--muted); }
-.pop__send { display: inline-flex; align-items: center; height: 40px; padding: 0 14px; border-radius: 10px; background: var(--blue); color: #fff; font-size: 14px; font-weight: 600; white-space: nowrap; transition: transform 150ms ease; } .pop__send.is-pressed { transform: scale(.94); }
-.is-typing::after { content: ""; display: inline-block; width: 2px; height: 1.05em; margin-left: 2px; vertical-align: -.15em; background: currentColor; animation: caret 900ms steps(1) infinite; }
-@keyframes caret { 50% { opacity: 0; } }
 
 /* ---- tools: all of them in one heap, yours to throw around ---- */
 .tools { overflow: hidden; overflow: clip; }
@@ -355,7 +338,6 @@ footer a { display: inline-flex; align-items: center; min-height: 32px; text-dec
   .hour__stage { height: 196px; } .walker { width: 104px; margin-left: -52px; bottom: -11px; } .hour__stage .say { bottom: 106px; max-width: 230px; font-size: 16px; }
   .strip { height: 92px; }
   .kinds { grid-template-columns: minmax(0, 1fr); gap: 22px; }
-  .pop { grid-template-columns: 58px minmax(0, 1fr); right: 12px; bottom: 12px; width: calc(100% - 24px); } .pop img { width: 58px; } .pop__box { padding: 12px 14px 14px; } .pop__send { padding: 0 10px; }
   .hd-main { padding: 22px 16px; } .hd-seg { width: 100%; } .hd-seg button { flex: 1; justify-content: center; padding: 0 8px; min-height: 40px; }
   .hd-field { grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 20px; }
   .hd-facts { border-left: 0; border-top: 1px solid var(--line-strong); } .hd-facts > div { padding: 14px 12px 14px 0; }
@@ -414,14 +396,14 @@ footer a { display: inline-flex; align-items: center; min-height: 32px; text-dec
         <p class="say">You're typing. That counts.</p>
         <div class="walker"><img src="img/byte-wave-dark.png" alt="" width="270" height="258"></div>
       </div>
-      <canvas class="strip strip--hour" role="img" aria-label="One hour from 14:00 to 15:00: 18 minutes hands-on, 18 minutes watching the agent with two check-ins, 6 minutes testing, then 18 minutes unattended that don't count"></canvas>
+      <canvas class="strip strip--hour" role="img" aria-label="One hour from 14:00 to 15:00: 18 minutes hands-on, 18 minutes watching the agent, 6 minutes testing, then 18 minutes unattended that don't count"></canvas>
       <p class="sr hour__live" aria-live="polite"></p>
       <div class="marks" aria-hidden="true"><span style="left:0">14:00</span><span style="left:50%">14:30</span><span style="left:100%">15:00</span></div>
       <ul class="kinds">
         <li class="kind is-on" data-kind="h"><button type="button"><svg viewBox="0 0 34 26" aria-hidden="true" fill="#f1f1f2"><circle cx="4.0" cy="4" r="3.4"/><circle cx="4.0" cy="13" r="3.4"/><circle cx="4.0" cy="22" r="3.4"/><circle cx="12.6" cy="4" r="3.4"/><circle cx="12.6" cy="13" r="3.4"/><circle cx="12.6" cy="22" r="3.4"/><circle cx="21.2" cy="4" r="3.4"/><circle cx="21.2" cy="13" r="3.4"/><circle cx="21.2" cy="22" r="3.4"/><circle cx="29.8" cy="4" r="3.4"/><circle cx="29.8" cy="13" r="3.4"/><circle cx="29.8" cy="22" r="3.4"/></svg><span>Hands-on</span></button>
           <p>You're typing, prompting or reviewing. Every sign of you keeps the clock going for 35 seconds.</p></li>
         <li class="kind" data-kind="w"><button type="button"><svg viewBox="0 0 34 26" aria-hidden="true" fill="#5b84ff"><circle cx="4.0" cy="4" r="3.4"/><circle cx="4.0" cy="13" r="3.4"/><circle cx="4.0" cy="22" r="3.4"/><circle cx="12.6" cy="4" r="3.4"/><circle cx="12.6" cy="13" r="3.4"/><circle cx="12.6" cy="22" r="3.4"/><circle cx="21.2" cy="4" r="3.4"/><circle cx="21.2" cy="13" r="3.4"/><circle cx="21.2" cy="22" r="3.4"/><circle cx="29.8" cy="4" r="3.4"/><circle cx="29.8" cy="13" r="3.4"/><circle cx="29.8" cy="22" r="3.4"/></svg><span>Watching</span></button>
-          <p>The agent works and you follow along. Every few minutes Byte asks how it's going. Answer, and your time carries on.</p></li>
+          <p>The agent works and you follow along. Stay with it, steer it when it needs you, and your time carries on.</p></li>
         <li class="kind" data-kind="t"><button type="button"><svg viewBox="0 0 34 26" aria-hidden="true" fill="#a3bdfc"><circle cx="4.0" cy="4" r="3.4"/><circle cx="4.0" cy="13" r="3.4"/><circle cx="4.0" cy="22" r="3.4"/><circle cx="12.6" cy="4" r="3.4"/><circle cx="12.6" cy="13" r="3.4"/><circle cx="12.6" cy="22" r="3.4"/><circle cx="21.2" cy="4" r="3.4"/><circle cx="21.2" cy="13" r="3.4"/><circle cx="21.2" cy="22" r="3.4"/><circle cx="29.8" cy="4" r="3.4"/><circle cx="29.8" cy="13" r="3.4"/><circle cx="29.8" cy="22" r="3.4"/></svg><span>Testing</span></button>
           <p>You try out what you made, in your own app or on localhost. Up to 20 minutes of an hour count.</p></li>
         <li class="kind" data-kind="u"><button type="button"><svg viewBox="0 0 34 26" aria-hidden="true" fill="#85858c"><circle cx="4.0" cy="4" r="1.8"/><circle cx="4.0" cy="22" r="1.8"/><circle cx="12.6" cy="13" r="1.8"/><circle cx="21.2" cy="4" r="1.8"/><circle cx="21.2" cy="22" r="1.8"/><circle cx="29.8" cy="13" r="1.8"/></svg><span>Unattended</span></button>
@@ -488,7 +470,6 @@ footer a { display: inline-flex; align-items: center; min-height: 32px; text-dec
             </div>
           </div>
       </div>
-        <div class="dock"><div class="pop" aria-hidden="true"><img src="img/byte-nerd-dark.png" alt="" width="270" height="258"><div class="pop__box"><p class="pop__head"><b>Byte</b><span class="mono">hindsight</span></p><p class="pop__q"></p><div class="pop__row"><span class="pop__in"></span><span class="pop__send">Send note</span></div></div></div></div>
       </div>
     </div>
   </section>
@@ -934,8 +915,8 @@ const strip = (canvas, kindAt, inks, { press, until = 1, faint = 'rgb(255 255 25
 /* ---- the hour: Byte walks it by himself and goes where you point. Drag, and those minutes become the kind you
    picked. ---- */
 const hour = {
-  // [from, to, kind] in minutes after 14:00: hands-on, watching, testing, unattended. Two check-ins while the agent works
-  was: [[0, 10, 'h'], [10, 19, 'w'], [19, 25, 't'], [25, 33, 'h'], [33, 42, 'w'], [42, 60, 'u']], checks: [14, 37], on: [], runs: [], shown: [],
+  // [from, to, kind] in minutes after 14:00: hands-on, watching, testing, unattended
+  was: [[0, 10, 'h'], [10, 19, 'w'], [19, 25, 't'], [25, 33, 'h'], [33, 42, 'w'], [42, 60, 'u']], on: [], runs: [], shown: [],
   set(runs) {
     this.runs = runs;
     // testing counts for 20 minutes of an hour at most, the first ones (docs/content/counting/testing.mdx): past that it's 'o'
@@ -952,19 +933,18 @@ const hour = {
 };
 hour.set(hour.was);
 (() => {
-  const LINES = { h: ["You're typing. That counts", 'wave'], w: ['The agent works, you read along. Counts too', 'agent'], c: ['What would tell you this run worked?', 'nerd'], t: ['Trying out what you made. Counts too', 'happy'], o: ['Testing adds up to 20 minutes an hour at most', 'nerd'], u: ["Off for a snack? I'll keep this out of your total", 'dumb'] };
+  const LINES = { h: ["You're typing. That counts", 'wave'], w: ['The agent works, you read along. Counts too', 'agent'], t: ['Trying out what you made. Counts too', 'happy'], o: ['Testing adds up to 20 minutes an hour at most', 'nerd'], u: ["Off for a snack? I'll keep this out of your total", 'dumb'] };
   const NAMES = { h: 'hands-on', w: 'watching', t: 'testing', u: 'unattended' };
   const canvas = $('.strip--hour'), stage = $('.hour__stage'), walker = $('.walker'), face = $('img', walker), say = $('.say', stage), kinds = [...document.querySelectorAll('.kind')], total = $('.hour__total b'), time = $('.hour__total span'), more = $('.hour__more'), live = $('.hour__live');
   const inks = { h: '#f1f1f2', w: '#5b84ff', t: '#a3bdfc', o: '#a3bdfc', u: '#85858c' };
-  const dots = hour.checks.map(m => { const i = document.createElement('i'); i.style.left = `${m / .6}%`; $('.marks').append(i); return i; });
   let x = reduced ? 60 : 0, goal = null, W = 0, now = '', seen = false, hold = 0, last = 0, step = 0;
   let brush = 't', picked = false, drag = null;   // picked: you have chosen a kind or changed the hour, so it no longer plays by itself
   const mark = kind => kinds.forEach(el => el.classList.toggle('is-on', el.dataset.kind === kind));
   const put = () => {
     const half = walker.offsetWidth / 2, px = clamp(x / 60 * W, half * .8, W - half * .8), hop = step ? Math.abs(Math.sin(x * 2.2)) * 9 : 0, until = picked ? 60 : x;
     walker.style.transform = `translate(${px}px, ${-hop}px) rotate(${hop ? Math.sin(x * 2.2) * 4 : 0}deg)`;
-    const here = hour.at(Math.min(x, 59.9)), kind = here === 'w' && hour.checks.some(c => Math.abs(c - x) < 1.1) ? 'c' : here;
-    if (kind !== now) { now = kind; [say.textContent] = LINES[kind]; face.src = `img/byte-${LINES[kind][1]}-dark.png`; if (!picked) mark(kind === 'c' ? 'w' : kind); }
+    const here = hour.at(Math.min(x, 59.9));
+    if (here !== now) { now = here; [say.textContent] = LINES[here]; face.src = `img/byte-${LINES[here][1]}-dark.png`; if (!picked) mark(here); }
     const sw = say.offsetWidth, sx = clamp(px - sw / 2, 0, W - sw);
     say.style.transform = `translateX(${sx}px)`; say.style.setProperty('--tail', `${px - sx}px`);
     total.textContent = `${Math.floor(hour.sum('hwt', until))}m`; total.classList.toggle('is-stopped', !picked && 'uo'.includes(here)); time.textContent = until >= 60 ? 'counted by 15:00' : `counted by 14:${String(Math.floor(until)).padStart(2, '0')}`;
@@ -976,8 +956,7 @@ hour.set(hour.was);
     const was = x;
     if (goal != null) { const d = goal - x; x += reduced ? d : clamp(d * .16, -1.1, 1.1); if (Math.abs(goal - x) < .05) x = goal; if (t > hold && !picked) goal = null; }
     else if (!reduced && t > hold && !picked) {
-      if (x >= 60) x = 0; const from = x; x = Math.min(60, x + dt * .0044);
-      if (hour.checks.some(c => from < c && x >= c)) hold = t + 1700; if (x >= 60) hold = t + 3200;
+      if (x >= 60) x = 0; x = Math.min(60, x + dt * .0044); if (x >= 60) hold = t + 3200;
     }
     step = x !== was; if (step || W !== canvas.clientWidth) { W = canvas.clientWidth; put(); } else if (walker.dataset.s !== '0') put();
     walker.dataset.s = step ? '1' : '0';
@@ -1007,13 +986,13 @@ hour.set(hour.was);
   canvas.addEventListener('focus', speak); speak();
   kinds.forEach(el => { const b = $('button', el), kind = el.dataset.kind; b.setAttribute('aria-pressed', 'false'); b.addEventListener('click', () => { pick(kind); const r = hour.runs.find(r => r[2] === kind); if (r) to((r[0] + r[1]) / 2, 9000); }); });
   $('button', more).addEventListener('click', () => { hour.set(hour.was); live.textContent = 'The first hour again. It adds up to 42 minutes.'; });
-  hour.on.push(() => { more.hidden = !hour.changed; dots.forEach((d, i) => { d.hidden = hour.at(hour.checks[i], hour.runs) !== 'w'; }); now = ''; put(); });
+  hour.on.push(() => { more.hidden = !hour.changed; now = ''; put(); });
   new IntersectionObserver(es => { seen = es.at(-1).isIntersecting; }, { threshold: .4 }).observe(canvas);
   new ResizeObserver(() => { W = canvas.clientWidth; put(); }).observe(canvas); onZoom(() => put());
   document.fonts.ready.then(put); requestAnimationFrame(run);
 })();
 
-/* ---- the app: its ranges really switch, its numbers count, and Byte checks in as he does on your desktop ---- */
+/* ---- the app: its ranges really switch, its numbers count ---- */
 (() => {
   const app = $('.app'), $$ = s => [...app.querySelectorAll(s)], hm = m => { m = Math.round(m); const h = Math.floor(m / 60); return h ? `${h}h ${String(m % 60).padStart(2, '0')}m` : `${m}m`; };
   /* The app's own sample data (apps/desktop/src/lib/mock.ts), in minutes: hands-on, watching, testing, unattended. */
@@ -1058,25 +1037,8 @@ hour.set(hour.was);
   tabs.forEach((b, i) => b.addEventListener('click', () => show(i)));
   show(0, DATA[0].min);
   if (reduced) return;
-  app.classList.add('is-waiting', 'is-live'); arcs.forEach(a => { a.style.strokeDasharray = `0 ${C}`; a.style.strokeDashoffset = 0; });
-  new IntersectionObserver((es, o) => { if (es.at(-1).isIntersecting) { o.disconnect(); app.classList.remove('is-waiting'); show(0, 0); setTimeout(checkIns, 1800); } }, { threshold: .2 }).observe(app);
-
-  /* the check-in: Byte pops up in the corner, asks, gets his answer and goes */
-  const pop = $('.pop'), q = $('.pop__q', pop), input = $('.pop__in', pop), send = $('.pop__send', pop), face = $('img', pop);
-  let visible = true; new IntersectionObserver(es => { visible = es.at(-1).isIntersecting; }).observe(app);
-  const wait = async ms => { for (let t = 0; t < ms;) { await new Promise(r => setTimeout(r, 40)); if (visible && !document.hidden) t += 40; } };
-  const type = async (el, text, ms) => { el.textContent = ''; el.classList.add('is-typing'); for (const c of text) { await wait(ms * (.6 + Math.random() * .8)); el.textContent += c; } el.classList.remove('is-typing'); };
-  const checkIns = async () => {
-    for (let k = 0; ; k = (k + 1) % 4) {
-      const [ask, mood, answer] = [
-        ['What is the agent running, and what do you expect?', 'nerd', 'Sync tests, all green'], ["What's the trickiest part of what it's doing?", 'happy', 'Merging two timelines'],
-        ["If this fails, what's your best guess why?", 'dumb', 'Probably the migration'], ['What would tell you this run worked?', 'wave', 'Tray shows today live']][k];
-      face.src = `img/byte-${mood}-dark.png`; q.textContent = ''; input.textContent = ''; pop.classList.add('is-up');
-      await wait(450); await type(q, ask, 28); await wait(500); await type(input, answer, 58); await wait(400);
-      send.classList.add('is-pressed'); await wait(170); send.classList.remove('is-pressed'); face.src = 'img/byte-happy-dark.png'; q.textContent = 'Thanks! Your clock keeps going.'; input.textContent = '';
-      await wait(1900); pop.classList.remove('is-up'); await wait(4500);
-    }
-  };
+  app.classList.add('is-waiting'); arcs.forEach(a => { a.style.strokeDasharray = `0 ${C}`; a.style.strokeDashoffset = 0; });
+  new IntersectionObserver((es, o) => { if (es.at(-1).isIntersecting) { o.disconnect(); app.classList.remove('is-waiting'); show(0, 0); } }, { threshold: .2 }).observe(app);
 })();
 
 /* A Byte in dots for anywhere else on the page: put his feet somewhere, give him something to look at. */

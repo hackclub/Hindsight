@@ -49,8 +49,7 @@ A prompt is a *human signal* that opens an attention window (35 seconds by defau
 while your terminal or editor is the focused window keeps it open; switching to another app
 or minimizing closes it at once. Agent time (`AgentRunStarted` .. `AgentRunFinished`,
 extended by tool use) is credited only while a window is open, and with several sessions
-running only the one you prompted last is credited. Answering one of Byte's questions
-reopens the window. See `crates/hindsight-core/src/attention.rs` for the exact rules.
+running only the one you prompted last is credited. See `crates/hindsight-core/src/attention.rs` for the exact rules.
 
 ## Hook behaviour you can rely on
 

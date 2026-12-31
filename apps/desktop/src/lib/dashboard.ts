@@ -26,7 +26,6 @@ export interface Overview {
     repromptsBefore: number | null;
     /** % of agent-written lines still in the repo a week later. */
     keptAi: number | null;
-    checkins: number;
     /** % of the code lines you committed that the agent didn't write. */
     ownCode: number | null;
     /** Prompts that sent the agent back to change files it had already changed. */
@@ -42,15 +41,13 @@ export interface TodayView {
   now: string | null;
   sessions: Session[];
   markers: Marker[];
-  stats: { prompts: number; diffsReviewed: number; checkins: number; commits: number; agentSeconds: number };
+  stats: { prompts: number; diffsReviewed: number; commits: number; agentSeconds: number };
   notes: { at: string; text: string }[];
 }
 
 /** One project on one day, zero-filled on days it saw no work. */
 export interface ProjectDayRow extends ProjectDay {
   date: string;
-  /** Check-ins answered for Byte about this project. */
-  checkins: number;
   /** What every project's tokens cost that day at API prices, for this one's share. */
   dayCost: number;
 }
@@ -213,7 +210,6 @@ export function emptyProjectDay(date: string, project: string | null): ProjectDa
     own_lines: 0,
     tokens: { input: 0, output: 0, cache_read: 0, cache_write: 0 },
     cost_usd: 0,
-    checkins: 0,
     dayCost: 0
   };
 }
@@ -340,7 +336,6 @@ export function fromHistory(h: History): Dashboard {
         reprompts: reprompts(slice),
         repromptsBefore: before.length ? reprompts(before) : null,
         keptAi: kept,
-        checkins: slice.reduce((t, d) => t + d.checkins, 0),
         ownCode: pct(
           slice.reduce((t, d) => t + (d.own_lines ?? 0), 0),
           slice.reduce((t, d) => t + (d.own_lines ?? 0) + (d.agent_lines ?? 0), 0)
@@ -378,13 +373,12 @@ export function fromHistory(h: History): Dashboard {
     sessions,
     markers: (todayRoll?.markers ?? []).map((m) => ({
       at: hhmm(m.ts),
-      kind: m.kind === 'commit' ? 'commit' : 'checkin',
+      kind: m.kind === 'commit' ? 'commit' : 'note',
       label: markerLabel(m)
     })),
     stats: {
       prompts: todayRoll?.prompts ?? 0,
       diffsReviewed: todayRoll?.diffs_reviewed ?? 0,
-      checkins: todayRoll?.checkins ?? 0,
       commits: todayRoll?.commits ?? 0,
       agentSeconds: todayRoll?.agent_seconds ?? 0
     },
@@ -430,11 +424,10 @@ export function fromHistory(h: History): Dashboard {
     const mine = <T extends { project: string | null }>(x: T) => projectName(x.project) === name;
     const rows: ProjectDayRow[] = days.map((d) => {
       const p = d.projects.find(mine);
-      const checkins = d.markers.filter((m) => m.kind === 'checkin' && mine(m)).length;
       const dayCost = d.cost_usd;
       return p
-        ? { ...p, date: d.date, checkins, dayCost }
-        : { ...emptyProjectDay(d.date, name), checkins, dayCost };
+        ? { ...p, date: d.date, dayCost }
+        : { ...emptyProjectDay(d.date, name), dayCost };
     });
     const log: LogDay[] = [];
     for (let i = days.length - 1; i >= 0; i--) {
@@ -506,7 +499,6 @@ export function fromHistory(h: History): Dashboard {
         aiSeconds: d?.ai ?? 0,
         testSeconds: d?.test ?? 0,
         awaySeconds: d?.away ?? 0,
-        checkins: d?.checkins ?? 0,
         projects: (d?.projects ?? [])
           .filter((p) => effort(p) > 0)
           .map((p) => ({ name: projectName(p.project), seconds: effort(p) }))
@@ -579,14 +571,13 @@ export function fromMock(): Dashboard {
     .filter((p) => p.totalSeconds > 0)
     .sort(byRecency);
 
-  // Per day: which sample projects had time, and their check-ins.
-  const perDay = new Map<string, { projects: { name: string; seconds: number }[]; checkins: number }>();
+  // Per day: which sample projects had time.
+  const perDay = new Map<string, { projects: { name: string; seconds: number }[] }>();
   for (const p of details)
     for (const r of p.days) {
       if (effort(r) === 0) continue;
-      const day = perDay.get(r.date) ?? { projects: [], checkins: 0 };
+      const day = perDay.get(r.date) ?? { projects: [] };
       day.projects.push({ name: p.name, seconds: effort(r) });
-      day.checkins += r.checkins;
       perDay.set(r.date, day);
     }
   const byDate = new Map(activity.map((d, i) => [d.date, { d, i }]));
@@ -611,7 +602,6 @@ export function fromMock(): Dashboard {
         aiSeconds: d.ai,
         testSeconds: d.test,
         awaySeconds: d.away,
-        checkins: on ? Math.max(1, extra?.checkins ?? 0) : 0,
         projects: on ? [...(extra?.projects ?? [])].sort((a, b) => b.seconds - a.seconds) : [],
         summary: on ? mock.summaries[(hit?.i ?? 0) % mock.summaries.length] : 'Nothing tracked.'
       });

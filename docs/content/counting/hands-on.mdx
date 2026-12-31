@@ -14,7 +14,7 @@ These all count:
 - Sending a prompt to your agent.
 - Typing in an editor that has the Hindsight extension.
 - Reviewing a diff, or reading a file your agent changed.
-- Answering Byte, or writing a note.
+- Writing a note, or taking a [snapshot](/dashboard/snapshots). Both are in the tray menu.
 - Making a git commit yourself.
 - Keyboard or mouse input while an app where you work with your agent is in front.
 
@@ -22,7 +22,7 @@ The last one is called presence, and it's different from the rest. The others ar
 
 ## Someone has to be at the keyboard
 
-Every sign except presence needs presence near it: keyboard or mouse input in an app where you work with your agent, within 25 seconds before or after. Sending a prompt, typing in your editor, scrolling a diff, writing to Byte and typing `git commit` all come with a key or a click, so you won't notice this rule while you work.
+Every sign except presence needs presence near it: keyboard or mouse input in an app where you work with your agent, within 25 seconds before or after. Sending a prompt, typing in your editor, scrolling a diff, writing a note and typing `git commit` all come with a key or a click, so you won't notice this rule while you work.
 
 Without someone there, nothing counts. A script that types into your agent's session, posts edits to the daemon or makes commits in a loop while nobody's at the computer earns nothing. It doesn't open a window of its own either. The input has to come from presence itself, which only Hindsight records. An editor plugin saying the cursor moved doesn't count, because any program on your computer could say that.
 
@@ -44,7 +44,7 @@ The 35 seconds is the default. The server sets it, and a self-hosted server can 
 
 ## Where presence is recorded
 
-Presence counts in terminals, editors and the desktop apps for Claude, Codex, OpenCode, T3 Code and OpenChamber. That covers Windows Terminal, iTerm2, GNOME Terminal and the rest, VS Code, Cursor, Zed, Windsurf, Devin, Antigravity, Sublime Text, Neovim, Vim, the JetBrains IDEs and Android Studio. Hindsight's own windows count too, so answering Byte isn't leaving.
+Presence counts in terminals, editors and the desktop apps for Claude, Codex, OpenCode, T3 Code and OpenChamber. That covers Windows Terminal, iTerm2, GNOME Terminal and the rest, VS Code, Cursor, Zed, Windsurf, Devin, Antigravity, Sublime Text, Neovim, Vim, the JetBrains IDEs and Android Studio. Hindsight's own windows count too, so writing a note isn't leaving.
 
 Input in any other app doesn't count, and the name of that app is thrown away. Your own app, game or local site is different: input there is [testing time](/counting/testing), also in a preview tab of your editor. Hindsight never records which keys you pressed or what's on your screen, only that there was input, and which of those known apps it was in.
 
@@ -54,7 +54,7 @@ Each check only looks at input from the last 20 seconds. Older input isn't recor
 
 ## Presence alone doesn't last
 
-A second only counts if it's within 5 minutes of something you actually did, before or after. A prompt, an edit, a diff review, a commit and an answer to Byte all qualify. Scrolling and mouse movement don't.
+A second only counts if it's within 5 minutes of something you actually did, before or after. A prompt, an edit, a diff review, a commit and a note all qualify. Scrolling and mouse movement don't.
 
 The reason is simple. Someone scrolling while an agent builds their whole project is there, but isn't contributing. Without this rule, one prompt and a jiggling mouse would pay out all night.
 
@@ -64,14 +64,14 @@ Not every contribution is worth the same 5 minutes.
 
 | What you did | How far it reaches |
 |---|---|
-| A prompt, an answer or a note with 20 or more characters | 5 minutes after. Before, as long as writing it took (see below). |
+| A prompt or a note with 20 or more characters | 5 minutes after. Before, as long as writing it took (see below). |
 | An edit with 20 or more typed characters | 5 minutes, before and after |
 | A diff review, a file review, your own commit, a snapshot | 5 minutes, before and after |
 | A quick reply: fewer than 20 characters, like "ok" or "continue" | 1 minute, before and after |
-| A prompt or an answer you already wrote in the last hour (same text) | 1 minute, before and after |
+| A prompt or a note you already wrote in the last hour (same text) | 1 minute, before and after |
 | Stopping the agent mid-run | 1 minute, before and after |
 
-If you type "continue" every few minutes you'd otherwise keep the clock going forever, so a short reply only buys a minute. Sending the same prompt again shows no new thought, and neither does pasting the same answer every time Byte asks (or pasting your last prompt as the answer), so those are treated the same way. Stopping the agent (Esc in Claude Code) is a single key, so it's a quick reply too, but it also shows you were watching closely enough to see it go wrong.
+If you type "continue" every few minutes you'd otherwise keep the clock going forever, so a short reply only buys a minute. Sending the same prompt again shows no new thought, and neither does pasting the same note (or your last prompt as a note), so those are treated the same way. Stopping the agent (Esc in Claude Code) is a single key, so it's a quick reply too, but it also shows you were watching closely enough to see it go wrong.
 
 For edits, only the characters you typed count. If you pasted most of what changed, or a completion or the agent wrote it, those characters don't add up to 20. A pasted prompt still counts as something you did, so it's judged by its whole length here. It just earns little or no [writing time](#writing-a-prompt-counts).
 
@@ -92,7 +92,7 @@ Writing a long prompt takes time, and that time is hands-on even if another agen
 | You pasted it | None, or a second or two for the keys you pressed |
 | Nothing was measured | 100 seconds |
 
-Pauses of up to 10 seconds while you type are part of writing. Moving the mouse isn't, and neither is typing in another app or answering Byte. Code you type isn't either, if your editor has Hindsight's extension or plugin: that's hands-on already, and it isn't the prompt. Commands you type in a terminal can't be told from a prompt, so they count. If you wrote the prompt somewhere else and pasted it in, it's a paste.
+Pauses of up to 10 seconds while you type are part of writing. Moving the mouse isn't, and neither is typing in another app or writing a note. Code you type isn't either, if your editor has Hindsight's extension or plugin: that's hands-on already, and it isn't the prompt. Commands you type in a terminal can't be told from a prompt, so they count. If you wrote the prompt somewhere else and pasted it in, it's a paste.
 
 Dictation counts from when its microphone turns on until it turns off, up to 5 minutes in one go, as long as an agent app is in front. That works with any dictation tool that turns the microphone on when you start and off when you stop. A tool that keeps it on all the time can't be told from a noise filter, so its text looks like a paste. So does dictation into a Bluetooth microphone on Linux. A call doesn't count, because it starts in another app.
 

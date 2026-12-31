@@ -530,7 +530,7 @@ impl Db {
     }
 
     /// Project of the most recent event that has one, if it happened at or after `since`.
-    /// Used to attribute check-ins, notes and presence to what the user was just working on.
+    /// Used to attribute notes, snapshots and presence to what the user was just working on.
     /// Presence events and tests are skipped, otherwise they would keep an old project alive
     /// forever.
     pub fn recent_project(&self, since: DateTime<Utc>) -> Result<Option<String>> {
@@ -849,7 +849,7 @@ impl Db {
         // What's left is about the computer, not about who uses it.
         tx.execute(
             "DELETE FROM kv
-             WHERE key NOT IN ('credit_rules', 'browser_extension_seen', 'snoozed_until')
+             WHERE key NOT IN ('credit_rules', 'browser_extension_seen')
                AND substr(key, 1, length('git_hook_checked:')) <> 'git_hook_checked:'",
             [],
         )?;
@@ -1213,7 +1213,6 @@ mod tests {
         let the_computers = [
             "credit_rules",
             "browser_extension_seen",
-            "snoozed_until",
             "git_hook_checked:/repo",
         ];
         for key in theirs.iter().chain(&the_computers) {

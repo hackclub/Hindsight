@@ -112,8 +112,7 @@ pub const RUN_PAUSE_SECS: i64 = 15 * 60;
 pub const CONFIRM_SECS: i64 = 20;
 
 /// Time only counts this close to a contribution (before or after it). Long enough to read
-/// the agent's result, think and write the next prompt; Byte asks a question before it runs
-/// out while an agent is working, so someone actually following along keeps earning.
+/// the agent's result, think and write the next prompt.
 pub const DEFAULT_CONTRIBUTION_SECS: i64 = 5 * 60;
 
 /// A prompt or Byte answer needs at least this many typed characters to reach the full

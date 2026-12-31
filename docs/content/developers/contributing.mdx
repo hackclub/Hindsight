@@ -66,7 +66,7 @@ When you change something that touches events, keep these in mind:
 - **Hash with `Hasher`, never a plain hash.** It's blake3 keyed with a random per-device key, so a short or guessable prompt or path can't be brute-forced from a leaked hash.
 - **Read and drop.** A hook may read a prompt, a path or tool output to measure it or hash it. It must not store it, log it or put it in an error message. A failed tool call's `error` isn't even a field of the payload struct, so it can't be read.
 - **Presence asks yes or no.** It asks the OS which app has focus and how long ago the last input was. It never records which keys. The app's name is compared against a fixed list in `hindsight_core::app` and only a name from that list is ever stored.
-- **The only free text is what you deliberately write to Byte** (an answer or a note), and only on check-in events. Everything else goes through `check_text`, which both the daemon (before storing) and the server (before accepting) run.
+- **The only free text is what you deliberately write to Byte** (a note, or an answer from when he still asked questions), and only on `checkin_answered` events. Everything else goes through `check_text`, which both the daemon (before storing) and the server (before accepting) run.
 - **Local-only stays local.** Keyed hashes of the lines an agent or you wrote live in a local table for working out who wrote a commit's lines. Only the counts travel.
 
 Add a test next to the change. The ones to copy are `prompt_text_never_serialized` in `privacy.rs`, `meta_rejects_unknown_fields` and `only_byte_answers_and_notes_may_carry_text` in `event.rs`.

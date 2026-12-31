@@ -15,7 +15,7 @@
 //! `FocusLost`, which closes the attention window right there, unless you're back within
 //! a few seconds (see `hindsight_core::attention::GLANCE_SECS`). Input in other apps is
 //! ignored, except in a program you built yourself or on your own site, which is a test (see
-//! [`crate::testing`]). Hindsight's own app (Byte) counts as an agent app: answering Byte
+//! [`crate::testing`]). Hindsight's own app (Byte) counts as an agent app: writing him a note
 //! isn't leaving.
 //!
 //! Each event says which agent app it was (`VS Code`, `Zed`, `Terminal`...), so the
@@ -205,7 +205,7 @@ pub const DEFAULT_AGENT_APPS: &[&str] = &[
     "st-256color",
 ];
 
-/// Hindsight's own app: Byte's popup and the dashboard window. Answering Byte isn't leaving
+/// Hindsight's own app: Byte's popup and the dashboard window. Writing a note isn't leaving
 /// your work, so input there counts like input in an agent app, which isn't named (it's not
 /// an app you work in). Always on, whatever `HINDSIGHT_AGENT_APPS` says. On Linux its app
 /// id is `org.hackclub.hindsight`, which matches by its last part.
@@ -1191,7 +1191,7 @@ mod tests {
     }
 
     #[test]
-    fn answering_byte_is_not_leaving() {
+    fn writing_byte_a_note_is_not_leaving() {
         let apps = parse_agent_apps(None);
         assert_eq!(
             classify(&["Hindsight", "Hindsight"], &apps),

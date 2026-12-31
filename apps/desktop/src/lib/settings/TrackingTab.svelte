@@ -1,30 +1,7 @@
 <script lang="ts">
-  import { formatClock, snoozeByte, type Settings } from '#lib/api.ts';
-  import { live, refresh } from '#lib/live.svelte.ts';
+  import type { Settings } from '#lib/api.ts';
   import { change, current, ready } from '#lib/setup/settings.svelte.ts';
-  import { preview, reachable } from './account.svelte';
   import SummaryPicker from './SummaryPicker.svelte';
-
-  const canAct = $derived(reachable());
-  const status = $derived(live.inApp ? live.status : null);
-
-  // ---- Byte ----
-  let snoozing = $state<number | null>(null);
-  const snoozedUntil = $derived.by(() => {
-    const until = status?.snoozed_until ? new Date(status.snoozed_until) : null;
-    return until && until.getTime() > Date.now() ? formatClock(until) : null;
-  });
-
-  async function snooze(minutes: number) {
-    if (preview) return;
-    snoozing = minutes;
-    try {
-      await snoozeByte(minutes);
-      await refresh();
-    } finally {
-      snoozing = null;
-    }
-  }
 
   // ---- plan price and summaries ----
   const settings = $derived(current());
@@ -68,27 +45,6 @@
 </script>
 
 <div class="st-stack">
-  <section class="st-group" aria-labelledby="byte-h">
-    <h2 id="byte-h" class="st-group-title">Byte</h2>
-    <div class="st-card st-card--rows">
-      <div class="st-row">
-        <div class="st-row-text">
-          <span class="st-label" id="snooze-label">Snooze check-ins</span>
-          {#if snoozedUntil}<span class="st-hint">Quiet until {snoozedUntil}</span>{/if}
-        </div>
-        <div class="st-control">
-          <div class="segmented" role="group" aria-labelledby="snooze-label">
-            {#each [30, 60, 120] as m (m)}
-              <button type="button" aria-pressed="false" onclick={() => snooze(m)} disabled={snoozing !== null || !canAct}>
-                {snoozing === m ? '…' : m < 60 ? `${m} min` : `${m / 60} h`}
-              </button>
-            {/each}
-          </div>
-        </div>
-      </div>
-    </div>
-  </section>
-
   <section class="st-group" aria-labelledby="numbers-h">
     <h2 id="numbers-h" class="st-group-title">Dashboard</h2>
     <div class="st-card st-card--rows">

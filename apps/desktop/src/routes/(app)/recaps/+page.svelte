@@ -304,7 +304,7 @@
                 </ul>
               {/if}
               <span class="meta">
-                {splitWords(split(r), ' · ')}{#if r.checkins}{' · '}{r.checkins} check-in{r.checkins === 1 ? '' : 's'}{/if}{#if r.awaySeconds}{' · '}{formatDuration(r.awaySeconds)} unattended{/if}
+                {splitWords(split(r), ' · ')}{#if r.awaySeconds}{' · '}{formatDuration(r.awaySeconds)} unattended{/if}
               </span>
             </div>
             <span class="sum">

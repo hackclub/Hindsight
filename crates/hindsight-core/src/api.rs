@@ -333,42 +333,11 @@ pub struct DaemonStatus {
     /// Slack ID of the signed-in user, when Hack Club Auth shared it.
     #[serde(default)]
     pub slack_id: Option<String>,
-    pub snoozed_until: Option<DateTime<Utc>>,
     /// Attention window length in seconds, as set by the server.
     pub attention_window_s: i64,
     /// Seconds you have to react for Watching to count, as set by the server.
     #[serde(default)]
     pub confirm_window_s: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ByteQuestion {
-    pub id: Uuid,
-    pub text: String,
-    /// Which Byte sprite to show: `wave`, `happy` or `nerd`.
-    pub mood: String,
-    pub project: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ByteNextResponse {
-    pub question: Option<ByteQuestion>,
-}
-
-/// Whether the question Byte last asked is still worth an answer.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ByteWaitingResponse {
-    pub waiting: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CheckinRequest {
-    /// `None` when skipped.
-    pub question_id: Option<Uuid>,
-    pub skipped: bool,
-    /// The answer. Only its length and hash are ever stored.
-    #[serde(default)]
-    pub answer: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -378,14 +347,9 @@ pub struct NoteRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SnoozeRequest {
-    pub minutes: u32,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RecapProject {
     pub project: Option<String>,
-    /// Hands-on: prompting, reviewing, editing, answering check-ins, or any input at the
+    /// Hands-on: prompting, reviewing, editing, writing a note, or any input at the
     /// computer. (Field name kept for wire compatibility.)
     pub human_seconds: u64,
     /// Watching: an agent was working while you were there, hands off, and you reacted

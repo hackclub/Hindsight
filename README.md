@@ -13,10 +13,10 @@ Hindsight is an open-source time tracker for [Hack Club](https://hackclub.com). 
 time you spent writing by hand, but also time spent working with an AI agent, only while
 you're actually paying attention to it!
 
-Meet Byte, our little fella. He hangs out in your tray, and every so often, while your agent is
-off doing its thing and you've gone quiet, he'll pop up and ask what it's up to. Answer him and
-your time keeps ticking. Wander off to make a sandwich, or scroll your phone while the agent
-writes the whole project, and the clock stops. Doesn't matter how long the agent keeps going.
+Meet Byte, our little fella. He hangs out in your tray and keeps the clock honest while
+your agent is off doing its thing. Follow along and your time keeps ticking. Wander off to make a
+sandwich, or scroll your phone while the agent writes the whole project, and the clock stops.
+Doesn't matter how long the agent keeps going.
 
 ## What it works with
 

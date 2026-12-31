@@ -8,8 +8,8 @@ agree your work is released under the same license.
 **Never store prompt text, code, file paths, file contents, command lines or tool output.**
 Only lengths, typed-vs-pasted ratios, line counts and keyed hashes may be recorded.
 
-The single exception is text the user deliberately writes to Byte (answers and notes), in
-`EventMeta::checkin_text`. It's allowed only on check-in events (`Event::check_text`, enforced
+The single exception is text the user deliberately writes to Byte (a note), in
+`EventMeta::checkin_text`. It's allowed only on `checkin_answered` events (`Event::check_text`, enforced
 by both daemon and server) and is readable only by its author (and by a reviewer who opens a
 flagged person's answer, which is logged). Don't widen it. Snapshot pictures are uploaded
 only for their owner, and never on the event itself.

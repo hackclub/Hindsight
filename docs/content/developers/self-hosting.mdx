@@ -82,7 +82,7 @@ The server reads these from the environment. It also loads a `.env` file if it f
 | `HCA_CLIENT_ID` | empty | Your Hack Club Auth app's id. |
 | `HCA_CLIENT_SECRET` | empty | Its secret. With either missing, `/auth/login` is off and answers 503. |
 | `ATTENTION_WINDOW_SECONDS` | `35` | How long after a sign of attention the clock keeps running. Allowed range 30 to 900. |
-| `CONTRIBUTION_WINDOW_SECONDS` | `300` | Time only counts within this many seconds of something you did (a prompt, an edit, a review, an answer to Byte, your own commit). Allowed range 0 to 1800. 0 turns the rule off. |
+| `CONTRIBUTION_WINDOW_SECONDS` | `300` | Time only counts within this many seconds of something you did (a prompt, an edit, a review, a note, your own commit). Allowed range 0 to 1800. 0 turns the rule off. |
 | `ADMIN_HCA_IDS` | empty | Comma-separated Hack Club ids that get an Admin link in the dashboard's sidebar. The admin panel keeps its own list. This only decides who sees the link. |
 | `ADMIN_URL` | `/admin` | Where that link goes. |
 | `ADMIN_UPSTREAM` | unset | A private admin panel to serve at `/admin` on this server's address, such as `http://secrets:8090`. Plain `http://`, a host and port only, no path. Anything else stops the server from starting, so a typo can't send admins' cookies somewhere odd. Unset, `/admin` is a 404. |

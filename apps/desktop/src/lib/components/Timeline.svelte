@@ -55,7 +55,7 @@
   <div class="legend" aria-hidden="true">
     <span><i class="key key--counted"></i>Effort</span>
     <span><i class="key key--away hatched"></i>Unattended, not counted</span>
-    <span><i class="key key--checkin"></i>Check-in</span>
+    <span><i class="key key--note"></i>Note</span>
     <span><i class="key key--commit"></i>Commit</span>
   </div>
 
@@ -182,7 +182,7 @@
     box-shadow: inset 0 0 0 1px var(--line-strong);
   }
 
-  .key--checkin {
+  .key--note {
     width: 9px;
     height: 9px;
     border-radius: 50%;
@@ -312,7 +312,7 @@
     top: 2px;
   }
 
-  .mark--checkin {
+  .mark--note {
     width: 9px;
     height: 9px;
     margin-left: -4.5px;

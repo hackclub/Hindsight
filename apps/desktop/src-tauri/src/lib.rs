@@ -15,17 +15,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
-use hindsight_core::api::{
-    ByteNextResponse, ByteWaitingResponse, CheckinRequest, DaemonStatus, NoteRequest, Recap,
-    SnoozeRequest,
-};
+use hindsight_core::api::{DaemonStatus, NoteRequest, Recap};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use tauri::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, State, WebviewWindow, WindowEvent};
 use tauri_plugin_autostart::ManagerExt as _;
-use uuid::Uuid;
 
 use crate::supervisor::Supervisor;
 
@@ -34,18 +30,8 @@ use crate::supervisor::Supervisor;
 const LOGIN_NAME: &str = "Hindsight";
 /// Passed when the app starts at login: it goes straight to the tray.
 const AUTOSTART_ARG: &str = "--autostart";
-const POLL_INTERVAL: Duration = Duration::from_secs(20);
-/// While a question is showing: how often to check that it's still worth an answer.
-const WAITING_INTERVAL: Duration = Duration::from_secs(5);
-/// A question takes the keyboard so you can just type the answer, but only once you've
-/// stopped typing (and moving the mouse) for this long, so it doesn't catch what you were
-/// typing somewhere else.
-const TYPING_PAUSE: Duration = Duration::from_millis(1500);
-/// How often to look for that pause.
-const PAUSE_CHECK: Duration = Duration::from_millis(250);
-/// How long to wait for one. The answer is due within minutes, so after this the question
-/// shows anyway, without taking the keyboard: click it to answer.
-const PAUSE_WAIT: Duration = Duration::from_secs(30);
+/// How often to check that the daemon is still running.
+const DAEMON_CHECK: Duration = Duration::from_secs(20);
 const WINDOW_MARGIN: i32 = 16;
 
 // ---- Byte prompt ------------------------------------------------------------------------
@@ -53,8 +39,6 @@ const WINDOW_MARGIN: i32 = 16;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
-    /// One of Byte's questions: Send records a check-in, Skip records nothing.
-    Question,
     /// A note the user chose to write from the tray.
     Note,
     /// A short message with no input (confirmations and errors).
@@ -65,31 +49,25 @@ pub enum Mode {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BytePrompt {
     pub mode: Mode,
-    pub id: Option<Uuid>,
     pub text: String,
     /// `wave`, `happy`, `nerd` or `dumb` (matches `static/byte/byte-<mood>.png`).
     pub mood: String,
-    pub project: Option<String>,
 }
 
 impl BytePrompt {
     fn info(text: impl Into<String>, mood: &str) -> Self {
         Self {
             mode: Mode::Info,
-            id: None,
             text: text.into(),
             mood: mood.into(),
-            project: None,
         }
     }
 
     fn note() -> Self {
         Self {
             mode: Mode::Note,
-            id: None,
             text: "What do you want to note?".into(),
             mood: "wave".into(),
-            project: None,
         }
     }
 }
@@ -98,7 +76,7 @@ impl BytePrompt {
 #[derive(Default)]
 struct Showing {
     now: Option<BytePrompt>,
-    /// The latest message that came while a question or note was open.
+    /// The latest message that came while a note was open.
     next: Option<BytePrompt>,
 }
 
@@ -136,8 +114,8 @@ impl AppState {
         self.showing().now.clone()
     }
 
-    /// Make `p` what Byte shows. An open question or note stays, as you may be typing in it:
-    /// then this is false, and a message waits until it closes.
+    /// Make `p` what Byte shows. An open note stays, as you may be typing in it: then this is
+    /// false, and a message waits until it closes.
     fn offer(&self, p: &BytePrompt) -> bool {
         let mut showing = self.showing();
         if showing.now.as_ref().is_some_and(|n| n.mode != Mode::Info) {
@@ -344,7 +322,7 @@ fn anchor_byte(w: &WebviewWindow) -> bool {
         gtk.set_anchor(edge, true);
         gtk.set_layer_shell_margin(edge, WINDOW_MARGIN);
     }
-    // Answering needs the keyboard; Byte gets it when shown or clicked, like a window.
+    // Writing a note needs the keyboard; Byte gets it when shown or clicked, like a window.
     gtk.set_keyboard_mode(KeyboardMode::OnDemand);
     true
 }
@@ -354,31 +332,25 @@ fn anchor_byte(_w: &WebviewWindow) -> bool {
     false
 }
 
-/// Show Byte. Notes and questions take the keyboard; confirmations must not steal it.
+/// Show Byte. A note takes the keyboard; confirmations must not steal it.
 fn show_byte(app: &AppHandle, prompt: BytePrompt) {
     let focus = prompt.mode != Mode::Info;
-    if !present_byte(app, &prompt, focus) && focus {
-        // You asked for a note with one (or a question) already open: go to that.
-        if let Some(w) = app.get_webview_window("byte") {
+    if !app.state::<AppState>().offer(&prompt) {
+        // You asked for a note with one already open: go to that.
+        if let Some(w) = app.get_webview_window("byte").filter(|_| focus) {
             focus::remember();
             let _ = w.show();
             let _ = w.set_focus();
         }
-    }
-}
-
-/// Show Byte, taking the keyboard if `focus`. False if an open question or note kept its place.
-fn present_byte(app: &AppHandle, prompt: &BytePrompt, focus: bool) -> bool {
-    if !app.state::<AppState>().offer(prompt) {
-        return false;
+        return;
     }
     let Some(w) = app.get_webview_window("byte") else {
-        return true;
+        return;
     };
     if !BYTE_ANCHORED.load(Ordering::Relaxed) {
         position_bottom_right(&w);
     }
-    let _ = app.emit_to("byte", "byte:prompt", prompt);
+    let _ = app.emit_to("byte", "byte:prompt", &prompt);
     focus::remember();
     let _ = w.show();
     if focus {
@@ -387,7 +359,6 @@ fn present_byte(app: &AppHandle, prompt: &BytePrompt, focus: bool) -> bool {
     if BYTE_ANCHORED.load(Ordering::Relaxed) && !BYTE_SHOWN_ONCE.swap(true, Ordering::Relaxed) {
         show_again_later(w, focus);
     }
-    true
 }
 
 /// Close what Byte is showing: he goes away, unless a message was waiting for its turn.
@@ -402,40 +373,6 @@ fn hide_byte(app: &AppHandle) {
     }
     if let Some(w) = app.get_webview_window("byte") {
         let _ = w.hide();
-    }
-}
-
-/// How long since the last key press or mouse move, where the OS can say.
-#[cfg(any(windows, target_os = "macos"))]
-fn idle_time() -> Option<Duration> {
-    let idle = user_idle::UserIdle::get_time().ok()?;
-    Some(Duration::from_millis(
-        u64::try_from(idle.as_milliseconds()).ok()?,
-    ))
-}
-
-/// Linux has no one way to read it (X11, and each Wayland desktop its own), so Byte asks
-/// straight away there, as it always has.
-#[cfg(not(any(windows, target_os = "macos")))]
-fn idle_time() -> Option<Duration> {
-    None
-}
-
-/// Wait until Byte can ask: nothing else is showing (a note being written) and you've paused
-/// for `TYPING_PAUSE`. True if it may take the keyboard; false if you were still busy after
-/// `PAUSE_WAIT`, so it should show without.
-async fn wait_to_ask(app: &AppHandle) -> bool {
-    let start = tokio::time::Instant::now();
-    loop {
-        let free = app.state::<AppState>().prompt().is_none();
-        let paused = idle_time().is_none_or(|idle| idle >= TYPING_PAUSE);
-        if free && paused {
-            return true;
-        }
-        if free && start.elapsed() >= PAUSE_WAIT {
-            return false;
-        }
-        tokio::time::sleep(PAUSE_CHECK).await;
     }
 }
 
@@ -477,8 +414,8 @@ fn get_byte_prompt(state: State<'_, AppState>) -> Option<BytePrompt> {
     state.prompt()
 }
 
-/// Send the user's text: records a check-in (question) or a note, then hides Byte. When that
-/// fails Byte stays, with what was typed and the reason, for another try.
+/// Save the user's note, then hide Byte. When that fails Byte stays, with what was typed and
+/// the reason, for another try.
 #[tauri::command]
 async fn byte_submit(
     app: AppHandle,
@@ -488,35 +425,8 @@ async fn byte_submit(
     let Some(prompt) = state.prompt() else {
         return Ok(());
     };
-    match prompt.mode {
-        Mode::Question => {
-            let body = CheckinRequest {
-                question_id: prompt.id,
-                skipped: false,
-                answer: text,
-            };
-            post_json(&state.client, "/v1/checkins", Some(&body)).await?;
-        }
-        Mode::Note => post_json(&state.client, "/v1/notes", Some(&NoteRequest { text })).await?,
-        Mode::Info => {}
-    }
-    hide_byte(&app);
-    Ok(())
-}
-
-/// Skip a question. A skip earns no time but stops Byte from asking again this window.
-#[tauri::command]
-async fn byte_skip(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    if let Some(prompt) = state.prompt() {
-        if prompt.mode == Mode::Question {
-            let body = CheckinRequest {
-                question_id: prompt.id,
-                skipped: true,
-                answer: String::new(),
-            };
-            // Best effort: a failed skip must never trap the user in the popup.
-            let _ = post_json(&state.client, "/v1/checkins", Some(&body)).await;
-        }
+    if prompt.mode == Mode::Note {
+        post_json(&state.client, "/v1/notes", Some(&NoteRequest { text })).await?;
     }
     hide_byte(&app);
     Ok(())
@@ -838,11 +748,6 @@ fn delete_snapshot_picture(ts: i64) -> Result<(), String> {
     pictures::delete(ts)
 }
 
-#[tauri::command]
-async fn snooze_byte(app: AppHandle, minutes: u32) {
-    snooze(&app, minutes).await;
-}
-
 // ---- account: Settings' sign in, sign out and sync now (daemon `account.rs`) -------------
 
 /// Ask the server for a sign-in code; the daemon opens its page in the browser. Returns
@@ -1065,57 +970,17 @@ async fn snapshot_from_tray(app: &AppHandle) {
     show_byte(app, prompt);
 }
 
-/// Silence Byte for a while; Byte confirms or explains the failure.
-async fn snooze(app: &AppHandle, minutes: u32) {
-    let client = app.state::<AppState>().client.clone();
-    let body = SnoozeRequest { minutes };
-    let prompt = match post_json(&client, "/v1/snooze", Some(&body)).await {
-        Ok(()) => BytePrompt::info(
-            format!("Okay, quiet for {}.", snooze_label(minutes)),
-            "wave",
-        ),
-        Err(e) => BytePrompt::info(format!("Could not snooze: {e}"), "dumb"),
-    };
-    show_byte(app, prompt);
-}
-
 // ---- tray ---------------------------------------------------------------------------------------
-
-fn snooze_label(minutes: u32) -> String {
-    match minutes {
-        m if m < 60 => format!("{m} minutes"),
-        60 => "1 hour".to_string(),
-        m => format!("{} hours", m / 60),
-    }
-}
 
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let snapshot = MenuItem::with_id(app, "snapshot", "Take snapshot", true, None::<&str>)?;
     let note = MenuItem::with_id(app, "note", "Write a note", true, None::<&str>)?;
     let open = MenuItem::with_id(app, "open", "Open Hindsight", true, None::<&str>)?;
 
-    let snooze_items = [30u32, 60, 120]
-        .iter()
-        .map(|m| {
-            MenuItem::with_id(
-                app,
-                format!("snooze:{m}"),
-                snooze_label(*m),
-                true,
-                None::<&str>,
-            )
-        })
-        .collect::<tauri::Result<Vec<_>>>()?;
-    let snooze_refs: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = snooze_items
-        .iter()
-        .map(|i| i as &dyn tauri::menu::IsMenuItem<tauri::Wry>)
-        .collect();
-    let snooze = Submenu::with_items(app, "Snooze Byte", true, &snooze_refs)?;
-
     let quit = MenuItem::with_id(app, "quit", "Quit Hindsight", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&open, &sep, &snapshot, &note, &snooze, &sep2])?;
+    let menu = Menu::with_items(app, &[&open, &sep, &snapshot, &note, &sep2])?;
     // Only an installed app starts at login; a development build would register target/debug.
     if supervisor::installed() {
         let on = app.autolaunch().is_enabled().unwrap_or(false);
@@ -1157,16 +1022,7 @@ fn handle_menu(app: &AppHandle, event: MenuEvent) {
         "open" => show_main(app),
         "autostart" => toggle_start_at_login(app),
         "quit" => app.exit(0),
-        other => {
-            let Some(minutes) = other
-                .strip_prefix("snooze:")
-                .and_then(|m| m.parse::<u32>().ok())
-            else {
-                return;
-            };
-            let app = app.clone();
-            tauri::async_runtime::spawn(async move { snooze(&app, minutes).await });
-        }
+        _ => {}
     }
 }
 
@@ -1217,70 +1073,15 @@ fn ensure_start_at_login(app: &AppHandle) {
     }
 }
 
-// ---- background poller --------------------------------------------------------------------------
+// ---- keeping the daemon running -------------------------------------------------------------------
 
-/// Whether the question the daemon last gave out still needs you: not once you've prompted or
-/// edited since, or the agent is done. A daemon that can't say (an older one, or one that's
-/// restarting) never makes Byte leave.
-async fn still_waiting(app: &AppHandle) -> bool {
-    get_json::<ByteWaitingResponse>(&app.state::<AppState>().client, "/v1/byte/waiting")
-        .await
-        .map_or(true, |r| r.waiting)
-}
-
-/// Ask the daemon every few seconds whether Byte has a question. The daemon decides
-/// (snooze, attention window, rate limit); the app just displays. While a question shows, ask
-/// whether it still matters instead, and have Byte leave once it doesn't.
-fn spawn_poller(app: AppHandle) {
+/// An installed app restarts a daemon that stopped.
+fn watch_daemon(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
-        let mut warned = false;
         loop {
-            let state = app.state::<AppState>();
-            let asking = |p: &BytePrompt| p.mode == Mode::Question;
-            tokio::time::sleep(if state.prompt().as_ref().is_some_and(asking) {
-                WAITING_INTERVAL
-            } else {
-                POLL_INTERVAL
-            })
-            .await;
-            if let Some(showing) = state.prompt() {
-                // The page knows whether you've started an answer, so it decides.
-                if asking(&showing) && !still_waiting(&app).await {
-                    let _ = app.emit_to("byte", "byte:leave", showing.id);
-                }
-                continue;
-            }
-            match get_json::<ByteNextResponse>(&state.client, "/v1/byte/next").await {
-                Ok(ByteNextResponse { question: Some(q) }) => {
-                    warned = false;
-                    // Fetching a question counts as asking it, so it is shown either way,
-                    // unless what you were typing was the next prompt.
-                    let question = BytePrompt {
-                        mode: Mode::Question,
-                        id: Some(q.id),
-                        text: q.text,
-                        mood: q.mood,
-                        project: q.project,
-                    };
-                    loop {
-                        let focus = wait_to_ask(&app).await;
-                        // A note opened in that very moment goes first.
-                        if !still_waiting(&app).await || present_byte(&app, &question, focus) {
-                            break;
-                        }
-                    }
-                }
-                Ok(_) => warned = false,
-                Err(e) => {
-                    // An installed app restarts a daemon that stopped.
-                    if let Err(e) = state.supervisor.ensure_running() {
-                        eprintln!("hindsight-desktop: {e}");
-                    }
-                    if !warned {
-                        eprintln!("hindsight-desktop: daemon not reachable yet: {e}");
-                        warned = true;
-                    }
-                }
+            tokio::time::sleep(DAEMON_CHECK).await;
+            if let Err(e) = app.state::<AppState>().supervisor.ensure_running() {
+                eprintln!("hindsight-desktop: {e}");
             }
         }
     });
@@ -1345,7 +1146,6 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_byte_prompt,
             byte_submit,
-            byte_skip,
             byte_dismiss,
             get_recap,
             get_history,
@@ -1367,7 +1167,6 @@ pub fn run() {
             snapshot_pictures,
             delete_snapshot_picture,
             verify_snapshot_picture,
-            snooze_byte,
             daemon_info,
             start_daemon,
             login_start,
@@ -1443,7 +1242,7 @@ pub fn run() {
             let resources = app.path().resource_dir().ok();
             state.supervisor.connect_tools(resources);
             build_tray(app.handle())?;
-            spawn_poller(app.handle().clone());
+            watch_daemon(app.handle().clone());
             tauri::async_runtime::spawn(restart_old_daemon(app.handle().clone()));
             updates::spawn(app.handle().clone(), data_dir());
             Ok(())
@@ -1468,9 +1267,6 @@ mod tests {
         let v = serde_json::to_value(BytePrompt::note()).unwrap();
         assert_eq!(v["mode"], "note");
         assert_eq!(v["mood"], "wave");
-        assert!(v["id"].is_null());
-        assert!(v["project"].is_null());
-        assert_eq!(serde_json::to_value(Mode::Question).unwrap(), "question");
         assert_eq!(serde_json::to_value(Mode::Info).unwrap(), "info");
     }
 
@@ -1525,13 +1321,6 @@ mod tests {
     }
 
     #[test]
-    fn snooze_labels() {
-        assert_eq!(snooze_label(30), "30 minutes");
-        assert_eq!(snooze_label(60), "1 hour");
-        assert_eq!(snooze_label(120), "2 hours");
-    }
-
-    #[test]
     fn prompt_state_roundtrip() {
         let s = AppState::new();
         assert!(s.prompt().is_none());
@@ -1542,26 +1331,19 @@ mod tests {
     }
 
     #[test]
-    fn an_open_question_or_note_keeps_its_place() {
-        let question = BytePrompt {
-            mode: Mode::Question,
-            ..BytePrompt::note()
-        };
-        for open in [BytePrompt::note(), question.clone()] {
-            let s = AppState::new();
-            // A message gives way to either.
-            assert!(s.offer(&BytePrompt::info("hi", "happy")));
-            assert!(s.offer(&open));
-            assert!(!s.offer(&BytePrompt::note()));
-            assert!(!s.offer(&question));
-            assert!(!s.offer(&BytePrompt::info("Snapshot saved.", "happy")));
-            assert_eq!(s.prompt(), Some(open));
-            // The message has its turn once that closes, and only once.
-            assert_eq!(s.close().unwrap().text, "Snapshot saved.");
-            assert_eq!(s.prompt().unwrap().text, "Snapshot saved.");
-            assert!(s.close().is_none());
-            assert!(s.prompt().is_none());
-        }
+    fn an_open_note_keeps_its_place() {
+        let s = AppState::new();
+        // A message gives way to a note.
+        assert!(s.offer(&BytePrompt::info("hi", "happy")));
+        assert!(s.offer(&BytePrompt::note()));
+        assert!(!s.offer(&BytePrompt::note()));
+        assert!(!s.offer(&BytePrompt::info("Snapshot saved.", "happy")));
+        assert_eq!(s.prompt(), Some(BytePrompt::note()));
+        // The message has its turn once that closes, and only once.
+        assert_eq!(s.close().unwrap().text, "Snapshot saved.");
+        assert_eq!(s.prompt().unwrap().text, "Snapshot saved.");
+        assert!(s.close().is_none());
+        assert!(s.prompt().is_none());
     }
 
     #[test]

@@ -29,7 +29,6 @@ tauri = { version = "2.11.6", features = ["tray-icon", "image-png", "macos-priva
 tauri-plugin-autostart = "2.7.0"
 tauri-plugin-single-instance = "2.5.5"
 tokio = { version = "1.54.1", features = ["time"] }
-uuid = "1.26.1"
 xcap = "0.9.10"
 tauri-plugin-updater = "2.12.0"
 
@@ -38,11 +37,6 @@ tauri-plugin-updater = "2.12.0"
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18.2"
 gtk-layer-shell = { version = "0.8.2", features = ["v0_6"] }
-
-# Byte waits for you to stop typing before a question takes the keyboard (lib.rs,
-# `idle_time`). Linux has no one way to read idle time, so it's left out there.
-[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
-user-idle = "0.6.0"
 
 # Giving focus back to the app you were in once Byte hides (focus.rs).
 [target.'cfg(target_os = "macos")'.dependencies]

@@ -1,6 +1,6 @@
 //! Giving focus back to the app you were in once Byte goes away (macOS).
 //!
-//! Byte pops up over whatever you're doing. Taking the keyboard to ask (or you clicking it)
+//! Byte pops up over whatever you're doing. Taking the keyboard for a note (or you clicking it)
 //! makes Hindsight the active app, and hiding Byte doesn't undo that: you'd be left with no
 //! focused window, or with the dashboard brought to the front. So Byte remembers which app was
 //! in front when it showed and hands focus back to it when it hides. Elsewhere these do nothing.
@@ -25,7 +25,7 @@ mod imp {
             return;
         };
         // Hindsight in front: you were in the dashboard, or Byte is showing again over itself
-        // (an error after an answer). Either way there's no other app to remember now.
+        // (an error after a note). Either way there's no other app to remember now.
         if front == NSRunningApplication::currentApplication() {
             return;
         }
