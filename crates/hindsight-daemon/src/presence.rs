@@ -1105,6 +1105,24 @@ mod tests {
     }
 
     #[test]
+    fn browsers_are_known_by_what_the_os_calls_them() {
+        for name in [
+            "chrome.exe",
+            "firefox.exe",
+            "Firefox Developer Edition",
+            "org.mozilla.firefox",
+            "zen.exe",
+            "Zen Browser",
+            "app.zen_browser.zen",
+            "io.gitlab.librewolf-community",
+        ] {
+            assert!(any_of(&[name], site::BROWSERS), "{name}");
+        }
+        // Zed is an editor.
+        assert!(!any_of(&["zed.exe", "dev.zed.Zed"], site::BROWSERS));
+    }
+
+    #[test]
     fn samples_come_faster_only_while_you_are_at_it() {
         let mut p = Pace::default();
         let start = Instant::now();

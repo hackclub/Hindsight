@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
+import { forFirefox } from '../../../scripts/firefox/manifest.mjs';
 import { localPage } from '../src/page.js';
 import { words } from '../src/words.js';
 
@@ -31,6 +32,15 @@ test('the extension may see pages on this computer and nothing else', () => {
     assert.ok(localPage(pattern.replace('*.', 'a.').replace('/*', '/')), pattern);
   }
   assert.equal(manifest.content_scripts, undefined);
+});
+
+test("Firefox gets the same extension, in its own manifest's terms", () => {
+  const firefox = forFirefox(manifest);
+  for (const same of ['version', 'permissions', 'host_permissions', 'action', 'icons']) {
+    assert.deepEqual(firefox[same], manifest[same], same);
+  }
+  assert.deepEqual(firefox.background, { scripts: ['src/background.js'], type: 'module' });
+  for (const chromes of ['key', 'minimum_chrome_version']) assert.equal(firefox[chromes], undefined);
 });
 
 test("the daemon knows this extension by the id its key gives it", () => {

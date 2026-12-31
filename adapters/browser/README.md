@@ -15,6 +15,16 @@ To load your own copy instead:
 2. Press **Load unpacked** and pick this folder.
 3. Open your site on `localhost` and click the extension. It names the project the time goes to.
 
+### Firefox and Zen
+
+Not on [addons.mozilla.org](https://addons.mozilla.org) yet. To try it in Firefox 140 or newer,
+or a browser made from it:
+
+1. Run `node scripts/firefox/zip.mjs` in the repo. It prints where the zip is.
+2. Open `about:debugging#/runtime/this-firefox`, press **Load Temporary Add-on** and pick the zip.
+
+It's gone once the browser closes. The daemon answers it since the version after 0.2.2.
+
 ## What it can see
 
 Only the addresses of pages on `localhost`, `*.localhost` and `127.0.0.1`: the browser
@@ -37,3 +47,8 @@ The `key` in the manifest keeps the extension's id the same on every computer. T
 Chrome Web Store has another one, and the daemon answers only those two: `EXTENSIONS` in
 [site.rs](../../crates/hindsight-daemon/src/site.rs). The store's package, pictures and texts
 come from [scripts/chrome-store](../../scripts/chrome-store/LISTING.md).
+
+Firefox runs the same files. Only the manifest differs, and
+[scripts/firefox](../../scripts/firefox/LISTING.md) makes that one from Chrome's. There an
+extension has another id on every computer, so the daemon answers any extension the browser
+lets reach it.

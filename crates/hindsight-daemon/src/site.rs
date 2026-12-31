@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use axum::extract::State;
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::routing::post;
 use axum::{Json, Router};
 use chrono::Utc;
@@ -24,8 +24,9 @@ use serde::{Deserialize, Serialize};
 use crate::api::{ApiError, AppState, PROJECT_LOOKBACK_MIN};
 use crate::testing::{Subject, What};
 
-/// The extension's ids: the one the `key` in `adapters/browser/manifest.json` fixes, for a
-/// folder loaded by hand, and the one the Chrome Web Store gave its copy.
+/// The extension's ids in Chromium browsers: the one the `key` in
+/// `adapters/browser/manifest.json` fixes, for a folder loaded by hand, and the one the Chrome
+/// Web Store gave its copy.
 const EXTENSIONS: &[&str] = &[
     "jfebebnldikhpbiinmddcmffakfmfbgk",
     "nkdnjmhfkikhggffefagblfhabglcjpl",
@@ -66,15 +67,43 @@ pub const BROWSERS: &[&str] = &[
     "opera gx",
     "helium",
     "thorium",
+    "firefox",
+    "firefox-esr",
+    "firefox-beta",
+    "firefox developer edition",
+    "firefox-developer-edition",
+    "firefox nightly",
+    "firefox-nightly",
+    "zen",
+    "zen browser",
+    "zen-browser",
+    "zen-beta",
+    "zen twilight",
+    "zen-twilight",
+    "librewolf",
+    "librewolf-community",
+    "waterfox",
+    "floorp",
 ];
 
-/// The page open now, shared between the local API and presence.
+/// The page open now, shared between the local API and presence, and the browser that named
+/// it. Only that one can say it's gone: when you go from one browser to another, the one you
+/// left may say "none" after the other named its page.
 #[derive(Clone, Default)]
-pub struct Open(Arc<Mutex<Option<(String, Instant)>>>);
+pub struct Open(Arc<Mutex<Option<(Sender, String, Instant)>>>);
+
+/// Which browser says it: the extension's `Origin` there, and the `User-Agent`, since
+/// Chromium browsers share the first.
+type Sender = (HeaderValue, Option<HeaderValue>);
 
 impl Open {
-    fn set(&self, page: Option<String>) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = page.map(|p| (p, Instant::now()));
+    fn set(&self, from: Sender, page: Option<String>) {
+        let mut open = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        match page {
+            Some(page) => *open = Some((from, page, Instant::now())),
+            None if open.as_ref().is_some_and(|(whose, ..)| *whose == from) => *open = None,
+            None => {}
+        }
     }
 
     /// Its port and path, if one is open.
@@ -83,8 +112,8 @@ impl Open {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .as_ref()
-            .filter(|(_, at)| at.elapsed() < Duration::from_secs(FRESH_SECS))
-            .map(|(page, _)| page.clone())
+            .filter(|(.., at)| at.elapsed() < Duration::from_secs(FRESH_SECS))
+            .map(|(_, page, _)| page.clone())
     }
 }
 
@@ -129,12 +158,19 @@ struct SiteResponse {
     project: Option<String>,
 }
 
-fn from_extension(headers: &HeaderMap) -> bool {
-    headers
-        .get(header::ORIGIN)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|o| o.strip_prefix("chrome-extension://"))
-        .is_some_and(|id| EXTENSIONS.contains(&id))
+/// Firefox, and the browsers made from it, give an extension another id on every computer, so
+/// there it can be any extension. It has to be one you allowed to reach 127.0.0.1: for others
+/// the browser asks us first (CORS), and we don't answer.
+fn extension(headers: &HeaderMap) -> Option<Sender> {
+    let origin = headers.get(header::ORIGIN)?;
+    let name = origin.to_str().ok()?;
+    let ours = match name.strip_prefix("moz-extension://") {
+        Some(id) => uuid::Uuid::try_parse(id).is_ok(),
+        None => name
+            .strip_prefix("chrome-extension://")
+            .is_some_and(|id| EXTENSIONS.contains(&id)),
+    };
+    ours.then(|| (origin.clone(), headers.get(header::USER_AGENT).cloned()))
 }
 
 async fn post_site(
@@ -142,18 +178,19 @@ async fn post_site(
     headers: HeaderMap,
     Json(req): Json<SiteRequest>,
 ) -> Result<Json<SiteResponse>, ApiError> {
-    if !from_extension(&headers) {
+    let Some(from) = extension(&headers) else {
         return Err(ApiError(
             StatusCode::FORBIDDEN,
             "only Hindsight's browser extension may say this".into(),
         ));
-    }
+    };
     let now = Utc::now();
     let seen = s.db.kv_get_ms(SEEN_KEY)?;
     if seen.is_none_or(|t| (now - t).num_minutes().abs() >= SEEN_EVERY_MIN) {
         s.db.kv_set_ms(SEEN_KEY, now)?;
     }
     s.site.set(
+        from,
         req.page
             .filter(|p| p.port != s.cfg.port)
             // What's after `?` can be anything, and says nothing about which page it is.
@@ -175,10 +212,20 @@ mod tests {
     use tower::ServiceExt;
 
     async fn post(state: &AppState, origin: Option<&str>, body: &str) -> (StatusCode, String) {
+        post_as(state, origin, "Browser/1.0", body).await
+    }
+
+    async fn post_as(
+        state: &AppState,
+        origin: Option<&str>,
+        agent: &str,
+        body: &str,
+    ) -> (StatusCode, String) {
         let mut req = Request::builder()
             .method("POST")
             .uri("/v1/site")
-            .header(header::CONTENT_TYPE, "application/json");
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::USER_AGENT, agent);
         if let Some(o) = origin {
             req = req.header(header::ORIGIN, o);
         }
@@ -236,6 +283,63 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn firefoxs_copy_is_answered_whatever_its_id() {
+        let state = crate::api::project_attribution_tests::state();
+        let page = r#"{"page":{"port":5173,"path":"/about"}}"#;
+        let firefox = "moz-extension://d907d539-8e51-4226-9d0a-f32f1229200c";
+        assert_eq!(post(&state, Some(firefox), page).await.0, StatusCode::OK);
+        assert_eq!(state.site.page().as_deref(), Some("5173/about"));
+    }
+
+    #[tokio::test]
+    async fn the_browser_you_left_doesnt_take_the_others_page_away() {
+        let state = crate::api::project_attribution_tests::state();
+        let none = r#"{"page":null}"#;
+        let page = |path: &str| format!(r#"{{"page":{{"port":5173,"path":"{path}"}}}}"#);
+        let firefox = "moz-extension://d907d539-8e51-4226-9d0a-f32f1229200c";
+        let zen = "moz-extension://8340163a-dd7e-4060-bd7f-3ba27210f71d";
+        let store = format!("chrome-extension://{}", EXTENSIONS[1]);
+        for ((left, left_agent), (now, now_agent)) in [
+            ((firefox, "Firefox"), (zen, "Firefox")),
+            ((store.as_str(), "Chrome"), (store.as_str(), "Chrome Edg")),
+        ] {
+            post_as(&state, Some(left), left_agent, &page("/left")).await;
+            post_as(&state, Some(now), now_agent, &page("/now")).await;
+            assert_eq!(state.site.page().as_deref(), Some("5173/now"));
+            post_as(&state, Some(left), left_agent, none).await;
+            assert_eq!(state.site.page().as_deref(), Some("5173/now"));
+            // Another site there: the page left open in the first one isn't in front either.
+            post_as(&state, Some(left), left_agent, &page("/left")).await;
+            post_as(&state, Some(now), now_agent, &page("/now")).await;
+            post_as(&state, Some(now), now_agent, none).await;
+            assert_eq!(state.site.page(), None);
+        }
+    }
+
+    /// What keeps out a Firefox extension that may not reach 127.0.0.1: the browser asks first,
+    /// and gets no permission.
+    #[tokio::test]
+    async fn no_other_origin_is_given_permission() {
+        let state = crate::api::project_attribution_tests::state();
+        let req = Request::builder()
+            .method("OPTIONS")
+            .uri("/v1/site")
+            .header(
+                header::ORIGIN,
+                "moz-extension://d907d539-8e51-4226-9d0a-f32f1229200c",
+            )
+            .header(header::ACCESS_CONTROL_REQUEST_METHOD, "POST")
+            .header(header::ACCESS_CONTROL_REQUEST_HEADERS, "content-type")
+            .body(Body::empty())
+            .unwrap();
+        let res = crate::api::router(state).oneshot(req).await.unwrap();
+        assert!(!res.status().is_success(), "{}", res.status());
+        assert!(!res
+            .headers()
+            .contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN));
+    }
+
+    #[tokio::test]
     async fn nobody_else_does() {
         let state = crate::api::project_attribution_tests::state();
         let page = r#"{"page":{"port":5173,"path":"/"}}"#;
@@ -244,6 +348,9 @@ mod tests {
             Some("http://localhost:5173"),
             Some("https://example.com"),
             Some("chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+            Some("moz-extension://"),
+            Some("https://d907d539-8e51-4226-9d0a-f32f1229200c"),
+            Some("null"),
         ] {
             let (status, _) = post(&state, origin, page).await;
             assert_eq!(status, StatusCode::FORBIDDEN, "{origin:?}");
