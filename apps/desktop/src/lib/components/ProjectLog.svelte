@@ -4,8 +4,8 @@
   import { addDays, type LogDay } from '#lib/dashboard.ts';
 
   // What happened in one project, newest first (days, and the entries in each day):
-  // sessions, commits, check-ins, snapshots.
-  // Ink marks your effort and commits, accent the check-ins, hatching the agent alone.
+  // sessions, commits, notes, snapshots.
+  // Ink marks your effort and commits, accent the notes, hatching the agent alone.
   // The days scroll freely inside a window as tall as the card; the chevrons jump to the
   // start of the day they name.
   let { project, log, today, head }: { project: string; log: LogDay[]; today: string; head?: Snippet } = $props();
@@ -97,7 +97,7 @@
 </div>
 
 {#if log.length === 0}
-  <p class="card-sub">Sessions, commits and check-ins show up here as you work on it.</p>
+  <p class="card-sub">Sessions, commits and notes show up here as you work on it.</p>
 {:else}
   <div class="viewport">
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->

@@ -21,7 +21,6 @@ mod account;
 mod antigravity;
 mod api;
 mod browser;
-mod byte;
 mod checks;
 mod codex;
 mod config;
@@ -780,9 +779,6 @@ fn status(cfg: &Config, verify: bool) -> Result<()> {
         Some(t) => println!("  last sync:     {}", t.to_rfc3339()),
         None => println!("  last sync:     never"),
     }
-    if let Some(s) = st.snoozed_until {
-        println!("  snoozed until: {}", s.to_rfc3339());
-    }
     let now = Utc::now();
     let official = match config::Device::load(cfg) {
         Some(device) => runtime()?
@@ -798,14 +794,13 @@ fn status(cfg: &Config, verify: bool) -> Result<()> {
         println!("  today:         (estimate: server not reachable, this computer only)");
     }
     println!(
-        "  today:         {} effort ({} hands-on, {} watching, {} testing), {} unattended, {} total, {} check-ins",
+        "  today:         {} effort ({} hands-on, {} watching, {} testing), {} unattended, {} total",
         hindsight_core::api::human_readable(r.effort_seconds() as f64),
         hindsight_core::api::human_readable(r.human_seconds as f64),
         hindsight_core::api::human_readable(r.ai_assisted_seconds as f64),
         hindsight_core::api::human_readable(r.testing_seconds as f64),
         hindsight_core::api::human_readable(r.unattended_seconds as f64),
-        hindsight_core::api::human_readable(r.total_seconds() as f64),
-        r.checkins
+        hindsight_core::api::human_readable(r.total_seconds() as f64)
     );
     if verify {
         match db.verify_chain()? {

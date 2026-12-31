@@ -56,14 +56,14 @@ You changed 120 characters in `src/lib.rs`, and a quarter of them were typed by 
 
 ## The closed list of fields
 
-An event's `meta` is a closed struct. A field that isn't on this list is rejected when an event is read, so a buggy tool can't slip extra text in. Several fields are also fenced to certain kinds of event: tool outcomes and checks only on tool calls, what was tested only on tests, seconds of input only on prompts, presence and tests, tokens and the model only on a finished run, branches only on commits and snapshots, your words only on Byte answers and notes. Your computer and the server both check that.
+An event's `meta` is a closed struct. A field that isn't on this list is rejected when an event is read, so a buggy tool can't slip extra text in. Several fields are also fenced to certain kinds of event: tool outcomes and checks only on tool calls, what was tested only on tests, seconds of input only on prompts, presence and tests, tokens and the model only on a finished run, branches only on commits and snapshots, your words only on notes to Byte. Your computer and the server both check that.
 
 | Field | What it holds | Found on |
 |---|---|---|
-| `text_len` | Length in characters of the text the event is about | Prompts, editor edits, Byte answers and notes |
+| `text_len` | Length in characters of the text the event is about | Prompts, editor edits, notes |
 | `typed_permille` | Share of that text that was typed, not pasted, from 0 to 1000 | Editor edits |
 | `deleted_keys` | How many of the typed keystrokes only deleted. A count, never what was deleted | Editor edits |
-| `content_hash` | Keyed hash of the text | Prompts, Byte answers and notes |
+| `content_hash` | Keyed hash of the text | Prompts, notes |
 | `session_hash` | Keyed hash of the agent's session id | Agent events |
 | `entity_hash` | Keyed hash of a file's path. On a test, of the program's path or the page's port and path | Tool calls, editor events, tests |
 | `file_path` | The file's path inside its project, like `src/lib.rs`. Never a file outside the project, and never where the project is | Tool calls, editor events |
@@ -81,8 +81,8 @@ An event's `meta` is a closed struct. A field that isn't on this list is rejecte
 | `files_changed` | Files in a commit, or uncommitted files at a snapshot | Commits, snapshots |
 | `typed_lines`, `agent_lines` | Of the code lines a commit adds, how many you typed and how many you didn't | Commits |
 | `app` | The app you were in, by one of a fixed list of names (`VS Code`, `Zed`, `Terminal`) | Input, focus and editor events |
-| `checkin_kind` | `question`, `note` or `snapshot` | Byte check-ins |
-| `checkin_text` | What you wrote to Byte, 4,000 characters at most | Byte answers and notes only |
+| `checkin_kind` | `note` or `snapshot`, or `question` for an answer from when Byte still asked questions | Notes and snapshots |
+| `checkin_text` | What you wrote to Byte, 4,000 characters at most | Notes only |
 | `evidence_hash` | A salted hash that commits to a snapshot's picture | Snapshots |
 | `test_kind` | `app`, `site` or `preview`: what you were testing | Tests |
 | `input_secs` | On a prompt, how many seconds you typed or dictated before it. On presence, how many since the last such event. On a test, in how many seconds there was input since its last event. A count, never what you typed | Prompts, input in an agent app, input in a test |
@@ -172,11 +172,11 @@ Prompts sent by a subagent aren't yours and don't count as prompts. They start a
 
 ## Byte
 
-When you answer one of Byte's questions or write a note, the event carries your words as `checkin_text`, up to 4,000 characters, plus `text_len` and `content_hash` of the same text. It's the one place Hindsight keeps text you wrote. It isn't a prompt and it isn't code: only Byte answers and notes may carry it.
+When you write a note, the event carries your words as `checkin_text`, up to 4,000 characters, plus `text_len` and `content_hash` of the same text. It's the one place Hindsight keeps text you wrote. It isn't a prompt and it isn't code: only notes may carry it.
 
-Skipping a question records nothing. Byte's question itself isn't recorded either, only your answer.
+Byte used to ask what your agent was doing. He doesn't anymore, but answers you gave him are kept the same way as notes.
 
-A snapshot is a check-in with no text. Hindsight takes a picture of the screen only when you ask for a snapshot, never on its own. It captures the monitor under your cursor, with Hindsight's own windows hidden for that moment, and saves a full picture and a thumbnail in the `snapshots` folder of your data folder. The snapshot's event carries `evidence_hash`, and when the project's repo is known, the branch, the short commit hash and how many files are uncommitted. The picture is never in the event. See [what is uploaded](/privacy/what-is-uploaded#snapshot-pictures) for what happens to it next.
+A snapshot's event has no text. Hindsight takes a picture of the screen only when you ask for a snapshot, never on its own. It captures the monitor under your cursor, with Hindsight's own windows hidden for that moment, and saves a full picture and a thumbnail in the `snapshots` folder of your data folder. The snapshot's event carries `evidence_hash`, and when the project's repo is known, the branch, the short commit hash and how many files are uncommitted. The picture is never in the event. See [what is uploaded](/privacy/what-is-uploaded#snapshot-pictures) for what happens to it next.
 
 ## Git
 

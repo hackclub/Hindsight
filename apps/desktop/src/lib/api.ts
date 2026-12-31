@@ -4,17 +4,15 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 
-export type ByteMode = 'question' | 'note' | 'info';
+export type ByteMode = 'note' | 'info';
 /** Matches `static/byte/byte-<mood>.png`: wave (default), happy (excited), nerd (smart), dumb
  * (confused), agent (sunglasses and a tie: setup's agents and privacy steps). */
 export type ByteMood = 'wave' | 'happy' | 'nerd' | 'dumb' | 'agent';
 
 export interface BytePrompt {
   mode: ByteMode;
-  id: string | null;
   text: string;
   mood: ByteMood;
-  project: string | null;
 }
 
 export interface RecapProject {
@@ -50,7 +48,6 @@ export interface DaemonStatus {
   username?: string | null;
   /** Slack ID shared by Hack Club Auth at sign-in. */
   slack_id?: string | null;
-  snoozed_until: string | null;
   /** Attention window in seconds, set by the server. */
   attention_window_s: number;
   /** Seconds you have to react for Watching to count, set by the server. */
@@ -123,6 +120,7 @@ export interface Block {
 
 export interface DayMarker {
   ts: number;
+  /** `checkin`: an answer to one of the questions Byte used to ask. */
   kind: 'checkin' | 'note' | 'snapshot' | 'commit';
   project: string | null;
   text?: string;
@@ -326,7 +324,6 @@ export const inTauri = (): boolean => typeof window !== 'undefined' && '__TAURI_
 
 export const getBytePrompt = () => invoke<BytePrompt | null>('get_byte_prompt');
 export const byteSubmit = (text: string) => invoke<void>('byte_submit', { text });
-export const byteSkip = () => invoke<void>('byte_skip');
 export const byteDismiss = () => invoke<void>('byte_dismiss');
 export const getRecap = () => invoke<Recap>('get_recap');
 export const getStatus = () => invoke<DaemonStatus>('get_status');
@@ -382,7 +379,6 @@ export function snapshotPictureUrl(picture: string, thumb = false): string {
     ? `http://snapshot.localhost/${name}`
     : `snapshot://localhost/${name}`;
 }
-export const snoozeByte = (minutes: number) => invoke<void>('snooze_byte', { minutes });
 export const daemonInfo = () => invoke<DaemonInfo>('daemon_info');
 /** Starts the installed daemon if it isn't running; true if it was started. */
 export const startDaemon = () => invoke<boolean>('start_daemon');
@@ -435,9 +431,6 @@ export const setStartAtLogin = (on: boolean) => invoke<boolean>('set_start_at_lo
 
 export const onBytePrompt =(cb: (p: BytePrompt) => void): Promise<UnlistenFn> =>
   listen<BytePrompt>('byte:prompt', (e) => cb(e.payload));
-/** The question with this id no longer matters: you're back at work, or the agent is done. */
-export const onByteLeave = (cb: (id: string | null) => void): Promise<UnlistenFn> =>
-  listen<string | null>('byte:leave', (e) => cb(e.payload));
 
 /** `3725` -> `1h 02m`; `540` -> `9m`; `0` -> `0m`. */
 export function formatDuration(seconds: number): string {

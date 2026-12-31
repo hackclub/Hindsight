@@ -44,7 +44,7 @@ Every route ends up storing the same thing: an event, as defined in `crates/hind
 | `agent_run_started`, `agent_run_finished`, `tool_used` | The agent is working. |
 | `editor_activity` | You edited a file. |
 | `diff_reviewed` | You looked at a diff or an agent's edit. |
-| `checkin_answered` | You answered Byte, wrote a note or took a snapshot. |
+| `checkin_answered` | You wrote a note or took a snapshot. |
 | `browser_research` | Research in a browser. No longer recorded or counted; still read so old events parse. |
 | `commit` | A commit landed. |
 | `user_active`, `focus_lost` | Keyboard and mouse presence, and leaving the agent's window. Only the daemon's presence records these; `/v1/events` refuses them. |

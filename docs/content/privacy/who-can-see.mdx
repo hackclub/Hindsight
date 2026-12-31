@@ -20,7 +20,7 @@ When it's on, anyone can ask the server for your stats at `/api/v1/users/<your-u
 - Your username.
 - Your Hands-on, Watching, Testing and Unattended seconds, your total effort and your daily average.
 - Each project's name, seconds and share of the total.
-- How many check-ins you answered.
+- How many notes and snapshots you made, and questions from Byte you answered while he still asked them.
 
 They don't get your notes, pictures, prompts, hashes or branch names. The response leaves languages and editors empty. The default range is the last 7 days, and one request covers 366 days at most. A live feed also tells watchers that you synced, with how many events arrived and when.
 
@@ -73,4 +73,4 @@ A short list of Hack Club accounts see an Admin link in the dashboard's sidebar.
 
 ## Nobody else
 
-With both of those off, other Hindsight users see nothing of yours. Your computers can read your own check-ins back (`GET /api/v1/checkins`), but only with your sign-in key, and they never appear in public stats, the live feed or the Review API.
+With both of those off, other Hindsight users see nothing of yours. Your computers can read your own notes back (`GET /api/v1/checkins`), but only with your sign-in key, and they never appear in public stats, the live feed or the Review API.

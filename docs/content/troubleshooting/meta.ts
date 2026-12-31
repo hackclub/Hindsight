@@ -9,7 +9,6 @@ export default defineMeta({
     "tracker-not-running",
     "sign-in-problems",
     "tool-not-connected",
-    "byte-not-showing",
     "time-missing",
   ],
 });

@@ -698,7 +698,6 @@ pub fn home(m: &Model, v: &Viewer, range: Range) -> String {
         <div title="Share of committed lines you typed yourself"><dt>Code by you</dt><dd class="mono">{}</dd></div>
         <div title="Times you sent a file back to the agent"><dt>Rework rounds</dt><dd class="mono">{}</dd></div>
         <div title="A tool call failed, you told the agent what to do, and it then worked"><dt>Failures you steered through</dt><dd class="mono">{}</dd></div>
-        <div title="Check-ins answered for Byte"><dt>Check-ins</dt><dd class="mono">{}</dd></div>
       </dl>
     </section>
     <section class="ds-card" aria-labelledby="h-tokens"><div class="ds-card__head"><h2 id="h-tokens" class="ds-card__title ds-card__title--sm">Tokens and cost</h2><a class="ds-more" href="/usage">By model and day{ICON_RIGHT}</a></div>
@@ -781,7 +780,6 @@ pub fn home(m: &Model, v: &Viewer, range: Range) -> String {
         s.own_code.map_or("–".into(), |p| format!("{p}%")),
         s.rework,
         s.fix_loops,
-        s.checkins,
         if o.tokens == 0 {
             r#"<p class="ds-sub">No agent tokens in this range.</p>"#.to_string()
         } else {
@@ -942,7 +940,7 @@ fn timeline(m: &Model, d: &Day, now: DateTime<Tz>) -> String {
             if k.kind == MarkerKind::Commit {
                 "commit"
             } else {
-                "checkin"
+                "note"
             },
             x(clock_minutes(&at)),
             esc(&marker_label(k)),
@@ -956,7 +954,7 @@ fn timeline(m: &Model, d: &Day, now: DateTime<Tz>) -> String {
         .sum();
     format!(
         r#"<div class="ds-tl" data-tl>
-    <div class="ds-tl__legend" aria-hidden="true"><span><i class="ds-tl__key counted"></i>Effort</span><span><i class="ds-tl__key dk-hatched"></i>Unattended, not counted</span><span><i class="ds-tl__key checkin"></i>Check-in</span><span><i class="ds-tl__key commit"></i>Commit</span></div>
+    <div class="ds-tl__legend" aria-hidden="true"><span><i class="ds-tl__key counted"></i>Effort</span><span><i class="ds-tl__key dk-hatched"></i>Unattended, not counted</span><span><i class="ds-tl__key note"></i>Note</span><span><i class="ds-tl__key commit"></i>Commit</span></div>
     <div class="ds-tl__plot">
       <div class="ds-tl__axis mono" aria-hidden="true">{axis}</div>
       <div class="ds-tl__track" role="img" aria-label="{} counted between {} and {}. Details in the list below.">
@@ -1034,7 +1032,7 @@ pub fn today(m: &Model, v: &Viewer) -> String {
   <div class="ds-duo ds-duo--tl">
     <section class="ds-card" aria-labelledby="t-tl"><div class="ds-card__head"><div class="ds-titlegroup"><h2 id="t-tl" class="ds-card__title">Timeline</h2><span class="mono ds-counted">{} counted</span></div></div>
       {}
-      <dl class="ds-stats"><div><dt>prompts</dt><dd>{}</dd></div><div><dt>diffs reviewed</dt><dd>{}</dd></div><div><dt>check-ins</dt><dd>{}</dd></div><div><dt>commits</dt><dd>{}</dd></div><div><dt>agent running</dt><dd>{}</dd></div></dl>
+      <dl class="ds-stats"><div><dt>prompts</dt><dd>{}</dd></div><div><dt>diffs reviewed</dt><dd>{}</dd></div><div><dt>commits</dt><dd>{}</dd></div><div><dt>agent running</dt><dd>{}</dd></div></dl>
     </section>
     <section class="ds-card ds-byte" aria-labelledby="t-notes">
       <div class="ds-byte__line"><img src="/img/byte-happy.png" alt="" width="88" height="84"><p>{}</p></div>
@@ -1054,7 +1052,6 @@ pub fn today(m: &Model, v: &Viewer) -> String {
         },
         d.prompts,
         d.diffs_reviewed,
-        d.checkins,
         d.commits,
         dur(f(d.agent_seconds)),
         esc(&model::byte_line(m)),
@@ -1377,7 +1374,6 @@ pub fn project(m: &Model, name: &str, range: Range) -> String {
         <div title="A tool call failed, you told the agent what to do, and it then worked"><dt>Failures you steered through</dt><dd class="mono">{}</dd></div>
         <div title="Tests, builds and lints your agents ran. They add no time"><dt>Checks run</dt><dd class="mono">{}</dd></div>
         <div title="Failed checks that passed later the same day"><dt>Failures that later passed</dt><dd class="mono">{}</dd></div>
-        <div title="Check-ins answered for Byte"><dt>Check-ins</dt><dd class="mono">{}</dd></div>
       </dl>
       <div class="ds-authors"><div class="ds-authors__head"><h3>Who wrote the code</h3><span class="mono">{}</span></div>
         {}
@@ -1439,7 +1435,6 @@ pub fn project(m: &Model, name: &str, range: Range) -> String {
             0 => "–".into(),
             failed => format!("{} of {failed}", sum(&|r| r.p.checks_fixed, &sl)),
         },
-        sum(&|r| r.checkins, &sl),
         own_pct.map_or("–".into(), |p| format!("{p}% yours")),
         if own + agent > 0 {
             format!(
@@ -1612,7 +1607,7 @@ fn log_kind(e: &LogEntry<'_>) -> String {
 /// as tall as the card; the pills (dashboard.js) jump to the start of the day they name.
 fn work_log(log: &[LogDay<'_>], end: NaiveDate) -> String {
     if log.is_empty() {
-        return r#"<p class="ds-sub">Sessions, commits and check-ins show up here as you work on it.</p>"#.into();
+        return r#"<p class="ds-sub">Sessions, commits and notes show up here as you work on it.</p>"#.into();
     }
     let mut days = String::new();
     for day in log {
@@ -1832,7 +1827,7 @@ pub fn recaps_page(m: &Model, unit: Unit, back: i64) -> String {
         <span class="when"><span class="dnum">{}</span><span class="wd">{}</span></span>
         <div class="body"><p class="summary">{}</p>
           {chips}
-          <span class="meta">{}{}{}</span></div>
+          <span class="meta">{}{}</span></div>
         <span class="sum"><span class="mono">{}</span><span class="ds-split" aria-hidden="true">{}</span></span>
       </li>"#,
                     iso(r.date),
@@ -1844,11 +1839,6 @@ pub fn recaps_page(m: &Model, unit: Unit, back: i64) -> String {
                     },
                     esc(&r.summary),
                     split_words(&r.time, " · "),
-                    if r.checkins > 0 {
-                        format!(" · {}", plural(r.checkins, "check-in"))
-                    } else {
-                        String::new()
-                    },
                     if r.time.away > 0 {
                         format!(" · {} unattended", dur(f(r.time.away)))
                     } else {

@@ -2,62 +2,39 @@
   import { onMount, tick } from 'svelte';
   import {
     byteDismiss,
-    byteSkip,
     byteSubmit,
     getBytePrompt,
     inTauri,
-    onByteLeave,
     onBytePrompt,
     type BytePrompt
   } from '#lib/api.ts';
 
   // Demo prompts so the UI can be checked in a plain browser tab (`npm run dev`):
-  // /byte, /byte?mode=note, /byte?mode=info, /byte?mode=error; &fail=1 makes sending fail
+  // /byte, /byte?mode=info, /byte?mode=error; &fail=1 makes saving fail
   const demos: Record<string, BytePrompt> = {
-    question: {
-      mode: 'question',
-      id: null,
-      text: 'What is the agent working on right now?',
-      mood: 'nerd',
-      project: 'hindsight'
-    },
-    note: { mode: 'note', id: null, text: 'What do you want to note?', mood: 'wave', project: null },
-    info: { mode: 'info', id: null, text: 'Snapshot saved.', mood: 'happy', project: null },
+    note: { mode: 'note', text: 'What do you want to note?', mood: 'wave' },
+    info: { mode: 'info', text: 'Snapshot saved.', mood: 'happy' },
     error: {
       mode: 'info',
-      id: null,
       text: 'Could not save that: cannot reach the Hindsight daemon',
-      mood: 'dumb',
-      project: null
+      mood: 'dumb'
     }
   };
 
   let prompt = $state<BytePrompt | null>(null);
   let shown = $state(0); // bumps on every new prompt so the entrance plays again
-  let answer = $state('');
+  let note = $state('');
   let busy = $state(false);
-  /** Why the last try to send didn't work; what you typed stays for another. */
+  /** Why the last try to save didn't work; what you typed stays for another. */
   let failed = $state<string | null>(null);
   let field = $state<HTMLInputElement>();
   let dismissTimer: ReturnType<typeof setTimeout> | undefined;
-  /** When the current prompt appeared (`performance.now()`). */
-  let shownAt = 0;
-  /**
-   * Enter does nothing this soon after a prompt appears. A question waits until you pause
-   * typing before it takes the keyboard, but if you pick up again right then (say a short
-   * command and Enter), that Enter must not send the command as your answer.
-   */
-  const ENTER_GRACE_MS = 1000;
-
-  const sendLabel = $derived(prompt?.mode === 'note' ? 'Save note' : 'Send note');
-  const skipLabel = $derived(prompt?.mode === 'note' ? 'Cancel' : 'Skip');
 
   function show(p: BytePrompt) {
     clearTimeout(dismissTimer);
     prompt = p;
     shown += 1;
-    shownAt = performance.now();
-    answer = '';
+    note = '';
     busy = false;
     failed = null;
     if (p.mode === 'info') {
@@ -75,8 +52,8 @@
     else prompt = null;
   }
 
-  async function send() {
-    const text = answer.trim();
+  async function save() {
+    const text = note.trim();
     if (!text || busy) return;
     busy = true;
     failed = null;
@@ -86,48 +63,26 @@
     } catch (e) {
       failed = String(e);
       busy = false;
-      await tick(); // the field was off while sending, which took the keyboard from it
+      await tick(); // the field was off while saving, which took the keyboard from it
       field?.focus();
       return;
     }
     await settle();
   }
 
-  async function skip() {
-    if (busy) return;
-    busy = true;
-    try {
-      if (inTauri()) await byteSkip();
-    } finally {
-      await settle();
-    }
-  }
-
   async function dismiss() {
     clearTimeout(dismissTimer);
     if (inTauri()) await byteDismiss();
-    prompt = null;
-  }
-
-  /** The question stopped mattering. Leave, unless you've started an answer. */
-  async function leave(id: string | null) {
-    if (prompt?.mode !== 'question' || prompt.id !== id || busy || answer.trim()) return;
-    busy = true;
-    try {
-      await byteDismiss();
-    } finally {
-      await settle(); // a notice may have been waiting for the question to close
-    }
+    await settle(); // a notice may have been waiting for the note to close
   }
 
   function onKey(e: KeyboardEvent) {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      if (performance.now() - shownAt < ENTER_GRACE_MS) return;
-      void send();
+      void save();
     } else if (e.key === 'Escape') {
       e.preventDefault();
-      void (prompt?.mode === 'info' ? dismiss() : skip());
+      void dismiss();
     }
   }
 
@@ -137,19 +92,16 @@
     document.body.style.background = 'transparent';
 
     let unlisten: (() => void) | undefined;
-    let unlistenLeave: (() => void) | undefined;
     if (inTauri()) {
       void getBytePrompt().then((p) => p && show(p));
       void onBytePrompt(show).then((u) => (unlisten = u));
-      void onByteLeave((id) => void leave(id)).then((u) => (unlistenLeave = u));
     } else {
-      const mode = new URLSearchParams(location.search).get('mode') ?? 'question';
-      show(demos[mode] ?? demos.question);
+      const mode = new URLSearchParams(location.search).get('mode') ?? 'note';
+      show(demos[mode] ?? demos.note);
       if (prompt?.mode === 'info') clearTimeout(dismissTimer); // keep demos on screen
     }
     return () => {
       unlisten?.();
-      unlistenLeave?.();
       clearTimeout(dismissTimer);
     };
   });
@@ -179,10 +131,9 @@
           {:else}
             <div class="head" data-tauri-drag-region>
               <span class="label" data-tauri-drag-region>
-                <b data-tauri-drag-region>{prompt.mode === 'note' ? 'Note' : 'Byte'}</b>
-                {#if prompt.mode === 'question'}<span class="mono" data-tauri-drag-region>{prompt.project ?? 'agent running'}</span>{/if}
+                <b data-tauri-drag-region>Note</b>
               </span>
-              <button class="skip" type="button" onclick={skip} disabled={busy}>{skipLabel}</button>
+              <button class="skip" type="button" onclick={dismiss} disabled={busy}>Cancel</button>
             </div>
           {/if}
 
@@ -192,15 +143,15 @@
             <div class="entry">
               <input
                 bind:this={field}
-                bind:value={answer}
+                bind:value={note}
                 onkeydown={onKey}
                 type="text"
-                placeholder={prompt.mode === 'note' ? 'Write it down' : 'In a sentence'}
+                placeholder="Write it down"
                 aria-labelledby="byte-text"
                 disabled={busy}
               />
-              <button class="btn btn--primary" type="button" onclick={send} disabled={busy || !answer.trim()}>
-                {sendLabel}
+              <button class="btn btn--primary" type="button" onclick={save} disabled={busy || !note.trim()}>
+                Save note
               </button>
             </div>
             {#if failed}<p class="failed" role="alert">Not saved: {failed}</p>{/if}
@@ -293,14 +244,6 @@
 
   .label b {
     font-weight: 600;
-  }
-
-  .label .mono {
-    font-size: 12px;
-    color: var(--muted);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   .skip {

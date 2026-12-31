@@ -25,7 +25,7 @@ export interface Session {
 
 export interface Marker {
   at: string;
-  kind: 'checkin' | 'commit';
+  kind: 'note' | 'commit';
   label: string;
 }
 
@@ -48,13 +48,13 @@ export const today = {
     { start: '16:10', end: '17:30', counted: true, task: 'Tray menu', project: 'byte-sprites', prompts: 3 }
   ] satisfies Session[],
   markers: [
-    { at: '10:52', kind: 'checkin', label: 'Check-in' },
+    { at: '10:52', kind: 'note', label: 'Note' },
     { at: '12:25', kind: 'commit', label: 'Commit: sync loop batches' },
-    { at: '14:18', kind: 'checkin', label: 'Check-in' },
-    { at: '16:30', kind: 'checkin', label: 'Check-in' },
+    { at: '14:18', kind: 'note', label: 'Note' },
+    { at: '16:30', kind: 'note', label: 'Note' },
     { at: '17:25', kind: 'commit', label: 'Commit: tray menu' }
   ] satisfies Marker[],
-  stats: { prompts: 14, diffsReviewed: 9, checkins: 3, commits: 2, agentSeconds: 5 * H + 10 * M }
+  stats: { prompts: 14, diffsReviewed: 9, commits: 2, agentSeconds: 5 * H + 10 * M }
 };
 
 export const week = {
@@ -191,7 +191,6 @@ export interface DayRecap {
   aiSeconds: number;
   testSeconds: number;
   awaySeconds: number;
-  checkins: number;
   /** Projects with counted time that day, most first. */
   projects: { name: string; seconds: number }[];
   summary: string;
@@ -314,11 +313,11 @@ const toolMix: Record<Range, [string, number][]> = {
 
 const steering: Record<
   Range,
-  { reprompts: number; repromptsBefore: number; keptAi: number; checkins: number; ownCode: number; rework: number; fixLoops: number }
+  { reprompts: number; repromptsBefore: number; keptAi: number; ownCode: number; rework: number; fixLoops: number }
 > = {
-  '7d': { reprompts: 2.1, repromptsBefore: 2.9, keptAi: 78, checkins: 21, ownCode: 34, rework: 17, fixLoops: 9 },
-  '30d': { reprompts: 2.5, repromptsBefore: 3.3, keptAi: 74, checkins: 84, ownCode: 29, rework: 61, fixLoops: 33 },
-  all: { reprompts: 2.8, repromptsBefore: 4.6, keptAi: 71, checkins: 402, ownCode: 31, rework: 288, fixLoops: 140 }
+  '7d': { reprompts: 2.1, repromptsBefore: 2.9, keptAi: 78, ownCode: 34, rework: 17, fixLoops: 9 },
+  '30d': { reprompts: 2.5, repromptsBefore: 3.3, keptAi: 74, ownCode: 29, rework: 61, fixLoops: 33 },
+  all: { reprompts: 2.8, repromptsBefore: 4.6, keptAi: 71, ownCode: 31, rework: 288, fixLoops: 140 }
 };
 
 const tokenUse: Record<Range, { total: string; apiPrice: string; paid: string }> = {
@@ -562,7 +561,6 @@ export function projectDetail(name: string, endIso: string): ProjectDetail | nul
       own_lines: 0,
       tokens: { input: 0, output: 0, cache_read: 0, cache_write: 0 },
       cost_usd: 0,
-      checkins: 0,
       dayCost: 0
     };
     if (minutes === 0) return base;
@@ -609,7 +607,6 @@ export function projectDetail(name: string, endIso: string): ProjectDetail | nul
       own_lines: Math.round((lines * meta.handShare) / 100),
       tokens,
       cost_usd: cost,
-      checkins: ai ? Math.min(3, Math.round(noise(seed + 6) * 3)) : 0,
       dayCost: cost / Math.min(1, traits.weight * 1.4)
     };
   });
@@ -634,7 +631,7 @@ export function projectDetail(name: string, endIso: string): ProjectDetail | nul
         if (owner !== name) continue;
         if (m.kind === 'commit')
           entries.push({ kind: 'commit', at: m.at, commit: hex(clockToMin(m.at)), byAgent: true, added: 84, removed: 21 });
-        else entries.push({ kind: 'checkin', at: m.at, text: byte.notes.find((x) => x.at === m.at)?.text ?? null });
+        else entries.push({ kind: 'note', at: m.at, text: byte.notes.find((x) => x.at === m.at)?.text ?? null });
       }
     } else if (effort(row) > 0) {
       const seed = i * 53 + pi * 389;
@@ -652,8 +649,8 @@ export function projectDetail(name: string, endIso: string): ProjectDetail | nul
           counted: true,
           prompts: Math.round((row.prompts * len) / Math.max(1, total))
         });
-        if (k < row.checkins)
-          entries.push({ kind: 'checkin', at: clock(t + Math.round(len / 2)), text: sampleNotes[(seed + k) % sampleNotes.length] });
+        if (noise(seed + k + 6) > 0.5)
+          entries.push({ kind: 'note', at: clock(t + Math.round(len / 2)), text: sampleNotes[(seed + k) % sampleNotes.length] });
         if (k < row.commits)
           entries.push({
             kind: 'commit',

@@ -515,8 +515,8 @@ pub fn summary_prompt(day: &DayRollup) -> String {
         s += &format!("Languages: {}\n", names.join(", "));
     }
     s += &format!(
-        "Prompts: {} across {} agent sessions; commits: {}; check-ins answered: {}\n",
-        day.prompts, day.tasks, day.commits, day.checkins
+        "Prompts: {} across {} agent sessions; commits: {}\n",
+        day.prompts, day.tasks, day.commits
     );
     let notes: Vec<String> = day
         .markers
@@ -533,7 +533,7 @@ pub fn summary_prompt(day: &DayRollup) -> String {
         .take(20)
         .collect();
     if !notes.is_empty() {
-        s += "Their own notes and check-in answers:\n";
+        s += "Their own notes:\n";
         s += &notes.join("\n");
         s.push('\n');
     }

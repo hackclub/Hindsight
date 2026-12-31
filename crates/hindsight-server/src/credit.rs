@@ -35,9 +35,10 @@ pub const LOOKBEHIND: Duration = Duration::hours(6);
 const LOOKAHEAD: Duration = Duration::hours(1);
 /// How far forward a new event can change credit: its attention window, the agent run it
 /// opens (closed after [`attention::RUN_IDLE_TIMEOUT_SECS`] without activity), or how far a
-/// contribution lets time count (at most [`crate::config::CONTRIBUTION_RANGE_SECS`]). A
-/// contribution also reaches as far back, well inside [`LOOKBEHIND`]. A change to the code
-/// reaches furthest: testing it counts for hours ([`testing::REACH_SECS`]).
+/// contribution lets time count (at most [`attention::MAX_REACH_FACTOR`] times
+/// [`crate::config::CONTRIBUTION_RANGE_SECS`], an hour). A contribution also reaches back,
+/// well inside [`LOOKBEHIND`]. A change to the code reaches furthest: testing it counts for
+/// hours ([`testing::REACH_SECS`]).
 const REACH_FORWARD: Duration = Duration::seconds(testing::REACH_SECS);
 /// Recomputed on every upload, even an empty one, so open runs close and pending Watching
 /// settles as time passes.

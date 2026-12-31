@@ -101,7 +101,6 @@
     <dl class="stats">
       <div><dt>prompts</dt><dd>{t?.stats.prompts ?? 0}</dd></div>
       <div><dt>diffs reviewed</dt><dd>{t?.stats.diffsReviewed ?? 0}</dd></div>
-      <div><dt>check-ins</dt><dd>{recap?.checkins ?? t?.stats.checkins ?? 0}</dd></div>
       <div><dt>commits</dt><dd>{t?.stats.commits ?? 0}</dd></div>
       <div><dt>agent running</dt><dd>{formatDuration(t?.stats.agentSeconds ?? 0)}</dd></div>
     </dl>

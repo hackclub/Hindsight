@@ -371,7 +371,6 @@ pub struct Steering {
     pub reprompts: Option<f64>,
     pub reprompts_before: Option<f64>,
     pub kept_ai: Option<u64>,
-    pub checkins: u64,
     pub own_code: Option<u64>,
     pub rework: u64,
     /// Failed tool calls you steered the agent through.
@@ -480,7 +479,6 @@ pub fn overview(m: &Model, range: Range) -> Overview<'_> {
                 kept.iter().map(|d| d.ai_lines_kept).sum(),
                 kept.iter().map(|d| d.ai_lines_checked).sum(),
             ),
-            checkins: sum(&|d| d.checkins, slice),
             own_code: pct(own, own + agent),
             rework: sum(&|d| d.rework_rounds, slice),
             fix_loops: sum(&|d| d.fix_loops, slice),
@@ -658,11 +656,10 @@ pub fn project_list(m: &Model) -> Vec<ProjectRow> {
         .collect()
 }
 
-/// One day of a project, with its check-ins and the whole day's cost beside it.
+/// One day of a project.
 pub struct ProjectDayRow {
     pub date: NaiveDate,
     pub p: ProjectDay,
-    pub checkins: u64,
 }
 
 pub enum LogEntry<'a> {
@@ -710,11 +707,6 @@ pub fn project_detail<'a>(m: &'a Model, name: &str) -> Option<ProjectDetail<'a>>
                     project: Some(name.to_string()),
                     ..ProjectDay::default()
                 }),
-            checkins: d
-                .markers
-                .iter()
-                .filter(|k| k.kind == MarkerKind::Checkin && mine(&k.project))
-                .count() as u64,
         })
         .collect();
     let mut log = Vec::new();
@@ -810,7 +802,6 @@ fn facts_line(d: &Day) -> String {
 pub struct Recap {
     pub date: NaiveDate,
     pub time: Split,
-    pub checkins: u64,
     /// Name and effort, largest first.
     pub projects: Vec<(String, u64)>,
     pub summary: String,
@@ -842,7 +833,6 @@ pub fn recaps(m: &Model, from: NaiveDate, to: NaiveDate) -> Vec<Recap> {
         out.push(Recap {
             date,
             time: d.map_or(Split::default(), |d| Split::from(&d.r)),
-            checkins: d.map_or(0, |d| d.checkins),
             projects,
             summary: match d {
                 Some(d) if effort > 0 => d.summary.clone().unwrap_or_else(|| facts_line(d)),

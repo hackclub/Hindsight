@@ -13,19 +13,15 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use chrono::{DateTime, Duration, Utc};
-use hindsight_core::api::{
-    ByteNextResponse, ByteQuestion, ByteWaitingResponse, CheckinRequest, DaemonStatus, NoteRequest,
-    Recap, SnoozeRequest,
-};
+use chrono::{Duration, Utc};
+use hindsight_core::api::{DaemonStatus, NoteRequest, Recap};
 use hindsight_core::event::CheckinKind;
 use hindsight_core::{Event, EventKind, EventMeta, Source};
-use uuid::Uuid;
 
 use crate::config::{Config, Device};
 use crate::db::Db;
 use crate::history::{self, HistoryPayload, Settings};
-use crate::{account, byte, editor, git, pictures, recap, sync};
+use crate::{account, editor, git, pictures, recap, sync};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -74,7 +70,6 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/events", post(post_events))
         .route("/v1/editor", post(editor::post))
         .route("/v1/preview", post(crate::preview::post))
-        .route("/v1/checkins", post(post_checkin))
         .route("/v1/notes", post(post_note))
         .route(
             "/v1/snapshot",
@@ -83,14 +78,11 @@ pub fn router(state: AppState) -> Router {
             post(post_snapshot).layer(DefaultBodyLimit::max(4 * pictures::MAX_PICTURE_BYTES)),
         )
         .route("/v1/snapshots/{ts}/reveal", post(post_reveal))
-        .route("/v1/snooze", post(post_snooze))
         .route("/v1/recap/today", get(get_recap))
         .route("/v1/history", get(get_history))
         .route("/v1/connections", get(get_connections))
         .route("/v1/settings", get(get_settings).post(post_settings))
         .route("/v1/summary-agents", get(get_summary_agents))
-        .route("/v1/byte/next", get(byte_next))
-        .route("/v1/byte/waiting", get(byte_waiting))
         .route("/v1/login", get(get_login).post(post_login))
         .route("/v1/login/open", post(post_login_open))
         .route("/v1/login/cancel", post(post_login_cancel))
@@ -164,7 +156,6 @@ pub fn build_status(db: &Db, cfg: &Config, uptime_s: u64) -> anyhow::Result<Daem
         logged_in: device.is_some(),
         slack_id: device.as_ref().and_then(|d| d.slack_id.clone()),
         username: device.map(|d| d.username),
-        snoozed_until: db.kv_get_ms("snoozed_until")?.filter(|s| *s > Utc::now()),
         attention_window_s: rules.window_s,
         confirm_window_s: rules.confirm_s,
     })
@@ -215,42 +206,27 @@ async fn post_events(
     Ok(Json(serde_json::json!({ "accepted": events.len() })))
 }
 
-/// How far back a check-in looks for the project you were last working in.
+/// How far back a note or snapshot looks for the project you were last working in.
 pub const PROJECT_LOOKBACK_MIN: i64 = 30;
 
-/// A check-in event. Answers and notes carry their text (uploaded, readable only by you);
-/// a snapshot carries none.
+/// The event of a note or a snapshot. A note carries its text (uploaded, readable only by
+/// you); a snapshot carries none.
 fn checkin_event(db: &Db, kind: CheckinKind, text: &str) -> Result<Event, ApiError> {
     let hasher = db.hasher()?;
     let mut meta: EventMeta = hasher.prompt_meta(text, None);
     meta.checkin_kind = Some(kind);
-    if matches!(kind, CheckinKind::Question | CheckinKind::Note) && !text.trim().is_empty() {
+    if kind == CheckinKind::Note && !text.trim().is_empty() {
         meta.checkin_text = Some(text.to_string());
     }
     let now = Utc::now();
-    // The desktop app has no notion of a project, so attribute the check-in to the most
-    // recent one. Otherwise time earned by answering Byte would show as "Unknown project".
+    // The desktop app has no notion of a project, so attribute it to the most recent one.
+    // Otherwise time earned by writing a note would show as "Unknown project".
     let project = db.recent_project(now - Duration::minutes(PROJECT_LOOKBACK_MIN))?;
     let event = Event::new(now, Source::Desktop, EventKind::CheckinAnswered)
         .with_project(project)
         .with_meta(meta);
     event.check_text().map_err(ApiError::bad_request)?;
     Ok(event)
-}
-
-/// Answer (or skip) one of Byte's questions. A skip earns no time: it is recorded only
-/// so Byte does not ask again within the same window.
-async fn post_checkin(
-    State(s): State<AppState>,
-    Json(req): Json<CheckinRequest>,
-) -> ApiResult<serde_json::Value> {
-    s.db.kv_set_ms("last_asked_at", Utc::now())?;
-    if req.skipped || req.answer.trim().is_empty() {
-        return Ok(Json(serde_json::json!({ "recorded": false })));
-    }
-    let event = checkin_event(&s.db, CheckinKind::Question, &req.answer)?;
-    s.db.insert_event(&event)?;
-    Ok(Json(serde_json::json!({ "recorded": true })))
 }
 
 async fn post_note(
@@ -350,16 +326,6 @@ async fn post_shutdown(State(s): State<AppState>) -> StatusCode {
     tracing::info!("asked to shut down");
     s.shutdown.notify_one();
     StatusCode::NO_CONTENT
-}
-
-async fn post_snooze(
-    State(s): State<AppState>,
-    Json(req): Json<SnoozeRequest>,
-) -> ApiResult<serde_json::Value> {
-    let minutes = i64::from(req.minutes.min(24 * 60));
-    let until = Utc::now() + Duration::minutes(minutes);
-    s.db.kv_set_ms("snoozed_until", until)?;
-    Ok(Json(serde_json::json!({ "snoozed_until": until })))
 }
 
 async fn get_recap(State(s): State<AppState>) -> ApiResult<Recap> {
@@ -974,62 +940,13 @@ async fn get_connections(State(s): State<AppState>) -> ApiResult<Vec<Connection>
     Ok(Json(list))
 }
 
-/// What Byte's decisions depend on, from the last hour's events (`recent`).
-fn byte_context(db: &Db, now: DateTime<Utc>, recent: &[Event]) -> anyhow::Result<byte::Context> {
-    // Ask before time stops counting for lack of a contribution.
-    let window = crate::sync::rules(db)
-        .contribution_within
-        .unwrap_or_else(byte::ask_window);
-    Ok(byte::Context {
-        now,
-        credit: byte::credit(recent, window),
-        run_active: byte::run_active(recent, now, byte::ask_window()),
-        snoozed_until: db.kv_get_ms("snoozed_until")?,
-        last_asked: db.kv_get_ms("last_asked_at")?,
-    })
-}
-
-/// Whether the question the app got from [`byte_next`] is still worth showing.
-async fn byte_waiting(State(s): State<AppState>) -> ApiResult<ByteWaitingResponse> {
-    let now = Utc::now();
-    let recent = s.db.events_since(now - Duration::hours(1))?;
-    let waiting = byte::still_waiting(&byte_context(&s.db, now, &recent)?);
-    Ok(Json(ByteWaitingResponse { waiting }))
-}
-
-async fn byte_next(State(s): State<AppState>) -> ApiResult<ByteNextResponse> {
-    let now = Utc::now();
-    let recent = s.db.events_since(now - Duration::hours(1))?;
-    let ctx = byte_context(&s.db, now, &recent)?;
-    if !byte::should_ask(&ctx) {
-        return Ok(Json(ByteNextResponse { question: None }));
-    }
-
-    let counter: u64 =
-        s.db.kv_get("question_counter")?
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(0);
-    s.db.kv_set("question_counter", &(counter + 1).to_string())?;
-    s.db.kv_set_ms("last_asked_at", now)?;
-    let doing = byte::activity(&recent, ctx.credit.map(|c| c.last));
-    let (text, mood) = byte::pick_question(counter, doing);
-    let project = recent.iter().rev().find_map(|e| e.project.clone());
-    Ok(Json(ByteNextResponse {
-        question: Some(ByteQuestion {
-            id: Uuid::now_v7(),
-            text: text.to_string(),
-            mood: mood.to_string(),
-            project,
-        }),
-    }))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use axum::body::Body;
     use axum::http::Request;
     use tower::ServiceExt;
+    use uuid::Uuid;
 
     const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
@@ -1060,28 +977,25 @@ mod tests {
     }
 
     #[test]
-    fn an_answer_to_byte_is_hashed_the_way_a_prompt_is() {
-        // The server tells a repeated answer by its hash, as it does a repeated prompt: the
+    fn a_note_is_hashed_the_way_a_prompt_is() {
+        // The server tells a repeated note by its hash, as it does a repeated prompt: the
         // same keyed hash a prompt of the same text gets, never the text itself in its place.
         let db = Db::open_in_memory().unwrap();
-        let checkin = |kind, text| {
-            checkin_event(&db, kind, text).unwrap_or_else(|_| panic!("{text:?} was refused"))
+        let write = |text| {
+            checkin_event(&db, CheckinKind::Note, text)
+                .unwrap_or_else(|_| panic!("{text:?} was refused"))
         };
-        let answer = checkin(CheckinKind::Question, "fixing the login test");
-        let again = checkin(CheckinKind::Question, "fixing the login test");
-        let note = checkin(CheckinKind::Note, "something else entirely");
+        let note = write("fixing the login test");
+        let again = write("fixing the login test");
+        let other = write("something else entirely");
         let prompt = db
             .hasher()
             .unwrap()
             .prompt_meta("fixing the login test", None);
-        let hash = answer
-            .meta
-            .content_hash
-            .clone()
-            .expect("answers carry a hash");
+        let hash = note.meta.content_hash.clone().expect("notes carry a hash");
         assert_eq!(Some(&hash), prompt.content_hash.as_ref());
         assert_eq!(again.meta.content_hash, Some(hash.clone()));
-        assert_ne!(note.meta.content_hash, Some(hash.clone()));
+        assert_ne!(other.meta.content_hash, Some(hash.clone()));
         assert!(!hash.contains("login"), "{hash}");
     }
 
@@ -1222,41 +1136,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn checkin_creates_event_but_skip_does_not() {
-        let app = app();
-        let auth = format!("Bearer {TOKEN}");
-        let r = app
-            .clone()
-            .oneshot(req(
-                "POST",
-                "/v1/checkins",
-                Some(&auth),
-                r#"{"skipped":true,"question_id":null}"#,
-            ))
-            .await
-            .unwrap();
-        assert_eq!(r.status(), StatusCode::OK);
-        let r = app
-            .clone()
-            .oneshot(req(
-                "POST",
-                "/v1/checkins",
-                Some(&auth),
-                r#"{"skipped":false,"question_id":null,"answer":"shipping the parser"}"#,
-            ))
-            .await
-            .unwrap();
-        assert_eq!(r.status(), StatusCode::OK);
-        let r = app
-            .oneshot(req("GET", "/v1/recap/today", Some(&auth), ""))
-            .await
-            .unwrap();
-        let body = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();
-        let recap: Recap = serde_json::from_slice(&body).unwrap();
-        assert_eq!(recap.checkins, 1);
-    }
-
-    #[tokio::test]
     async fn events_endpoint_rejects_content_fields() {
         let app = app();
         let auth = format!("Bearer {TOKEN}");
@@ -1270,20 +1149,27 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn note_and_snooze() {
+    async fn a_note_counts_and_an_empty_one_is_refused() {
         let app = app();
         let auth = format!("Bearer {TOKEN}");
+        for (body, status) in [
+            (r#"{"text":"  "}"#, StatusCode::BAD_REQUEST),
+            (r#"{"text":"shipping the parser"}"#, StatusCode::OK),
+        ] {
+            let r = app
+                .clone()
+                .oneshot(req("POST", "/v1/notes", Some(&auth), body))
+                .await
+                .unwrap();
+            assert_eq!(r.status(), status, "{body}");
+        }
         let r = app
-            .clone()
-            .oneshot(req("POST", "/v1/notes", Some(&auth), r#"{"text":"  "}"#))
+            .oneshot(req("GET", "/v1/recap/today", Some(&auth), ""))
             .await
             .unwrap();
-        assert_eq!(r.status(), StatusCode::BAD_REQUEST);
-        let r = app
-            .oneshot(req("POST", "/v1/snooze", Some(&auth), r#"{"minutes":30}"#))
-            .await
-            .unwrap();
-        assert_eq!(r.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();
+        let recap: Recap = serde_json::from_slice(&body).unwrap();
+        assert_eq!(recap.checkins, 1);
     }
 }
 
@@ -1293,6 +1179,7 @@ pub(crate) mod project_attribution_tests {
     use axum::body::Body;
     use axum::http::Request;
     use tower::ServiceExt;
+    use uuid::Uuid;
 
     const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
@@ -1346,54 +1233,8 @@ pub(crate) mod project_attribution_tests {
     }
 
     #[tokio::test]
-    async fn byte_stops_waiting_once_you_prompt_or_the_agent_finishes() {
-        async fn waiting(s: &AppState) -> bool {
-            let req = Request::builder()
-                .uri("/v1/byte/waiting")
-                .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
-                .body(Body::empty())
-                .unwrap();
-            let r = router(s.clone()).oneshot(req).await.unwrap();
-            assert_eq!(r.status(), StatusCode::OK);
-            let body = axum::body::to_bytes(r.into_body(), usize::MAX).await;
-            let answer: ByteWaitingResponse = serde_json::from_slice(&body.unwrap()).unwrap();
-            answer.waiting
-        }
-        let ago = |secs: i64, kind: EventKind| {
-            Event::new(
-                Utc::now() - Duration::seconds(secs),
-                Source::ClaudeCode,
-                kind,
-            )
-        };
-        // Prompted 4 minutes ago, asked 1 minute ago, and the agent is still at it.
-        let asked = || {
-            let s = state();
-            for kind in [EventKind::PromptSubmitted, EventKind::AgentRunStarted] {
-                s.db.insert_event(&ago(240, kind)).unwrap();
-            }
-            let at = Utc::now() - Duration::seconds(60);
-            s.db.kv_set_ms("last_asked_at", at).unwrap();
-            s
-        };
-
-        let s = asked();
-        assert!(waiting(&s).await);
-        s.db.insert_event(&ago(5, EventKind::PromptSubmitted))
-            .unwrap();
-        assert!(!waiting(&s).await);
-
-        let s = asked();
-        s.db.insert_event(&ago(5, EventKind::AgentRunFinished))
-            .unwrap();
-        assert!(!waiting(&s).await);
-    }
-
-    #[tokio::test]
-    async fn byte_answers_and_notes_keep_their_text_and_snapshots_have_none() {
+    async fn notes_keep_their_text_and_snapshots_have_none() {
         let s = state();
-        let answer = r#"{"question_id":null,"skipped":false,"answer":"fixing sync"}"#;
-        assert_eq!(post(&s, "/v1/checkins", answer).await, StatusCode::OK);
         assert_eq!(
             post(&s, "/v1/notes", r#"{"text":"tired"}"#).await,
             StatusCode::OK
@@ -1406,10 +1247,7 @@ pub(crate) mod project_attribution_tests {
                 .into_iter()
                 .map(|e| e.meta.checkin_text)
                 .collect();
-        assert_eq!(
-            texts,
-            vec![Some("fixing sync".into()), Some("tired".into()), None]
-        );
+        assert_eq!(texts, vec![Some("tired".into()), None]);
     }
 
     #[tokio::test]

@@ -37,7 +37,7 @@ The event timeline is the deepest one. It's built field by field from an allowed
 ## What a reviewer can't open through the API
 
 - Your prompts or code. They were never recorded.
-- Your Byte answers and notes. The timeline shows that a check-in happened and whether it was a question, a note or a snapshot, never what you wrote.
+- Your notes to Byte, and answers from when he still asked questions. The timeline shows that there was one and its kind (`question`, `note` or `snapshot`), never what you wrote.
 - The commands your agent ran. They were never recorded either.
 - Hashes of any kind, and branch names on events. Branch names appear only on commit markers.
 - Snapshot pictures. Pictures are served only to you.
@@ -47,9 +47,9 @@ You can read this straight out of the code: the timeline's test puts a secret no
 
 ## About your words to Byte
 
-Your answers and notes are stored with your events, in plain text. The Review API doesn't return them. Your own computers can read them back, and nothing else that's public or API-facing does.
+Your notes, and any answers from when Byte still asked questions, are stored with your events, in plain text. The Review API doesn't return them. Your own computers can read them back, and nothing else that's public or API-facing does.
 
-What a person on the admin panel sees isn't something these docs can promise. The panel is a separate private project, and its code isn't in the Hindsight repository. It reads the same database that holds your events, so treat what you write to Byte as something Hindsight's admins could in principle read, and write it with that in mind. If that's a problem, skip Byte's questions: a skip records nothing.
+What a person on the admin panel sees isn't something these docs can promise. The panel is a separate private project, and its code isn't in the Hindsight repository. It reads the same database that holds your events, so treat what you write to Byte as something Hindsight's admins could in principle read, and write it with that in mind. If that's a problem, don't write notes: nothing asks you to.
 
 ## Claims
 

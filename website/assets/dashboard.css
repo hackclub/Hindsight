@@ -4,7 +4,7 @@
  *
  * It is the desktop app (apps/desktop/src/app.css and its pages) on the web: a sidebar with the
  * app's tabs, flat grey cards with no borders or shadows, one dark headline panel, one accent.
- * Ink marks your own effort, the accent marks Watching and check-ins, its pale step Testing, and
+ * Ink marks your own effort, the accent marks Watching and notes, its pale step Testing, and
  * agent time with nobody there is hatched (never counted).
  */
 
@@ -472,7 +472,7 @@ html, body { background: var(--d-bg, #ffffff); }
 .ds-tl__key { display: inline-block; width: 12px; height: 10px; border-radius: 3px; }
 .ds-tl__key.counted { background: var(--d-accent); }
 .ds-tl__key.dk-hatched { box-shadow: inset 0 0 0 1px var(--d-line-strong); }
-.ds-tl__key.checkin { width: 8px; height: 8px; border-radius: 50%; background: var(--d-accent); }
+.ds-tl__key.note { width: 8px; height: 8px; border-radius: 50%; background: var(--d-accent); }
 .ds-tl__key.commit { width: 8px; height: 8px; border-radius: 2px; background: var(--d-ink); transform: rotate(45deg); }
 .ds-tl__plot { display: flex; flex-direction: column; gap: 6px; padding: 0 8px; }
 .ds-tl__axis { position: relative; height: 14px; font-size: 11px; color: var(--d-muted); }
@@ -489,7 +489,7 @@ html, body { background: var(--d-bg, #ffffff); }
 .ds-tl__now { position: absolute; top: 2px; bottom: 2px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--d-ink); }
 .ds-tl__rail { position: relative; height: 12px; }
 .ds-tl__mark { position: absolute; top: 2px; width: 8px; height: 8px; margin-left: -4px; }
-.ds-tl__mark.checkin { border-radius: 50%; background: var(--d-accent); }
+.ds-tl__mark.note { border-radius: 50%; background: var(--d-accent); }
 .ds-tl__mark.commit { border-radius: 2px; background: var(--d-ink); transform: rotate(45deg); }
 .ds-tl__list { display: flex; flex-direction: column; }
 .ds-tl__list li { display: grid; grid-template-columns: 12px 96px minmax(0, 1fr) minmax(0, auto) 64px; align-items: center; gap: 12px; min-height: 40px; padding: 0 8px; margin: 0 -8px; border-radius: 8px; font-size: 14px; }

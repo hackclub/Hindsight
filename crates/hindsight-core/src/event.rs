@@ -238,7 +238,8 @@ impl EventKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CheckinKind {
-    /// Answer to one of Byte's questions.
+    /// Answer to one of Byte's questions. He no longer asks any, but the answers people gave
+    /// are part of their history, and apps from before that still send them.
     Question,
     /// A free-form note the user chose to write.
     Note,

@@ -86,8 +86,7 @@
 
   <main class="page" bind:this={page}>
     <div class="column">
-      <!-- Byte stands in the bottom-right corner, where his check-ins pop up once setup is
-           over, so setup shows people where to look. Narrow or short windows have no room
+      <!-- Byte stands in the bottom-right corner, where he pops up once setup is over, so setup shows people where to look. Narrow or short windows have no room
            for that, and he stands at the top of the column instead. -->
       <aside class="guide" aria-label="Byte">
         {#key hop}
@@ -276,7 +275,7 @@
     animation: step-in 320ms 40ms var(--ease-enter) both;
   }
 
-  /* ---- Byte and his bubble, as in the check-in popup ---- */
+  /* ---- Byte and his bubble, as in his popup ---- */
 
   .guide {
     display: grid;
