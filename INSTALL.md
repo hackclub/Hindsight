@@ -73,8 +73,9 @@ Setup comes back if this computer is ever signed out, and you can run it again a
     `~/.gemini/config/hooks.json`.
   - **T3 Code**: Claude Code, Codex and Antigravity get the same hooks in the folders T3 Code
     runs them from, when those aren't the usual ones.
-  - **Pi, Cline and Kilo Code**: a plugin, `hindsight.js`, is put in `~/.pi/agent/extensions`,
-    `~/.cline/plugins` and `~/.config/kilo/plugin`.
+  - **Pi, Cline, Kilo Code and Amp**: a plugin, `hindsight.js`, is put in `~/.pi/agent/extensions`,
+    `~/.cline/plugins`, `~/.config/kilo/plugin` and
+    `~/.config/amp/plugins`.
   - **Qwen Code and Kimi Code**: hooks are added to `~/.qwen/settings.json` and
     `~/.kimi-code/config.toml`, next to yours.
   - **JetBrains IDEs, Android Studio, Neovim, Vim and Sublime Text**: a plugin is put in each

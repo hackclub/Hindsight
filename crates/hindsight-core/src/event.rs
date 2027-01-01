@@ -50,9 +50,11 @@ pub const CLINE: &str = "cline";
 /// The name Kilo Code's events carry in [`Source::Other`]: its CLI, and the editor extension,
 /// which runs the same agent.
 pub const KILO_CODE: &str = "kilo-code";
+/// The name the events of Amp (ampcode.com) carry in [`Source::Other`].
+pub const AMP: &str = "amp";
 
 /// The agents that travel as [`Source::Other`].
-const OTHER_AGENTS: [&str; 12] = [
+const OTHER_AGENTS: [&str; 13] = [
     OPENCODE,
     ZED_AGENT,
     CODEX,
@@ -65,6 +67,7 @@ const OTHER_AGENTS: [&str; 12] = [
     KIMI_CODE,
     CLINE,
     KILO_CODE,
+    AMP,
 ];
 
 /// What produced the event.
@@ -98,6 +101,7 @@ impl Source {
             "kimi-code" => Source::kimi_code(),
             "cline" => Source::cline(),
             "kilo-code" => Source::kilo_code(),
+            "amp" => Source::amp(),
             "editor" => Source::Editor,
             "desktop" => Source::Desktop,
             "daemon" => Source::Daemon,
@@ -166,6 +170,11 @@ impl Source {
     /// Kilo Code. Like OpenCode, it travels as `Other`.
     pub fn kilo_code() -> Source {
         Source::Other(KILO_CODE.into())
+    }
+
+    /// Amp. Like OpenCode, it travels as `Other`.
+    pub fn amp() -> Source {
+        Source::Other(AMP.into())
     }
 
     /// A coding agent: a source whose runs, tool calls and commits are the agent's own work.
@@ -987,6 +996,7 @@ mod tests {
             Source::kimi_code(),
             Source::cline(),
             Source::kilo_code(),
+            Source::amp(),
         ] {
             assert!(agent.is_agent());
         }
@@ -996,6 +1006,7 @@ mod tests {
         assert_eq!(Source::parse("Kimi-Code"), Source::kimi_code());
         assert_eq!(Source::parse("cline"), Source::cline());
         assert_eq!(Source::parse("kilo_code"), Source::kilo_code());
+        assert_eq!(Source::parse("amp"), Source::amp());
         // An editor reporting from Copilot's own window isn't the agent.
         assert!(!Source::parse("copilot-chat").is_agent());
         // Typing in Cursor comes from the editor extension: it's you, not the agent.

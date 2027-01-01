@@ -31,7 +31,7 @@ again every time it starts. Install a new tool later and it gets picked up the n
     A small plugin in OpenCode's plugins folder.
   </Card>
   <Card title="More agents" href="/tools/more-agents" icon="bot">
-    Pi, Cline, Kilo Code, Qwen Code and Kimi Code.
+    Pi, Cline, Kilo Code, Amp, Qwen Code and Kimi Code.
   </Card>
   <Card title="T3 Code" href="/tools/t3-code" icon="layers">
     Runs Codex and Claude through their own hooks, here or from another computer.
@@ -67,7 +67,7 @@ you type and read. Cursor and Antigravity are both, so they're two connections e
 | Antigravity | Yes, in the IDE, with the extension | Yes, in the IDE | Yes | Yes | Yes |
 | Gemini CLI | No | No | Yes | Yes | Yes |
 | OpenCode | No | No | Yes | Yes | Yes |
-| Pi, Cline, Kilo Code, Qwen Code, Kimi Code | No | No | Yes | Yes | Yes |
+| Pi, Cline, Kilo Code, Amp, Qwen Code, Kimi Code | No | No | Yes | Yes | Yes |
 | VS Code, VSCodium, Windsurf, Devin | Yes | Yes | No | No | No |
 | JetBrains IDEs, Android Studio, Neovim, Vim, Sublime Text | Yes | No | No | No | No |
 | Zed | Yes, with Zed's extension | No | Yes, Zed's own agent | Yes, Zed's own agent | Yes, Zed's own agent |
@@ -87,7 +87,8 @@ Commits are a separate hook. The first time one of the agent hooks above fires i
 `post-commit` hook to that repo. A commit made from an agent's shell is recorded as the agent's. Hindsight knows it's
 the agent from an environment variable the agent sets: `CLAUDECODE`, `CODEX_TOOL_CALL_ID`, `CURSOR_AGENT`,
 `ANTIGRAVITY_CONVERSATION_ID`, `GEMINI_CLI`, `COPILOT_AGENT_SESSION_ID`, `OPENCODE_SESSION_ID`, `PI_SESSION_ID`,
-`CLINE_CONNECTOR_CLI_LAUNCH`, `KILO_SESSION_ID`, `QWEN_CODE_TOOL_CALL_ID` or `KIMI_CODE_SESSION_ID`. Anything else is yours.
+`CLINE_CONNECTOR_CLI_LAUNCH`, `KILO_SESSION_ID`, `AMP_CURRENT_THREAD_ID`, `QWEN_CODE_TOOL_CALL_ID` or
+`KIMI_CODE_SESSION_ID`. Anything else is yours.
 
 Set `HINDSIGHT_GIT_HOOK=off` in the environment the agent runs in and the daemon stops adding the hook on its own.
 
@@ -109,7 +110,7 @@ page. On Windows `~` means your user folder, like `C:\Users\you`.
 | Antigravity agent | A `hindsight` entry in `~/.gemini/config/hooks.json` |
 | Gemini CLI | Hooks named `hindsight` in `~/.gemini/settings.json` |
 | OpenCode | A plugin folder at `~/.config/opencode/plugins/hindsight` |
-| Pi, Cline, Kilo Code | A plugin file, `hindsight.js`, in each one's [plugins folder](/tools/more-agents) |
+| Pi, Cline, Kilo Code, Amp | A plugin file, `hindsight.js`, in each one's [plugins folder](/tools/more-agents) |
 | Qwen Code | Hooks named `hindsight` in `~/.qwen/settings.json` |
 | Kimi Code | `[[hooks]]` entries in `~/.kimi-code/config.toml` |
 | JetBrains IDEs, Neovim, Vim, Sublime Text | A plugin in each one's [plugins folder](/tools/more-editors) |

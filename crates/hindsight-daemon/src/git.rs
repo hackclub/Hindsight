@@ -428,6 +428,9 @@ pub fn agent_from_env(is_set: impl Fn(&str) -> bool) -> Option<Source> {
     } else if is_set("KILO_SESSION_ID") {
         // Set by our Kilo Code plugin (`adapters/kilo-code`), through its `shell.env` hook.
         Some(Source::kilo_code())
+    } else if is_set("AMP_CURRENT_THREAD_ID") {
+        // Amp sets it for its shell tool only, not for its plugins.
+        Some(Source::amp())
     } else if is_set("CLINE_CONNECTOR_CLI_LAUNCH") {
         // Cline's CLI sets it for itself, so its commands have it too (seen in 3.0.77). It
         // has nothing for its shell tool alone.
@@ -822,13 +825,14 @@ mod tests {
             None
         );
         assert_eq!(agent_from_env(with(&["OPENCODE"])), None);
-        // Kimi Code 2.11, Qwen Code 0.31 and Pi 1.11 mark their shell tool's commands,
+        // Kimi Code 2.11, Qwen Code 0.31, Pi 1.11 and Amp mark their shell tool's commands,
         // Cline 3.0 all of its own, and our plugin Kilo Code's.
         for (name, agent) in [
             ("KIMI_CODE_SESSION_ID", Source::kimi_code()),
             ("QWEN_CODE_TOOL_CALL_ID", Source::qwen_code()),
             ("PI_SESSION_ID", Source::pi()),
             ("KILO_SESSION_ID", Source::kilo_code()),
+            ("AMP_CURRENT_THREAD_ID", Source::amp()),
             ("CLINE_CONNECTOR_CLI_LAUNCH", Source::cline()),
         ] {
             assert_eq!(agent_from_env(|v| v == name), Some(agent));

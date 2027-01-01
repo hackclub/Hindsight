@@ -1,5 +1,17 @@
 [
   {
+    "file": "amp.svg",
+    "icon": "amp",
+    "name": "Amp",
+    "kind": "colour",
+    "source": "ampcode.com/favicon.svg, the app icon of its press kit",
+    "author": "Amp Frontier Corporation",
+    "licence": "brand asset",
+    "url": "https://ampcode.com/press-kit",
+    "trademark": true,
+    "markUrl": "https://ampcode.com"
+  },
+  {
     "file": "antigravity.svg",
     "icon": "logos:antigravity",
     "name": "Antigravity",

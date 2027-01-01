@@ -1,4 +1,4 @@
-// Loads one of the single-file plugins (adapters/pi, cline, kilo-code) with a daemon that only
+// Loads one of the single-file plugins (adapters/pi, cline, kilo-code, amp) with a daemon that only
 // remembers what it was sent.
 
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -8,10 +8,18 @@ import { pathToFileURL } from 'node:url';
 
 const DAEMON = `import { EventEmitter } from "node:events";
 export const sent = [];
-export const state = { hangs: false };
+export const state = { hangs: false, run: () => "" };
 export function spawn(command, args) {
   const child = new EventEmitter();
   child.kill = () => {};
+  if (command !== "hindsight-daemon") {
+    child.stdout = new EventEmitter();
+    Promise.resolve(state.run(command, args)).then((out) => {
+      child.stdout.emit("data", Buffer.from(out));
+      child.emit("close", 0);
+    });
+    return child;
+  }
   child.stdin = new EventEmitter();
   child.stdin.end = (body) => {
     sent.push({ command, args, ...JSON.parse(body) });
@@ -22,7 +30,8 @@ export function spawn(command, args) {
 `;
 
 /** The plugin's exports, `sent`: resolves to the payloads so far, and forgets them, and
- * `hang`: from now on the daemon never answers. */
+ * `hang`: from now on the daemon never answers, and `runs`: what any other program it runs
+ * prints, from its path and arguments. */
 export async function load(name) {
   const dir = mkdtempSync(join(tmpdir(), 'hindsight-plugin-'));
   try {
@@ -44,7 +53,8 @@ export async function load(name) {
       });
     };
     const hang = () => { daemon.state.hangs = true; };
-    return { plugin, sent, hang };
+    const runs = (print) => { daemon.state.run = print; };
+    return { plugin, sent, hang, runs };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

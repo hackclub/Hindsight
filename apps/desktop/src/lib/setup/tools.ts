@@ -31,6 +31,7 @@ export const tools: Tool[] = [
   { id: 'kimi', name: 'Kimi Code', icon: 'kimi-icon.svg', parts: ['Kimi Code'], conn: ['kimi_code'] },
   { id: 'cline', name: 'Cline', icon: 'cline-icon.svg', parts: ['Cline'], conn: ['cline'] },
   { id: 'kilo', name: 'Kilo Code', icon: 'kilo.svg', parts: ['Kilo Code'], conn: ['kilo_code'] },
+  { id: 'amp', name: 'Amp', icon: 'amp.svg', parts: ['Amp'], conn: ['amp'] },
   { id: 'jetbrains', name: 'JetBrains IDEs', icon: 'jetbrains-icon.svg', parts: ['JetBrains IDEs'], conn: ['jetbrains_editor'] },
   { id: 'devin', name: 'Devin', icon: 'devin.svg', parts: ['Devin', 'Windsurf'], conn: ['devin_editor', 'windsurf_editor'] },
   { id: 'vscodium', name: 'VSCodium', icon: 'vscodium.svg', parts: ['VSCodium'], conn: ['vscodium_editor'] },

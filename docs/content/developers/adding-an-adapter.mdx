@@ -13,7 +13,7 @@ Pick the one the tool already makes easy.
 
 | Way | Used by | Good when |
 |---|---|---|
-| `hindsight-daemon emit --source <name>` with JSON on stdin | Claude Code, Codex, Copilot, Cursor, Antigravity, Gemini CLI, OpenCode, Pi, Cline, Kilo Code, Qwen Code, Kimi Code | The tool can run a command on events (hooks). |
+| `hindsight-daemon emit --source <name>` with JSON on stdin | Claude Code, Codex, Copilot, Cursor, Antigravity, Gemini CLI, OpenCode, Pi, Cline, Kilo Code, Amp, Qwen Code, Kimi Code | The tool can run a command on events (hooks). |
 | `POST /v1/editor` on the local API | The VS Code extension | The tool is an editor you can write an extension for. |
 | `POST /v1/events` on the local API | Anything else | You can build whole events yourself. |
 | The daemon as a language server (`hindsight-daemon lsp`) | Zed, Neovim, Vim, Sublime Text, JetBrains IDEs | The tool speaks the Language Server Protocol, or its plugins can watch edits and pass them on. |
@@ -95,7 +95,7 @@ echo '{"hook_event_name":"UserPromptSubmit","session_id":"abc","cwd":"/home/me/m
 hindsight-daemon status
 ```
 
-If the tool's payloads look different from Claude Code's, translate them in the daemon rather than in the tool. Codex, Copilot, Cursor, Antigravity, Gemini CLI, Qwen Code and Kimi Code each have a module (`codex.rs`, `copilot.rs`, `cursor.rs`, `antigravity.rs`, `gemini.rs`, `qwen.rs`, `kimi.rs`) that maps their payloads into the same `HookInput` struct. The plugins for OpenCode, Pi, Cline and Kilo Code do the opposite and translate before calling `emit`.
+If the tool's payloads look different from Claude Code's, translate them in the daemon rather than in the tool. Codex, Copilot, Cursor, Antigravity, Gemini CLI, Qwen Code and Kimi Code each have a module (`codex.rs`, `copilot.rs`, `cursor.rs`, `antigravity.rs`, `gemini.rs`, `qwen.rs`, `kimi.rs`) that maps their payloads into the same `HookInput` struct. The plugins for OpenCode, Pi, Cline, Kilo Code and Amp do the opposite and translate before calling `emit`.
 
 ## The local API route
 

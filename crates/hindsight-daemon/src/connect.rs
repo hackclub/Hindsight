@@ -26,8 +26,8 @@
 //! * **Zed**: a `daemon-path` file naming this binary, in the work directory of Zed's
 //!   Hindsight extension (`adapters/zed`), the one place the extension can read from. It
 //!   runs that binary as its language server (`hindsight-daemon lsp`).
-//! * **Pi, Cline, Kilo Code, Qwen Code, Kimi Code, Neovim, Vim, Sublime Text and the JetBrains
-//!   IDEs**: see [`plugins`].
+//! * **Pi, Cline, Kilo Code, Amp, Qwen Code, Kimi Code, Neovim, Vim, Sublime Text and the
+//!   JetBrains IDEs**: see [`plugins`].
 //!
 //! T3 Code runs some of these from folders of its own, which get the same hooks: see
 //! [`t3code`].

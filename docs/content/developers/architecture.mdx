@@ -35,7 +35,7 @@ The Rust workspace in `Cargo.toml` has four members. The adapters sit next to it
 | `apps/desktop` | The desktop app. Tauri (Rust) in `src-tauri`, SvelteKit in `src`. Tray icon, Byte's popup, and the same dashboard pages as the website. |
 | `adapters/claude-code`, `codex`, `copilot`, `cursor`, `antigravity`, `gemini-cli`, `qwen-code` | A `hooks.json` each. The daemon merges it into the tool's own config (Copilot's goes in a file of its own). |
 | `adapters/opencode` | A TypeScript plugin that runs `hindsight-daemon emit` for OpenCode. |
-| `adapters/pi`, `cline`, `kilo-code` | A JavaScript plugin of one file each, that runs `hindsight-daemon emit`. |
+| `adapters/pi`, `cline`, `kilo-code`, `amp` | A JavaScript plugin of one file each, that runs `hindsight-daemon emit`. |
 | `adapters/neovim`, `vim`, `sublime` | A plugin of one file each, that sends your edits to `hindsight-daemon lsp`. |
 | `adapters/jetbrains` | A Java plugin for JetBrains IDEs and Android Studio that does the same. |
 | `adapters/vscode` | A TypeScript extension for VS Code and the editors built on it, that reports your typing to the local API. |
