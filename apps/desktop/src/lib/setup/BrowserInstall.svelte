@@ -9,17 +9,13 @@
 
   let { connected = $bindable(false) }: { connected?: boolean } = $props();
 
-  // `ExtensionStore::url` in the app has the same addresses.
+  // `ExtensionStore::url` in the app has the same addresses. Firefox's (for 'Firefox, Zen and
+  // others') goes here too once the extension is public on addons.mozilla.org.
   const STORES: { id: ExtensionStore; browsers: string; url: string }[] = [
     {
       id: 'chrome',
       browsers: 'Chrome, Edge, Brave and others',
       url: 'https://chromewebstore.google.com/detail/hindsight/nkdnjmhfkikhggffefagblfhabglcjpl'
-    },
-    {
-      id: 'firefox',
-      browsers: 'Firefox, Zen and others',
-      url: 'https://addons.mozilla.org/firefox/addon/hindsight@hackclub.com/'
     }
   ];
 
