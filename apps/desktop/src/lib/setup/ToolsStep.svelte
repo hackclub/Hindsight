@@ -377,7 +377,7 @@
     flex-wrap: wrap;
     justify-content: center;
     gap: var(--s-2);
-    max-width: 480px;
+    max-width: 528px; /* eleven to a row, so two rows hold them all */
     margin: 0;
     padding: 0;
     list-style: none;
@@ -411,7 +411,7 @@
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
-    gap: 5px; /* all of them but one still fit in a row */
+    gap: 4px; /* all of them but one still fit in a row */
     margin: 0;
     padding: 0;
     list-style: none;

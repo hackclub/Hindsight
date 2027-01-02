@@ -412,9 +412,8 @@ fn patch_text<'a>(tool: &str, input: &'a Value) -> Option<&'a str> {
 
 /// The added and removed lines of an editing tool call: Claude Code's `Write`, `Edit` and
 /// `MultiEdit`, OpenCode's `write`, `edit` and `patch`, Zed's `write_file` and `edit_file`,
-/// Codex's `apply_patch`, Gemini CLI's `replace` and `write_file`, and Cursor's `Write` with
-/// `edits` (see `cursor`). `None` for any
-/// other tool.
+/// Codex's `apply_patch`, Gemini CLI's `replace` and `write_file`, Amp's `create_file` and
+/// `edit_file`, and Cursor's `Write` with `edits` (see `cursor`). `None` for any other tool.
 fn edited_lines<'a>(tool: &str, input: &'a Value) -> Option<EditedLines<'a>> {
     let lines = |s: &'a str| s.lines().collect::<Vec<_>>();
     let edits = |edits: &'a [Value]| {
@@ -434,7 +433,7 @@ fn edited_lines<'a>(tool: &str, input: &'a Value) -> Option<EditedLines<'a>> {
             .get("edits")
             .and_then(Value::as_array)
             .map(|e| edits(e)),
-        "write" | "write_file" | "write_to_file" => Some(EditedLines {
+        "write" | "write_file" | "write_to_file" | "create_file" => Some(EditedLines {
             added: str_field(input, "content").map(lines),
             removed: None,
         }),
@@ -2371,6 +2370,41 @@ mod tests {
             "tool_input": {"path": "/a.py", "content": "x\ny\n"}
         }));
         assert_eq!(w[0].meta.lines_added, Some(2));
+    }
+
+    #[test]
+    fn amps_edits_count_lines_and_name_the_file() {
+        // As `adapters/amp` sends them.
+        let edit = |tool: &str, input: Value| {
+            let payload = json!({"hook_event_name": "PostToolUse", "session_id": "T-1",
+                "cwd": "/home/me/proj", "tool_name": tool, "tool_input": input});
+            let input: HookInput = serde_json::from_value(payload).unwrap();
+            let paths = edited_paths(tool, input.tool_input.as_ref().unwrap()).join(" ");
+            let m = map_hook(&input, Source::amp(), Utc::now(), &hasher())
+                .remove(0)
+                .meta;
+            (m.language, m.lines_added, m.lines_removed, paths)
+        };
+        let rust = || Some("Rust".to_string());
+        assert_eq!(
+            edit(
+                "create_file",
+                json!({"path": "src/a.rs", "content": "fn a() {}\nfn b() {}\n"})
+            ),
+            (rust(), Some(2), None, "src/a.rs".into())
+        );
+        assert_eq!(
+            edit(
+                "edit_file",
+                json!({"path": "src/a.rs", "edits": [{"old_string": "a", "new_string": "b\nc"}]})
+            ),
+            (rust(), Some(2), Some(1), "src/a.rs".into())
+        );
+        let patch = "*** Begin Patch\n*** Update File: src/a.rs\n@@\n-a\n+b\n+c\n*** End Patch";
+        assert_eq!(
+            edit("apply_patch", json!({"command": patch})),
+            (rust(), Some(2), Some(1), "src/a.rs".into())
+        );
     }
 
     #[test]

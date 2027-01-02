@@ -88,6 +88,9 @@ pub const DEFAULT_AGENT_APPS: &[&str] = &[
     "t3code",
     // OpenChamber, which runs OpenCode here or on another computer
     "openchamber",
+    // Amp's desktop app, which runs its agent here or on Amp's servers
+    "amp",
+    "amp-desktop",
     // Editors
     "code",
     "code - insiders",
@@ -1023,6 +1026,8 @@ mod tests {
             classify(&["OpenChamber", "OpenChamber"], &apps),
             agent("OpenChamber")
         );
+        assert_eq!(classify(&["Amp", "Amp"], &apps), agent("Amp"));
+        assert_eq!(classify(&["winamp", "Winamp"], &apps), Other);
         assert_eq!(classify(&["chrome", "Google Chrome"], &apps), Other);
         assert_eq!(classify(&["", ""], &apps), Other);
         assert_eq!(classify::<&str>(&[], &apps), Other);

@@ -25,6 +25,9 @@ const TABLE: &[(&str, &[&str])] = &[
     ),
     // A desktop client for OpenCode. Its Canary builds go by the same name.
     ("OpenChamber", &["openchamber"]),
+    // Amp's desktop app, which can run its agent on this computer. Its window is `Amp.exe`, and
+    // `amp-desktop` on Linux. The CLI's `amp.exe` has no window.
+    ("Amp", &["amp", "amp-desktop"]),
     (
         "VS Code",
         &[
@@ -207,6 +210,9 @@ mod tests {
         assert_eq!(from_name("t3code"), Some("T3 Code"));
         assert_eq!(from_name("OpenChamber.exe"), Some("OpenChamber"));
         assert_eq!(from_name("openchamber.desktop"), Some("OpenChamber"));
+        assert_eq!(from_name("Amp.exe"), Some("Amp"));
+        assert_eq!(from_name("amp-desktop"), Some("Amp"));
+        assert_eq!(from_name("Winamp.exe"), None);
         assert_eq!(from_name("zed-editor"), Some("Zed"));
         assert_eq!(from_name("WindowsTerminal"), Some(TERMINAL));
         assert_eq!(from_name("org.gnome.Ptyxis"), Some(TERMINAL));

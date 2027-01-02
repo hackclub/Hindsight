@@ -1,5 +1,5 @@
 //! Tools hooked up with a file of ours, or with hooks in a file of a shape only they use:
-//! Pi, Cline, Kilo Code, Qwen Code, Kimi Code, Neovim, Vim, Sublime Text and the JetBrains
+//! Pi, Cline, Kilo Code, Amp, Qwen Code, Kimi Code, Neovim, Vim, Sublime Text and the JetBrains
 //! IDEs.
 //!
 //! Most need one file ([`FilePlugin`]): `connect` writes this binary's path into it, and a
@@ -81,6 +81,8 @@ pub(super) fn file_plugins(home: &Path) -> Vec<FilePlugin> {
     let cline = env_dir("CLINE_DIR").unwrap_or_else(|| home.join(".cline"));
     // Kilo Code follows XDG on every OS, Windows included.
     let kilo = xdg_config.join("kilo");
+    // So does Amp. It makes the folder when it first runs.
+    let amp = xdg_config.join("amp");
     let (neovim, neovim_installed) = neovim_site(home, &xdg_config);
     let (vim, vim_installed) = vim_dirs(home, &xdg_config);
     let sublime = sublime_dir(home, &xdg_config);
@@ -111,6 +113,15 @@ pub(super) fn file_plugins(home: &Path) -> Vec<FilePlugin> {
             dirs: vec![kilo],
             file: "plugin/hindsight.js",
             template: include_str!("../../../../adapters/kilo-code/hindsight.js"),
+        },
+        FilePlugin {
+            conn: "amp",
+            name: "Amp",
+            editor: false,
+            installed: amp.is_dir(),
+            dirs: vec![amp],
+            file: "plugins/hindsight.js",
+            template: include_str!("../../../../adapters/amp/hindsight.js"),
         },
         FilePlugin {
             conn: "neovim_editor",
@@ -759,7 +770,15 @@ mod tests {
 
     #[test]
     fn a_file_plugin_is_written_once_and_removed() {
-        for name in ["Pi", "Cline", "Kilo Code", "Neovim", "Vim", "Sublime Text"] {
+        for name in [
+            "Pi",
+            "Cline",
+            "Kilo Code",
+            "Amp",
+            "Neovim",
+            "Vim",
+            "Sublime Text",
+        ] {
             let dir = temp_dir("file-plugin");
             std::fs::write(dir.join("yours"), "x").unwrap();
             let p = plugin(name, &dir);

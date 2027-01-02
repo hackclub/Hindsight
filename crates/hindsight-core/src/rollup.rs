@@ -12,8 +12,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use crate::app;
 use crate::attention::{self, AttentionConfig, CreditKind, CreditedInterval, PromptTier};
 use crate::event::{
-    CheckinKind, ANTIGRAVITY_AGENT, CLINE, CODEX, COPILOT, CURSOR_AGENT, GEMINI_CLI, KILO_CODE,
-    KIMI_CODE, OPENCODE, PI, QWEN_CODE, ZED_AGENT,
+    CheckinKind, AMP, ANTIGRAVITY_AGENT, CLINE, CODEX, COPILOT, CURSOR_AGENT, GEMINI_CLI,
+    KILO_CODE, KIMI_CODE, OPENCODE, PI, QWEN_CODE, ZED_AGENT,
 };
 use crate::pricing::Tokens;
 use crate::{recap, CheckResult, CheckTool, Event, EventKind, Source};
@@ -404,6 +404,7 @@ fn tool_label(source: &Source) -> String {
         Source::Other(name) if name == KIMI_CODE => "Kimi Code".into(),
         Source::Other(name) if name == CLINE => "Cline".into(),
         Source::Other(name) if name == KILO_CODE => "Kilo Code".into(),
+        Source::Other(name) if name == AMP => "Amp".into(),
         Source::Other(name) => name.clone(),
     }
 }

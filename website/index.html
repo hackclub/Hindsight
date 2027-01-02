@@ -506,6 +506,7 @@ footer a { display: inline-flex; align-items: center; min-height: 32px; text-dec
         <li class="chip" data-say="However I say it, I'm saying it wrong"><img src="assets/icons/qwen-icon.svg" alt="" draggable="false">Qwen Code</li>
         <li class="chip" data-say="Long memory. Remembers my birthday"><img src="assets/icons/kimi-icon.svg" alt="" draggable="false">Kimi Code</li>
         <li class="chip" data-say="3.14159265… okay, I'll stop"><img src="assets/icons/pi-code.svg" alt="" draggable="false">Pi</li>
+        <li class="chip" data-say="This one goes to eleven"><img src="assets/icons/amp.svg" alt="" draggable="false">Amp</li>
         <li class="chip" data-say="Gradle's still going. Nap time"><img src="assets/icons/android-studio.svg" alt="" draggable="false">Android Studio</li>
         <li class="chip" data-say="if err != nil { meow }"><img src="assets/icons/goland.svg" alt="" draggable="false">GoLand</li>
         <li class="chip" data-say="Finally, a big cat"><img src="assets/icons/clion.svg" alt="" draggable="false">CLion</li>
@@ -1210,7 +1211,7 @@ const heap = () => {
   const where = e => { const r = pit.getBoundingClientRect(); p.x = e.clientX - r.left; p.y = e.clientY - r.top; };
 
   if (reduced) {   // nothing falls: a tidy shelf, and Byte still talks
-    pit.classList.add('is-still'); say.textContent = 'All 32 of them. Pick one';
+    pit.classList.add('is-still'); say.textContent = 'All 33 of them. Pick one';
     facesRead.then(() => { const go = () => { layout(); draw(performance.now()); }; go(); new ResizeObserver(go).observe(pit); onZoom(go); });
     chips.forEach(c => c.addEventListener('click', () => about(c))); return;
   }
@@ -1234,7 +1235,7 @@ const heap = () => {
       if (k % 3 === 2) { say.textContent = `${k + 1} found`; place(); }
       await new Promise(r => setTimeout(r, 105));
     }
-    await new Promise(r => setTimeout(r, 700)); dropping = false; byte.face('happy', 2200); speak('All 32 connected. Go on, throw one');
+    await new Promise(r => setTimeout(r, 700)); dropping = false; byte.face('happy', 2200); speak('All 33 connected. Go on, throw one');
   };
   Promise.all([facesRead, document.fonts.load('500 20px Geist', 'Vim').catch(() => {})]).then(() => {
     layout(); new ResizeObserver(() => { if (Math.abs(pit.clientWidth - W) > 1 || Math.abs(pit.clientHeight - H) > 1) layout(); }).observe(pit); onZoom(layout);
@@ -1424,7 +1425,7 @@ const heap = () => {
     if (rushed > 2) add(6, looks.get('hero')?.t + 1 || t0 + 1, 'zoom', 'Then you scrolled. Fast', 'I got whiplash');
     const saw = (p, kind, line, more, rest) => { const q = looks.get(p); if (q && q.ms >= 900) add(Math.min(5, q.ms / 6000), q.t, kind, line, more, rest); };
     saw('hour', 'hour', 'Here you learned what counts', "Snacks don't. I checked"); saw('week', 'week', 'You looked at my stats. Thanks', 'I worked hard on those bars'); saw('faq', 'faq', 'You had questions', 'I had answers');
-    if (!thrown.length) saw('tools', 'tools', '32 tools and you threw none. Phew', 'I saw you think about it', { chips: ['Cursor', 'VS Code', 'Claude Code'] });
+    if (!thrown.length) saw('tools', 'tools', '33 tools and you threw none. Phew', 'I saw you think about it', { chips: ['Cursor', 'VS Code', 'Claude Code'] });
     add(-1, now - 2, 'speech', 'I had a whole speech ready', 'It had jokes in it'); add(-2, now - 1, 'poke', 'I waved. You waved back, I think', 'It tickles', { n: 1 });
     const best = all.sort((a, b) => b.rank - a.rank).slice(0, 2).sort((a, b) => a.t - b.t);
     return [{ t: t0, kind: 'enter', line: 'You walked in', more: 'I noticed you right away' }, ...best, { t: now, kind: 'next', line: 'To be continued in your editor', more: 'The button is right there' }].map(b => ({ ...b, s: Math.max(0, (b.t - t0) / 1000) }));

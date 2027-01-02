@@ -360,6 +360,7 @@ fn agent_label(key: &str) -> String {
         "kimi_code" => "Kimi Code",
         "cline" => "Cline",
         "kilo_code" => "Kilo Code",
+        "amp" => "Amp",
         other => other,
     }
     .to_string()

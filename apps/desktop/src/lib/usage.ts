@@ -186,7 +186,8 @@ const agentNames: Record<string, string> = {
   qwen_code: 'Qwen Code',
   kimi_code: 'Kimi Code',
   cline: 'Cline',
-  kilo_code: 'Kilo Code'
+  kilo_code: 'Kilo Code',
+  amp: 'Amp'
 };
 
 /** `claude_code` -> `Claude Code`; a source the app doesn't know keeps its key. */

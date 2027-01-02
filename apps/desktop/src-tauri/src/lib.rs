@@ -804,7 +804,7 @@ struct ToolSetup {
 }
 
 /// The tools `connect` prints, longest first so `Cursor agent` isn't read as `Cursor`.
-const CONNECT_TOOLS: [&str; 23] = [
+const CONNECT_TOOLS: [&str; 24] = [
     "Copilot",
     "Antigravity agent",
     "Cursor agent",
@@ -822,6 +822,7 @@ const CONNECT_TOOLS: [&str; 23] = [
     "Pi",
     "Cline",
     "Kilo Code",
+    "Amp",
     "Neovim",
     "Vim",
     "Sublime Text",
@@ -1291,6 +1292,7 @@ mod tests {
             r"Copilot           connected: hooks added to C:\Users\x\.copilot\hooks\hindsight.json",
             "Pi                already connected",
             "Kilo Code         not installed",
+            "Amp               already connected",
             "JetBrains IDEs    skipped: close the IDE to update the plugin",
             "Devin             connecting",
             "Zed               needs you: add the Hindsight extension in Zed",
@@ -1312,6 +1314,7 @@ mod tests {
                 ("Copilot", "connected"),
                 ("Pi", "connected"),
                 ("Kilo Code", "missing"),
+                ("Amp", "connected"),
                 ("JetBrains IDEs", "skipped"),
                 ("Devin", "connecting"),
                 ("Zed", "needs_you"),

@@ -21,7 +21,7 @@ Doesn't matter how long the agent keeps going.
 ## What it works with
 
 **Agents:** Claude Code, Codex, GitHub Copilot, Cursor, Antigravity, Gemini CLI, OpenCode, Pi, Cline,
-Kilo Code, Qwen Code, Kimi Code and Zed's agent. Agents you run through T3 Code count too, and so does
+Kilo Code, Amp, Qwen Code, Kimi Code and Zed's agent. Agents you run through T3 Code count too, and so does
 OpenCode in OpenChamber.
 
 **Editors:** VS Code, Cursor, Antigravity, Devin, Windsurf, VSCodium, JetBrains IDEs, Android Studio,
